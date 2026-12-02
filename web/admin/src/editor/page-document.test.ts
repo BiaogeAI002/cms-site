@@ -660,3 +660,26 @@ describe('mock 仓库补充分支', () => {
     expect((await repository.load(DEMO_PAGE_ID))?.revision).toBe(3)
   })
 })
+
+
+describe('mock 仓库存储异常分支', () => {
+  it('reset 未知 id 时保留其他页面', async () => {
+    const repository = createMockPageDocumentRepository(undefined, { persist: false })
+
+    await repository.reset?.('missing-page')
+
+    expect((await repository.load(DEMO_PAGE_ID))?.blocks).toHaveLength(6)
+  })
+
+  it('localStorage 写入失败不影响保存结果', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota exceeded')
+    })
+    const repository = createMockPageDocumentRepository(undefined, {
+      storageKey: 'cms.test.quota',
+      persist: true,
+    })
+
+    await expect(repository.save(createDemoPageDocument())).resolves.toMatchObject({ revision: 4 })
+  })
+})

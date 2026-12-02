@@ -606,3 +606,33 @@ describe('页面编辑器容错与交互分支', () => {
     expect(wrapper.find('[data-cms-media-unresolved="missing-media"]').exists()).toBe(true)
   })
 })
+
+
+it('缓存有问题但仓库不提供重置时不显示重置入口', async () => {
+  const repository: PageDocumentRepository = {
+    load: async () => createDemoPageDocument(),
+    save: async (next) => next,
+    getIssues: () => ['来自旧缓存的问题'],
+  }
+  const wrapper = mountEditor(repository)
+  await flushPromises()
+
+  expect(wrapper.find('[data-testid="storage-issues"]').text()).toContain('来自旧缓存的问题')
+  expect(wrapper.find('[data-testid="reset-storage"]').exists()).toBe(false)
+})
+
+it('保存抛出非 Error 值时仍能显示错误文本', async () => {
+  const repository: PageDocumentRepository = {
+    load: async () => createDemoPageDocument(),
+    save: async () => {
+      throw 'plain failure'
+    },
+  }
+  const wrapper = mountEditor(repository)
+  await flushPromises()
+
+  await wrapper.find('[data-testid="save-page"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.text()).toContain('保存失败：plain failure')
+})
