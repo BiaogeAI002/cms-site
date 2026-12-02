@@ -256,9 +256,10 @@
   2. 页面/静态响应的 `Referrer-Policy` 为 `strict-origin-when-cross-origin`；响应头至少包含 `X-Content-Type-Options: nosniff`、该 Referrer 策略、最小化 `Permissions-Policy`。
   3. `/public/v1` 与 `/preview` 的响应必须使用更严格的 `Referrer-Policy: no-referrer`，不得放宽为 `strict-origin-when-cross-origin` 或省略；`/public/v1` 的该头由后端中间件/应用响应保证（PR #40），反向代理/CDN 不得覆盖。
   4. 管理端响应 `Cache-Control: no-store`。
-- **实现约束**：响应头由后端中间件或反向代理/CDN 统一注入，但必须按路径区分：页面/静态用 `strict-origin-when-cross-origin`，`/public/v1` 与 `/preview` 用 `no-referrer`；SSG 静态托管同样配置；CSP 可先 Report-Only 短窗口收集，再切强制。PR #7 未实现运行时 CSP 响应头；CSP/安全响应头仍属 M4 实施项，落地位置为部署层（Nginx/CDN）或后端中间件。
-- **验证方法**：集成测试断言页面/静态为 `strict-origin-when-cross-origin`、`/public/v1` 与 `/preview` 为 `no-referrer`，并验证反向代理/CDN 未覆盖该头；E2E 浏览器检查无 CSP 违规；手工审查部署配置。
-- **证据形式**：响应头测试节点（含 `/public/v1` 与 `/preview` 的 `no-referrer` 断言）+ 部署配置审查记录 + CSP 报告样例。
+  5. 管理端 CSP 的 `img-src` 允许 `data:`/`blob:` 作为**本地媒体预览例外**：`blob:` 用于媒体库、选图弹窗与文章封面在 mock 上传后展示当前会话缩略图（`URL.createObjectURL`）；`data:` 为同类本地预览例外。该例外只允许出现在管理端 `img-src`，不得出现在 `script-src`/`connect-src` 等其他指令；除例外外仅允许 `'self'` 与显式配置的媒体域（`CMS_ADMIN_MEDIA_ORIGIN`），禁止 `https:`、`*` 或域名通配。M4 接入服务端媒体地址后必须评估移除 `data:`/`blob:`，移除前重新安全复核。
+- **实现约束**：响应头由后端中间件或反向代理/CDN 统一注入，但必须按路径区分：页面/静态用 `strict-origin-when-cross-origin`，`/public/v1` 与 `/preview` 用 `no-referrer`；SSG 静态托管同样配置；CSP 可先 Report-Only 短窗口收集，再切强制。PR #7 未实现运行时 CSP 响应头；CSP/安全响应头仍属 M4 实施项，落地位置为部署层（Nginx/CDN）或后端中间件。管理端 CSP 以 `web/admin/src/security-headers.ts::ADMIN_CONTENT_SECURITY_POLICY` 为单一来源，构建期 meta 与 `_headers`/Nginx 片段逐字一致；部署模板必须同步 `CMS_ADMIN_MEDIA_ORIGIN` 与本地预览例外。
+- **验证方法**：集成测试断言页面/静态为 `strict-origin-when-cross-origin`、`/public/v1` 与 `/preview` 为 `no-referrer`，并验证反向代理/CDN 未覆盖该头；测试断言 `data:`/`blob:` 只出现在 `img-src` 且各出现一次，`img-src` 不含 `https:` 通配、`*` 或域名通配；meta、`_headers` 与 Nginx 示例逐字一致；E2E 浏览器检查无 CSP 违规；手工审查部署配置。
+- **证据形式**：响应头测试节点（含 `/public/v1` 与 `/preview` 的 `no-referrer` 断言）+ `web/admin/src/security-headers.test.ts` 节点 + 部署配置审查记录 + CSP 报告样例。
 
 #### AC-SEC-20 管理面收敛
 
