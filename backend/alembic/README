@@ -1,0 +1,1 @@
+Alembic 迁移目录。新增迁移：make revision m="描述"；执行：make migrate。
