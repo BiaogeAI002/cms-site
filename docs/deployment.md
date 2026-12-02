@@ -1025,7 +1025,9 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 | `snapshot_artifact_name` | 否 | `cms-site-release-snapshot` | 发布快照 artifact 名称 |
 | `site_base_url` | 否 | `https://www.example.com` | 写入 canonical、sitemap、robots 的公开站点地址，必须是 `https://` |
 
-**快照生产方**：手动运行 `.github/workflows/release-snapshot.yml`，可指定 `expected_release_id` 防止 active release 在审批期间变化。workflow 必须在带 `cms-release` label、可访问生产数据库与 `CMS_RELEASE_ROOT` 的私有 runner 上运行，并配置 production Environment 的 `CMS_DATABASE_URL` secret 与 `CMS_RELEASE_ROOT/CMS_SITE_ID` variables。导出只读，不创建 release/job/outbox；artifact 保留 30 天，deploy 使用该 workflow 的 run id。
+**快照生产方**：手动运行 `.github/workflows/release-snapshot.yml`，job 仅允许 `refs/heads/main`，可指定 `expected_release_id` 防止 active release 在审批期间变化。workflow 必须在带 `cms-release` label、可访问生产数据库与 `CMS_RELEASE_ROOT` 的私有 runner 上运行，并配置 production Environment 的 `CMS_DATABASE_URL` secret 与 `CMS_RELEASE_ROOT/CMS_SITE_ID` variables；DB secret 必须使用只读账号（仅 `SELECT`），不得复用应用写账号。运行记录固定 `CMS_ENV=test`，产物 checksum 使用相对文件名，deploy 下载后先执行 `sha256sum -c`。
+
+导出只读，不创建 release/job/outbox；artifact 保留 30 天。deploy 校验 snapshot run 的 workflow 名必须为 `release-snapshot`，再使用该 run id。
 
 暂不自动 `workflow_run`：Worker 发布成功不由 GitHub Actions 触发，自动桥接需要额外事件通道；当前通过手动审批 workflow 生成快照，避免每次 main CI 都产生“无快照”失败。
 
@@ -1042,6 +1044,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 - 只执行 `pnpm --filter @cms/site build:release`，不执行 `pnpm build`，也不设置 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`；构建步骤会显式检查该变量，出现 `true` 即失败。
 - `CMS_SITE_SNAPSHOT` 来自下载的 `release-snapshot.json`（或 `sample` 模式的仓库演示快照）；artifact 中必须**恰好有一个**文件名精确为 `release-snapshot.json` 的文件，缺失、多个或只有其它 `*.json` 都失败，不做任意 JSON 回退。
 - `snapshot_run_id` 先用 GitHub API 校验：run 必须属于本仓库、`head_branch=main`、`status=completed`、`conclusion=success`；PR/分支 run、失败 run 或其它仓库的 run 都在下载前失败。
+- snapshot artifact 必须恰好包含一个 `release-snapshot.json` 与一个 `release-snapshot.json.sha256`；deploy 在同目录执行 `sha256sum -c` 后才计算/绑定 snapshot hash。
 - 构建前 `rm -rf site/dist`，避免 `build:release` 失败后残留旧产物；构建后校验 SSG 关键文件、每个目录 `index.html` 对应的 `page-data.json` 与 `localhost` 泄漏。
 - 构建产物只通过 artifact 传递；生产 job 与 dry-run 使用同一份 artifact，不在部署环境重建。
 - site-dist 归属独立部署命名空间：`site-dist-<release_id>-r<run_attempt>`、`site-dist-sha256-...`、`site-dist-meta-...`。`release_artifacts` 仍是 Worker 在服务端不可变批次目录的权威记录，deploy 不写回该表；metadata 用 `release_id`、snapshot SHA-256、commit、site base URL、dist manifest SHA-256 建立关联。
@@ -1065,7 +1068,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 4. 如需自动触发，增加 `workflow_run`（仅 `main`、仅成功的发布/CI workflow），checkout 必须钉住 `github.event.workflow_run.head_sha` 并校验与触发 run 一致；不要让 fork/PR 进入带 secrets 的部署 job。
 5. `deploy.yml` 的 `concurrency` 使用 `deploy-${workflow}-${ref}` 且 `cancel-in-progress: false`，与 `ci.yml` 的取消策略区分，避免部署被新 push 中断。
 
-**已验证/未验证边界**：本 PR 只做 YAML 解析、actionlint 与本地 sample 构建/校验；workflow 未在真实 GitHub runner 上手动 dispatch，也没有生产目标，因此“artifact 上传、真实快照 run 校验、production 失败语义”属于**手动 dispatch 验收**，不在本轮伪造运行证据。PR 的 `ci.yml` 会按现有门禁验证文档与仓库文件。
+**已验证/未验证边界**：本 PR 做 YAML 解析、静态 workflow 测试与本地 sample 构建/校验；私有 `cms-release` runner、生产只读 DB 凭据、真实 snapshot artifact 上传和 deploy artifact 模式必须在首次受控 `workflow_dispatch` 中验收，并归档 producer run、deploy run、artifact checksum 与最终 dist checksum 作为上线证据。不在本轮伪造生产运行证据。
 
 ### 7.3 数据库迁移
 

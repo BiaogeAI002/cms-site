@@ -143,11 +143,16 @@ jobs:
             exit 1
           fi
           run_repo="$(jq -r '.repository.full_name' <<<"$run_json")"
+          run_name="$(jq -r '.name // ""' <<<"$run_json")"
           run_branch="$(jq -r '.head_branch // ""' <<<"$run_json")"
           run_status="$(jq -r '.status // ""' <<<"$run_json")"
           run_conclusion="$(jq -r '.conclusion // ""' <<<"$run_json")"
           if [ "$run_repo" != "$REPO" ]; then
             echo "::error title=快照 run 来源错误::run $RUN_ID 属于 $run_repo，不是 $REPO"
+            exit 1
+          fi
+          if [ "$run_name" != "release-snapshot" ]; then
+            echo "::error title=快照 workflow 来源错误::run $RUN_ID 的 workflow 是 $run_name，不是 release-snapshot"
             exit 1
           fi
           if [ "$run_branch" != "main" ]; then
@@ -190,6 +195,22 @@ jobs:
               exit 1
             fi
             snapshot_file="${snapshot_matches[0]}"
+            sidecar_matches=()
+            while IFS= read -r -d '' candidate; do
+              sidecar_matches+=("$candidate")
+            done < <(find "$snapshot_dir" -type f -name 'release-snapshot.json.sha256' -print0)
+            if [ "${#sidecar_matches[@]}" -ne 1 ]; then
+              echo "::error title=快照 checksum 文件不符合约定::需要且仅需要一个 release-snapshot.json.sha256"
+              exit 1
+            fi
+            if [ "$(dirname "$snapshot_file")" != "$(dirname "${sidecar_matches[0]}")" ]; then
+              echo "::error title=快照 checksum 路径错误::snapshot 与 checksum 必须位于同一目录"
+              exit 1
+            fi
+            (
+              cd "$(dirname "$snapshot_file")"
+              sha256sum -c release-snapshot.json.sha256
+            )
           fi
           if [ ! -s "$snapshot_file" ]; then
             echo "::error::发布快照为空或不可读：$snapshot_file"
@@ -362,11 +383,17 @@ jobs:
         env:
           RELEASE_ID: ${{ needs.build.outputs.release_id }}
           SNAPSHOT_SHA256: ${{ needs.build.outputs.snapshot_sha256 }}
+          COMMIT: ${{ github.sha }}
+          SITE_BASE_URL: ${{ inputs.site_base_url }}
         run: |
           set -euo pipefail
           meta="$RUNNER_TEMP/site-dist-meta/site-dist.meta.json"
-          jq -e --arg release_id "$RELEASE_ID" --arg snapshot_sha256 "$SNAPSHOT_SHA256" \
-            '.release_id == $release_id and .snapshot_sha256 == $snapshot_sha256' \
+          jq -e \
+            --arg release_id "$RELEASE_ID" \
+            --arg snapshot_sha256 "$SNAPSHOT_SHA256" \
+            --arg commit "$COMMIT" \
+            --arg site_base_url "$SITE_BASE_URL" \
+            '.release_id == $release_id and .snapshot_sha256 == $snapshot_sha256 and .commit == $commit and .site_base_url == $site_base_url' \
             "$meta" >/dev/null
           dist_manifest_sha256="$(sha256sum "$RUNNER_TEMP/site-dist-sha256/site-dist.sha256" | cut -d' ' -f1)"
           jq -e --arg dist_manifest_sha256 "$dist_manifest_sha256" \
@@ -462,11 +489,17 @@ jobs:
         env:
           RELEASE_ID: ${{ needs.build.outputs.release_id }}
           SNAPSHOT_SHA256: ${{ needs.build.outputs.snapshot_sha256 }}
+          COMMIT: ${{ github.sha }}
+          SITE_BASE_URL: ${{ inputs.site_base_url }}
         run: |
           set -euo pipefail
           meta="$RUNNER_TEMP/site-dist-meta/site-dist.meta.json"
-          jq -e --arg release_id "$RELEASE_ID" --arg snapshot_sha256 "$SNAPSHOT_SHA256" \
-            '.release_id == $release_id and .snapshot_sha256 == $snapshot_sha256' \
+          jq -e \
+            --arg release_id "$RELEASE_ID" \
+            --arg snapshot_sha256 "$SNAPSHOT_SHA256" \
+            --arg commit "$COMMIT" \
+            --arg site_base_url "$SITE_BASE_URL" \
+            '.release_id == $release_id and .snapshot_sha256 == $snapshot_sha256 and .commit == $commit and .site_base_url == $site_base_url' \
             "$meta" >/dev/null
           dist_manifest_sha256="$(sha256sum "$RUNNER_TEMP/site-dist-sha256/site-dist.sha256" | cut -d' ' -f1)"
           jq -e --arg dist_manifest_sha256 "$dist_manifest_sha256" \

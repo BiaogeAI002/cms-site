@@ -146,9 +146,18 @@ def test_release_snapshot_producer_and_deployment_namespace_are_defined() -> Non
     producer = (root / ".github" / "workflows" / "release-snapshot.yml").read_text(encoding="utf-8")
     deploy = (root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
     assert "runs-on: [self-hosted, cms-release]" in producer
+    assert "if: github.ref == 'refs/heads/main'" in producer
     assert "CMS_DATABASE_URL: ${{ secrets.CMS_DATABASE_URL }}" in producer
+    assert 'test -n "$CMS_SITE_ID"' in producer
     assert "python scripts/export_release_snapshot.py" in producer
+    assert 'cd "$output_dir"' in producer
+    assert "sha256sum release-snapshot.json" in producer
+    assert "release-snapshot.meta.json" in producer
     assert "name: cms-site-release-snapshot" in producer
+    assert "sha256sum -c release-snapshot.json.sha256" in deploy
+    assert '[ "$run_name" != "release-snapshot" ]' in deploy
+    assert ".commit == $commit" in deploy
+    assert ".site_base_url == $site_base_url" in deploy
     assert "name: site-dist-${{ steps.resolve-snapshot.outputs.release_id }}" in deploy
     assert "name: site-dist-${{ needs.build.outputs.release_id }}" in deploy
     assert "site-dist-meta-" in deploy

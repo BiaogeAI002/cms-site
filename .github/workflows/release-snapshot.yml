@@ -20,6 +20,7 @@ concurrency:
 jobs:
   export:
     name: export active release snapshot
+    if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, cms-release]
     timeout-minutes: 15
     environment: production
@@ -50,6 +51,11 @@ jobs:
           set -euo pipefail
           test -n "$CMS_DATABASE_URL"
           test -n "$CMS_RELEASE_ROOT"
+          test -n "$CMS_SITE_ID"
+          if ! [[ "$CMS_SITE_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "::error title=CMS_SITE_ID 非法::必须是 UUID"
+            exit 1
+          fi
           output_dir="$RUNNER_TEMP/release-snapshot"
           mkdir -p "$output_dir"
           args=()
@@ -63,21 +69,51 @@ jobs:
           python scripts/export_release_snapshot.py \
             --output "$output_dir/release-snapshot.json" \
             "${args[@]}" | tee "$RUNNER_TEMP/export-result.txt"
-          sha256sum "$output_dir/release-snapshot.json" \
-            > "$output_dir/release-snapshot.json.sha256"
-          python - "$output_dir/release-snapshot.json" <<'PY'
+          (
+            cd "$output_dir"
+            sha256sum release-snapshot.json > release-snapshot.json.sha256
+          )
+          python - "$output_dir" <<'PY'
           import json
+          import os
           import sys
           from pathlib import Path
 
-          path = Path(sys.argv[1])
+          output_dir = Path(sys.argv[1])
+          path = output_dir / "release-snapshot.json"
           document = json.loads(path.read_text(encoding="utf-8"))
           for key in ("release_id", "site", "channels", "items", "redirects", "sitemap"):
               if key not in document:
                   raise SystemExit(f"release snapshot missing {key}")
           if not isinstance(document["items"], list):
               raise SystemExit("release snapshot items must be a list")
+          snapshot_sha256 = (
+              output_dir / "release-snapshot.json.sha256"
+          ).read_text(encoding="utf-8").split()[0]
+          metadata = {
+              "schema_version": 1,
+              "release_id": document["release_id"],
+              "snapshot_sha256": snapshot_sha256,
+              "cms_env": "test",
+              "workflow": "release-snapshot",
+              "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+              "workflow_ref": os.environ["GITHUB_REF"],
+              "commit": os.environ["GITHUB_SHA"],
+              "expected_release_id": os.environ.get("EXPECTED_RELEASE_ID") or None,
+          }
+          (output_dir / "release-snapshot.meta.json").write_text(
+              json.dumps(metadata, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+              encoding="utf-8",
+          )
           PY
+          {
+            echo "### Release snapshot provenance"
+            echo "- workflow: release-snapshot"
+            echo "- release id: $(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["release_id"])' "$output_dir/release-snapshot.json")"
+            echo "- CMS_ENV: test"
+            echo "- database account: read-only"
+            echo "- commit: $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload release snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
