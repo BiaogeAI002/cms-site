@@ -68,7 +68,7 @@
 
 **B-03 已落地（PR #7）**：`ci-gate` 汇总 job 已落地，`quality`、`contract`、`web`、`mysql-migrations`、`secret_scan`、`dependency_audit` 任一失败、跳过或取消都会使 `ci-gate` 失败（`docs/ci-gates.md` §3）。
 
-> 注：`docs/README.md` 的 deployment.md 索引行仍列 B-03，需文档索引轨同步为 B-01/B-02/B-04/B-05。
+> 注：`docs/README.md` 的 deployment.md 索引行已同步为 B-03 已落地（PR #7），其余阻断项为 B-01/B-02/B-04/B-05。
 
 ## 2. 目标拓扑
 
@@ -655,9 +655,9 @@ add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style
 
 ### 6.5 安全验收时点与已落地门禁
 
-- **P1 关闭时点**：已确认统一为 **M5 安全验收前**（`docs/ci-gates.md` 2.4 明确 P0/P1 在 M5 全部有执行证据并关闭；根 README 里程碑与 `docs/README.md` 的 ci-gates 行已定义 M5 为门禁补齐与安全验收）。`docs/security-ac.md` 与 `docs/README.md` 的 security-ac 行仍写“M4 上线检查前关闭”，需安全轨一并同步为 M5；本文按 M5 口径描述。
+- **P1 关闭时点**：已确认统一为 **M5 安全验收前**（`docs/ci-gates.md` 2.4 明确 P0/P1 在 M5 全部有执行证据并关闭；根 README 里程碑与 `docs/README.md` 的 ci-gates 行已定义 M5 为门禁补齐与安全验收）。本文与 `docs/security-ac.md`、`docs/README.md` 已统一按 M5 口径描述。
 - **PR #7 已落地（M4 前）**：Gitleaks 全历史密钥扫描、pip-audit 2.9.0 + OSV 依赖审计、Web 门禁（lint/typecheck/test/build/`check:api`；覆盖率/视觉在 PR #9 合入后自动启用）、MySQL 8.4 迁移往返与 `ci-gate` 汇总（`main` @ `0f10ed4`）。这些是 M4 部署前已生效的 CI 门禁。
-- **CSP/安全响应头**：当前 main（PR #7 合入后）的 `docs/ci-gates.md` 已定义主干/夜间公开站点安全响应头检查；本方案 6.2/6.3 给出具体部署配置，M4 上线 smoke 用 `curl -I` 实测，M5 归档证据。核对 PR #7 的改动仅含 `.github/workflows/ci.yml`、`README.md`、`docs/ci-gates.md`，没有新增后端响应头中间件；运行时下发仍由部署层（Nginx/CDN）实现。
+- **CSP/安全响应头**：当前 main（PR #7 合入后）的 `docs/ci-gates.md` 已定义主干/夜间公开站点安全响应头检查；本方案 6.2/6.3 给出具体部署配置，M4 上线 smoke 用 `curl -I` 实测，M5 归档证据。核对 PR #7 的改动仅含 `.github/workflows/ci.yml`、`README.md`、`docs/ci-gates.md`，没有新增后端响应头中间件；PR #7 未实现运行时 CSP 响应头，属 M4 实施项，运行时下发由部署层（Nginx/CDN）实现。
 - **依赖扫描**：Gitleaks 与 pip-audit/OSV 已在 `ci-gate` 的 required 集合中；M2 起如需前端依赖审计，按 7.5 扩展点加入 npm/pnpm audit。
 
 ## 7. CI/CD
