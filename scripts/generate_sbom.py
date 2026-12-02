@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
-from app.sbom import write_sbom
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 
 def main() -> int:
+    from app.sbom import write_sbom
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--requirements", type=Path, default=Path("requirements.lock"))
     parser.add_argument("--output", type=Path, default=Path("sbom.cdx.json"))
