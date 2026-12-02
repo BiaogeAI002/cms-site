@@ -2205,7 +2205,8 @@
       "verification": "单元+集成：注入 script/iframe/onerror/javascript: 载荷，断言仅保留白名单标签属性，事件属性被剥离。",
       "test_status": "covered",
       "tests": [
-        "backend/tests/test_content.py::test_article_tags_sanitization_and_update"
+        "backend/tests/test_content.py::test_article_tags_sanitization_and_update",
+        "backend/tests/test_content.py::test_image_src_filter_uses_parsed_attributes"
       ]
     },
     {

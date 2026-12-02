@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import uuid
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from posixpath import basename
 from typing import Any, cast
 from urllib.parse import unquote, urlsplit
@@ -70,8 +70,6 @@ from app.security.service import Actor
 RESERVED_SLUGS = frozenset(
     {"api", "public", "preview", "admin", "assets", "media", "sitemap", "robots", "healthz"}
 )
-_IMAGE_SRC_PATTERN = re.compile(r"""<img\b[^>]*\bsrc=["']([^"']+)["']""", re.IGNORECASE)
-_IMG_TAG_PATTERN = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 _ALLOWED_TAGS = frozenset(
     {
         "p",
@@ -112,6 +110,19 @@ _ALLOWED_ATTRIBUTES = {
 }
 
 
+class _ImageSourceParser(HTMLParser):
+    """从已清洗 HTML 的实际 img[src] 属性收集引用。"""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.sources: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "img":
+            return
+        self.sources.extend(value for name, value in attrs if name == "src" and value)
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -143,28 +154,31 @@ def _parse_uuid(value: str) -> uuid.UUID:
 
 def sanitize_html(value: str) -> str:
     """按首版白名单清洗正文，危险标签、属性和 URL 一律移除。"""
-    cleaned = nh3.clean(
+
+    def attribute_filter(tag: str, attribute: str, attribute_value: str) -> str | None:
+        if tag != "img" or attribute != "src":
+            return attribute_value
+        decoded = unquote(attribute_value).strip()
+        if not decoded or "\\" in decoded or any(ord(character) < 32 for character in decoded):
+            return None
+        parsed = urlsplit(decoded)
+        if decoded.startswith("//") or parsed.username is not None or parsed.password is not None:
+            return None
+        if parsed.scheme == "https" and parsed.netloc:
+            return attribute_value
+        if not parsed.scheme and not parsed.netloc and decoded.startswith("/"):
+            return attribute_value
+        return None
+
+    return nh3.clean(
         value,
         tags=_ALLOWED_TAGS,
         attributes=_ALLOWED_ATTRIBUTES,
+        attribute_filter=attribute_filter,
         url_schemes={"http", "https", "mailto"},
         link_rel="noopener noreferrer",
         strip_comments=True,
     )
-
-    def sanitize_img_tag(match: re.Match[str]) -> str:
-        tag = match.group(0)
-        src_match = _IMAGE_SRC_PATTERN.search(tag)
-        if src_match is None:
-            return ""
-        source = unquote(src_match.group(1))
-        if (source.startswith("/") and not source.startswith("//")) or urlsplit(
-            source
-        ).scheme == "https":
-            return tag
-        return ""
-
-    return _IMG_TAG_PATTERN.sub(sanitize_img_tag, cleaned)
 
 
 def _pagination(page: int, page_size: int, total: int) -> Pagination:
@@ -1136,7 +1150,9 @@ def _replace_article_media_refs(
     refs: set[tuple[uuid.UUID, str]] = set()
     if cover_media_id:
         refs.add((cover_media_id, "cover_media_id"))
-    for src in _IMAGE_SRC_PATTERN.findall(body_html):
+    parser = _ImageSourceParser()
+    parser.feed(body_html)
+    for src in parser.sources:
         key = basename(unquote(urlsplit(src).path))
         if not key:
             continue

@@ -256,6 +256,38 @@ def test_article_tags_sanitization_and_update(
     assert editor.get(f"/api/v1/articles/{article.json()['id']}").json()["tags"] == []
 
 
+def test_image_src_filter_uses_parsed_attributes(
+    authenticated: Callable[[str], TestClient],
+) -> None:
+    editor = authenticated("editor")
+    channel = editor.post(
+        "/api/v1/channels",
+        json={"name": "Images", "slug": "images"},
+    ).json()
+    article = editor.post(
+        "/api/v1/articles",
+        json={
+            "channel_id": channel["id"],
+            "title": "Image safety",
+            "slug": "image-safety",
+            "body_html": (
+                """<img src="http://evil.example/a.png" """
+                """alt="src='https://good.example/a.png'">"""
+                """<img src="/\\evil.example/a.png" alt="backslash">"""
+                """<img src="/%5Cevil.example/b.png" alt="encoded backslash">"""
+                """<img src="/media/safe.png?x=1#fragment" alt="safe">"""
+                """<img src="https://cdn.example/safe.png" alt="safe absolute">"""
+            ),
+        },
+    )
+
+    assert article.status_code == 201
+    body = article.json()["body_html"]
+    assert "evil.example" not in body
+    assert 'src="/media/safe.png?x=1#fragment"' in body
+    assert 'src="https://cdn.example/safe.png"' in body
+
+
 def test_repository_scope_returns_not_found_for_cross_site(
     session_factory: sessionmaker[Session],
     seeded: SeedData,
