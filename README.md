@@ -45,7 +45,12 @@ M0 不包含业务端点实现；除 `/healthz` 外的接口按契约在 M1–M3
 │   ├── openapi.yaml                # 契约源（唯一事实来源）
 │   └── openapi.lock.json           # 生成物，CI 校验无漂移
 ├── docs/
+│   ├── README.md                   # 文档索引
 │   ├── spec.md                     # 产品与技术规格
+│   ├── data-model.md               # 数据模型设计
+│   ├── acceptance-tests.md         # 验收测试计划
+│   ├── security-ac.md              # 安全验收标准（AC-SEC）
+│   ├── ci-gates.md                 # CI 门禁设计
 │   └── traceability.json           # 机器可读追踪链
 ├── scripts/
 │   ├── contract_lib.py             # 契约读取/规范化
@@ -111,7 +116,7 @@ pnpm test:visual
 pnpm check:api
 ```
 
-CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `coverage:changed` 后，CI 自动启用 `blocks`/`ui` 的 line、branch 和 changed coverage 90% 硬门禁；视觉回归脚本存在时同样自动执行 Hero/列表/页脚 × 375/768/1440。覆盖率不能替代行为断言。
+CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `coverage:changed` 后，CI 自动启用 `blocks`/`ui` 的 line、branch 和 changed coverage 90% 硬门禁；视觉回归脚本存在时同样自动执行导航、Hero、富文本、图片、列表、页脚 × 375/768/1440（18 张基线）。覆盖率不能替代行为断言。
 
 ## 契约覆盖检查与追踪链
 
@@ -128,7 +133,12 @@ CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `cove
 
 ## 文档
 
+- [文档索引](docs/README.md)
 - [产品与技术规格](docs/spec.md)
+- [数据模型设计](docs/data-model.md)
+- [验收测试计划](docs/acceptance-tests.md)
+- [安全验收标准](docs/security-ac.md)
+- [CI 门禁设计](docs/ci-gates.md)
 - [开发指南](DEVELOPMENT.md)
 - [API 契约](contracts/openapi.yaml)
 - [追踪链](docs/traceability.json)
@@ -142,3 +152,4 @@ CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `cove
 | M2 | Vue 3 管理端、区块编辑器、文章编辑器、媒体库 |
 | M3 | 发布 Worker、SSG、预览、SEO、sitemap/robots/301 |
 | M4 | 上线加固、可观测性、性能与备份演练 |
+| M5 | 门禁补齐与安全验收：required check 全量启用、P0/P1 安全 AC 关闭、证据归档 |

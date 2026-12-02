@@ -1,6 +1,6 @@
 # cms-site 安全验收标准（AC-SEC）
 
-- 文档版本：M0 / 并行轨 B
+- 文档版本：M0（安全验收）
 - 适用范围：单站点企业官网 CMS（数据模型预留 `site_id`）
 - 技术基线：FastAPI + SQLAlchemy + MySQL 8.0 / Alembic；Vue 3 + TypeScript + Vite；SSG 静态发布；首版禁用自定义 HTML/JS
 - 关联文档：`docs/spec.md` 第 4、9、10、11 章；`contracts/openapi.yaml`
@@ -319,7 +319,7 @@
 
 ## 6. 与 spec AC 的映射
 
-映射基于 `docs/spec.md` 11.5 的编号（该文件由并行轨产出，合并前以 PR 版本为准；合并后需复核一次）。本文件不修改 spec 与追踪链，只给出对齐建议。
+映射基于 `docs/spec.md` 11.5 的现行编号（M0 冻结版本，AC-001~AC-034）。M0 合并后已完成一次复核；本文件不修改 spec 与追踪链，只给出对齐建议。
 
 | AC-SEC | spec AC | 关系 | 建议动作 |
 | --- | --- | --- | --- |
@@ -338,17 +338,17 @@
 | AC-SEC-13 | AC-005 | 覆盖 | 同上 |
 | AC-SEC-14 | AC-005 | 覆盖 | 同上 |
 | AC-SEC-15 | AC-006 | 覆盖 | 补充登录 CSRF 与 Origin 校验 |
-| AC-SEC-16 | AC-007、AC-026 | 补充 | 明确限速阈值与多实例要求 |
-| AC-SEC-17 | 无 | 新增 | 建议 spec 新增 AC-027（审计字段与事件） |
-| AC-SEC-18 | 无 | 新增 | 建议 spec 新增 AC-028（保留与去敏） |
-| AC-SEC-19 | 无 | 新增 | 建议 spec 新增 AC-029（CSP 与安全响应头） |
-| AC-SEC-20 | AC-022 | 补充 | 明确生产文档关闭与 no-store |
-| AC-SEC-21 | AC-023 | 扩展 | 在 AC-023 的 CI 门禁中增加安全扫描 job |
-| AC-SEC-22 | 无 | 新增 | 建议 spec 新增 AC-030（依赖与构建供应链） |
-| AC-SEC-23 | 无 | 新增 | 建议 spec 新增 AC-031（启动期配置校验） |
+| AC-SEC-16 | AC-007、AC-026 | 补充 | 明确限速阈值与多实例要求；限速暂无独立 spec AC |
+| AC-SEC-17 | 无 | 新增 | 建议 spec 新增审计 AC；当前编号至 AC-034，新增需从 AC-035 起 |
+| AC-SEC-18 | 无 | 新增 | 建议 spec 新增保留与去敏 AC（AC-035 起） |
+| AC-SEC-19 | 无 | 新增 | 建议 spec 新增 CSP 与安全响应头 AC（AC-035 起） |
+| AC-SEC-20 | AC-034（部分） | 部分覆盖 | 生产文档关闭与 no-store 并入 AC-034 或新增 AC |
+| AC-SEC-21 | AC-023 | 扩展 | AC-023 的 gate 现绑定 `scripts/check_contract.py` 与 `scripts/check_traceability.py`；Gitleaks / pip-audit 已在 CI，尚未绑定 AC gate，建议补绑定 |
+| AC-SEC-22 | 无 | 新增 | 建议 spec 新增依赖与构建供应链 AC（AC-035 起） |
+| AC-SEC-23 | AC-034（部分） | 部分覆盖 | Cookie/CORS 等启动期校验已由 AC-034 覆盖；其余环境校验建议补充 |
 | AC-SEC-24 | AC-024 | 覆盖 | spec 11.5 引用本文件 |
 
-新增 spec AC 后，`docs/traceability.json` 需同步增加对应记录与测试绑定；本文件不直接修改追踪链，避免与并行轨冲突。
+spec 现行 AC-001~AC-034 已冻结；本文件建议的新增项需从 AC-035 起编号，并在 `docs/spec.md` 与 `docs/traceability.json` 同步登记。
 
 ## 7. 落地建议
 
@@ -359,7 +359,7 @@
 
 ## 8. 假设与未决项
 
-- `docs/spec.md` 与契约当前在 PR #1 中并行产出；本文件基于其当前草稿编号，PR #1 合并后复核映射表。
+- `docs/spec.md` 与契约已在 M0 合并冻结（当前 main）；第 6 章映射已按现行 AC 编号复核。
 - 审计日志存储介质未定（数据库表或外部日志服务）；本文件只约束字段、事件、保留期与去敏，不约束实现选型。
 - CSP 与安全响应头的下发位置取决于部署（后端、反向代理或 CDN）；验收以最终响应头为准，不限定实现层。
 - 媒体独立域名尚未确定；若与站点同域，必须启用 `nosniff`、`Content-Disposition` 并继续禁止 SVG，验收标准不变。
