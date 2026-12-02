@@ -32,3 +32,10 @@ def test_development_generates_ephemeral_secret_key(monkeypatch: pytest.MonkeyPa
 
     assert first.secret_key
     assert first.secret_key != second.secret_key
+
+
+def test_empty_secret_key_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CMS_SECRET_KEY", raising=False)
+
+    with pytest.raises(ValidationError):
+        Settings(env="dev", secret_key="", _env_file=None)  # type: ignore[call-arg]

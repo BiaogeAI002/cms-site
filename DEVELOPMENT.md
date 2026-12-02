@@ -30,7 +30,7 @@ cp .env.example .env
 | --- | --- | --- |
 | `CMS_ENV` | `dev` | `dev` / `test` / `prod`；`prod` 关闭交互式文档 |
 | `CMS_DATABASE_URL` | `mysql+pymysql://cms:cms@127.0.0.1:3306/cms` | SQLAlchemy 连接串 |
-| `CMS_SECRET_KEY` | 进程内随机生成 | **生产必须显式设置**，用于会话与预览令牌签名 |
+| `CMS_SECRET_KEY` | 进程内随机生成 | **生产必须显式设置**（≥32 字符），用于会话与预览令牌签名；显式空值会被拒绝 |
 | `CMS_SESSION_COOKIE_NAME` | `cms_session` | 会话 Cookie 名 |
 | `CMS_SESSION_TTL_SECONDS` | `28800` | 会话有效期（8 小时） |
 | `CMS_COOKIE_SECURE` | `false` | 生产环境必须为 `true` |

@@ -30,7 +30,10 @@ class Settings(BaseSettings):
     public_prefix: str = "/public/v1"
 
     database_url: str = "mysql+pymysql://cms:cms@127.0.0.1:3306/cms"
-    secret_key: str = Field(default_factory=lambda: secrets.token_urlsafe(48))
+    secret_key: str = Field(
+        default_factory=lambda: secrets.token_urlsafe(48),
+        min_length=32,
+    )
     session_cookie_name: str = "cms_session"
     session_ttl_seconds: int = 8 * 60 * 60
     cookie_secure: bool = False
