@@ -772,6 +772,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | 视觉回归 | 关键页面/区块变更 | Playwright 截图对比（公开站点与管理端核心页） | M3 |
 | 核心 E2E | 合并前或 nightly | 登录 → 创建页面/文章 → 审核 → 发布 → 公开读取 → 回滚；预览与 301 | M3 |
 | 发布门禁 | 上线前 | 备份/恢复演练、性能预算、安全响应头与依赖审计 | M4 |
+| M5 收口 | M1–M4 增量门禁启用后 | required check 全部启用并纳入分支保护；`docs/security-ac.md` P0/P1 项有执行证据并关闭；门禁证据按 `docs/acceptance-tests.md` 约定归档 | M5 |
 
 M0 先固化门禁定义与 PR 级实现；M1 首个业务 PR 前必须补齐真实 MySQL 迁移往返与 nightly；前端门禁随 M2 前端代码落地，视觉回归与核心 E2E 随 M3 发布链路落地。
 
@@ -799,6 +800,7 @@ M0 先固化门禁定义与 PR 级实现；M1 首个业务 PR 前必须补齐真
 | M2 | 管理端前端：登录、内容列表、区块编辑器、文章编辑器、媒体库 | Vue 3 管理端对接 M1 API；区块编辑与预览可用。 |
 | M3 | 发布与公开站点：outbox Worker、SSG、预览、SEO、sitemap/robots/301 | 发布/下线/回滚 E2E 通过；SEO 与预览 AC 通过。 |
 | M4 | 上线加固：可观测性、限速、备份演练、性能压测、CDN/存储切换预案 | 上线检查清单通过。 |
+| M5 | 门禁补齐与安全验收：M1–M4 期间新增的增量门禁（nightly、核心 E2E、发布演练等）在对应里程碑启用后，由 M5 统一收口；`quality`、`contract`、`web`、`secret_scan`、`dependency_audit`、`mysql-migrations` 与 `ci-gate` 已在 M0 落地 | 所有 required check 在 M5 前全部启用并纳入分支保护，不允许长期以 `not_run` 或“未启用”状态存在；`docs/security-ac.md` 的 P0/P1 项全部有执行证据并关闭；门禁证据按 `docs/acceptance-tests.md` 的证据约定归档；required check 全绿、P0/P1 安全 AC 无未关闭项、证据可追溯。 |
 
 ## 14. 假设与已拍板默认值
 
