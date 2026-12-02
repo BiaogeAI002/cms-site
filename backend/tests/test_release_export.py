@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.cms.publishing import worker
 from app.cms.publishing.exporter import export_active_release_snapshot
 from app.config import Settings
+from app.errors import ApiError, ErrorCode
 from app.models import PublishSlot, Release
 
 
@@ -92,6 +94,27 @@ def test_active_release_snapshot_export_matches_published_artifact(
         active = db.get(Release, (settings.site_id, exported.release_id))
         assert slot is not None and slot.current_release_id == exported.release_id
         assert active is not None and active.activation_state == "active"
+
+
+def test_release_snapshot_export_rejects_unexpected_active_release(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    _publish_page(authenticated, session_factory, settings, tmp_path)
+    output = tmp_path / "artifact" / "content.json"
+    export_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db, pytest.raises(ApiError) as raised:
+        export_active_release_snapshot(
+            db,
+            export_settings,
+            output,
+            expected_release_id=uuid.uuid4(),
+        )
+    assert raised.value.code is ErrorCode.CONFLICT
+    assert raised.value.details == {"reason": "ACTIVE_RELEASE_MISMATCH"}
+    assert not output.exists()
 
 
 @pytest.mark.web_integration

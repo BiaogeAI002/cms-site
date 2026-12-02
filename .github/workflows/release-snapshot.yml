@@ -1,0 +1,88 @@
+name: release-snapshot
+
+# 在可访问生产数据库与 release_root 的私有 runner 上导出 active release。
+# 产物只是 release_artifacts 的只读副本；不会创建 release/job/outbox。
+on:
+  workflow_dispatch:
+    inputs:
+      expected_release_id:
+        description: "可选：要求当前 active release 必须等于该 UUID，避免误导出新批次"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-snapshot-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  export:
+    name: export active release snapshot
+    runs-on: [self-hosted, cms-release]
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      - name: Install backend from hashed lock
+        run: |
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install --no-build-isolation -e . --no-deps
+
+      - name: Export active release
+        env:
+          CMS_ENV: test
+          CMS_DATABASE_URL: ${{ secrets.CMS_DATABASE_URL }}
+          CMS_RELEASE_ROOT: ${{ vars.CMS_RELEASE_ROOT }}
+          CMS_SITE_ID: ${{ vars.CMS_SITE_ID }}
+          EXPECTED_RELEASE_ID: ${{ inputs.expected_release_id }}
+        run: |
+          set -euo pipefail
+          test -n "$CMS_DATABASE_URL"
+          test -n "$CMS_RELEASE_ROOT"
+          output_dir="$RUNNER_TEMP/release-snapshot"
+          mkdir -p "$output_dir"
+          args=()
+          if [ -n "$EXPECTED_RELEASE_ID" ]; then
+            if ! [[ "$EXPECTED_RELEASE_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+              echo "::error title=release id 非法::expected_release_id 必须是 UUID"
+              exit 1
+            fi
+            args+=(--expected-release-id "$EXPECTED_RELEASE_ID")
+          fi
+          python scripts/export_release_snapshot.py \
+            --output "$output_dir/release-snapshot.json" \
+            "${args[@]}" | tee "$RUNNER_TEMP/export-result.txt"
+          sha256sum "$output_dir/release-snapshot.json" \
+            > "$output_dir/release-snapshot.json.sha256"
+          python - "$output_dir/release-snapshot.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          document = json.loads(path.read_text(encoding="utf-8"))
+          for key in ("release_id", "site", "channels", "items", "redirects", "sitemap"):
+              if key not in document:
+                  raise SystemExit(f"release snapshot missing {key}")
+          if not isinstance(document["items"], list):
+              raise SystemExit("release snapshot items must be a list")
+          PY
+
+      - name: Upload release snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: cms-site-release-snapshot
+          path: ${{ runner.temp }}/release-snapshot
+          retention-days: 30
+          if-no-files-found: error

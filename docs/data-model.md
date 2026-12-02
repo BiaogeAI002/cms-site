@@ -530,6 +530,12 @@ JSON 内的 UUID 字段在 API 保存前验证；发布 Worker 再次解引用�
 `release_artifacts.sha256/size_bytes` 后将其原子写入部署输入路径；导出是只读投影，
 不创建新 release、job 或 outbox 事件。
 
+部署侧不把 GitHub `site-dist` 写回 `release_artifacts`。部署 artifact 使用独立命名空间
+`site-dist-<release_id>-r<run_attempt>`、`site-dist-sha256-...` 与 `site-dist-meta-...`；
+metadata 绑定 `release_id`、snapshot SHA-256、commit、site base URL 和 dist manifest
+SHA-256。`release_artifacts` 继续只表示 Worker 在服务端不可变发布目录中的正式产物；
+部署副本是可追溯派生物，不改变该表的只追加语义。
+
 ### 7.3 `release_artifacts`
 
 | 字段 | 类型 | 约束/说明 |

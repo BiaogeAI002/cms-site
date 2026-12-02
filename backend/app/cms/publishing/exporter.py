@@ -29,9 +29,17 @@ def export_active_release_snapshot(
     db: Session,
     settings: Settings,
     output_path: Path,
+    *,
+    expected_release_id: uuid.UUID | None = None,
 ) -> ExportedSnapshot:
     """校验 active 批次的 content artifact 后原子复制到部署输入路径。"""
     release_id = active_release_token(db, settings.site_id)
+    if expected_release_id is not None and expected_release_id != release_id:
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            details={"reason": "ACTIVE_RELEASE_MISMATCH"},
+        )
     release = db.get(Release, (settings.site_id, release_id))
     if release is None or release.status != "succeeded" or release.activation_state != "active":
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "ACTIVE_RELEASE_INVALID"})

@@ -139,3 +139,16 @@ def test_supply_chain_gate_and_audit_grants_are_least_privilege() -> None:
     assert "SHOW GRANTS" in grants
     assert "GRANT SELECT, INSERT ON cms.audit_logs TO 'cms_app'@'%';" in grants
     assert "REVOKE IF EXISTS UPDATE, DELETE ON cms.audit_logs FROM 'cms_app'@'%';" in grants
+
+
+def test_release_snapshot_producer_and_deployment_namespace_are_defined() -> None:
+    root = Path(__file__).resolve().parents[2]
+    producer = (root / ".github" / "workflows" / "release-snapshot.yml").read_text(encoding="utf-8")
+    deploy = (root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+    assert "runs-on: [self-hosted, cms-release]" in producer
+    assert "CMS_DATABASE_URL: ${{ secrets.CMS_DATABASE_URL }}" in producer
+    assert "python scripts/export_release_snapshot.py" in producer
+    assert "name: cms-site-release-snapshot" in producer
+    assert "name: site-dist-${{ steps.resolve-snapshot.outputs.release_id }}" in deploy
+    assert "name: site-dist-${{ needs.build.outputs.release_id }}" in deploy
+    assert "site-dist-meta-" in deploy
