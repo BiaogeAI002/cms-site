@@ -1,6 +1,6 @@
-# CMS Site CI 门禁
+# cms-site CI 门禁
 
-状态：M0 设计冻结候选
+状态：M0 PR 级门禁已在 CI 中落地（`quality` + `contract`）；M1–M5 门禁按里程碑补齐。
 适用仓库：`BiaogeAI002/cms-site`
 适用范围：FastAPI 后端、Vue 3 管理端、公开站点、组件包、SSG 发布产物、OpenAPI 契约与追踪链
 
@@ -78,6 +78,15 @@ CI 的结论只有两种：
 - 可观测性与迁移演练所需的基础 smoke。
 
 主干红灯必须在下一业务合并前定位并修复；夜间红灯不能被下一天的定时运行覆盖为“已恢复”而不说明原因。
+
+### 2.4 M5：门禁补齐与安全验收
+
+M1–M4 的增量门禁（真实 MySQL 迁移往返、nightly、前端零漂移、视觉回归、核心 E2E、发布演练）在对应里程碑启用后，由 M5 统一收口：
+
+- 所有 required check 在 M5 前全部启用并纳入分支保护，不允许长期以 `not_run` 或“未启用”状态存在；
+- `docs/security-ac.md` 的 P0/P1 项全部有执行证据并关闭；
+- 门禁证据（CI run URL、覆盖率报告、迁移往返日志、视觉与 E2E 产物）按 `docs/acceptance-tests.md` 的证据约定归档；
+- M5 退出条件：required check 全绿、P0/P1 安全 AC 无未关闭项、证据可追溯。
 
 ## 3. Required check 与汇总规则
 

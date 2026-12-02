@@ -45,7 +45,12 @@ M0 不包含业务端点实现；除 `/healthz` 外的接口按契约在 M1–M3
 │   ├── openapi.yaml                # 契约源（唯一事实来源）
 │   └── openapi.lock.json           # 生成物，CI 校验无漂移
 ├── docs/
+│   ├── README.md                   # 文档索引
 │   ├── spec.md                     # 产品与技术规格
+│   ├── data-model.md               # 数据模型设计
+│   ├── acceptance-tests.md         # 验收测试计划
+│   ├── security-ac.md              # 安全验收标准（AC-SEC）
+│   ├── ci-gates.md                 # CI 门禁设计
 │   └── traceability.json           # 机器可读追踪链
 ├── scripts/
 │   ├── contract_lib.py             # 契约读取/规范化
@@ -112,7 +117,12 @@ make migrate
 
 ## 文档
 
+- [文档索引](docs/README.md)
 - [产品与技术规格](docs/spec.md)
+- [数据模型设计](docs/data-model.md)
+- [验收测试计划](docs/acceptance-tests.md)
+- [安全验收标准](docs/security-ac.md)
+- [CI 门禁设计](docs/ci-gates.md)
 - [开发指南](DEVELOPMENT.md)
 - [API 契约](contracts/openapi.yaml)
 - [追踪链](docs/traceability.json)
