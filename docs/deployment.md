@@ -764,12 +764,12 @@ CMS_TRUST_PROXY_HEADERS=true
 - `deploy/nginx/public-api-headers.conf`：公开只读 API `/public/v1/` 专用片段；在 `proxy_hide_header` 隐藏上游同名头后注入完整安全头，`Referrer-Policy` 固定为 `no-referrer`，不得用于静态页面或预览。
 - `deploy/nginx/preview-headers.conf`：预览路由专用片段，只补 API 未下发的 HSTS、Permissions-Policy 与 `X-Robots-Tag`，不重复 CSP/Referrer-Policy/nosniff。
 - `deploy/nginx/site.conf.example`：公开站点、`/public/v1/` 与 `/preview/` 反代、独立媒体域的 server/location 示例，演示在每个自行声明 `add_header` 的 location 重复 include，避免继承丢失；公开站点 root 使用规范路径 `/srv/cms/releases/current`。
-- `deploy/nginx/admin-security-headers.conf`：管理端专用安全头片段，CSP 在 `web/admin/src/security-headers.ts` 构建期 meta 的基础上为 `img-src` 增加显式媒体域 `https://media.example.com`（与 `CMS_MEDIA_BASE_URL` 的 origin 对齐，部署时替换；校验可用 `CMS_ADMIN_MEDIA_ORIGIN` 覆盖）；`data:`/`blob:` 仅用于本地预览，`payment=()`、`X-Frame-Options: DENY`；不得与公开站点片段混用。
+- `deploy/nginx/admin-security-headers.conf`：管理端专用安全头片段，CSP 与 `web/admin/src/security-headers.ts` 构建期 meta 逐字一致：`img-src 'self' https://media.example.com data: blob:`（媒体域与 `CMS_MEDIA_BASE_URL` 的 origin 对齐，部署时替换；可用 `CMS_ADMIN_MEDIA_ORIGIN` 覆盖，只取 origin）；`data:`/`blob:` 仅用于本地预览，`payment=()`、`X-Frame-Options: DENY`；不得与公开站点片段混用。
 - `deploy/nginx/admin.conf.example`：管理端独立域名的 server/location 示例，包含 TLS 占位、HSTS、管理端 CSP、`/api/v1/` 反代、HTML `no-store`、哈希资源长缓存、`/docs`/`/redoc`/`/openapi.json` 拒绝与 `/preview/` 显式 404。
 
 管理端 CSP 与公开站点不同，唯一来源是 `web/admin/src/security-headers.ts::ADMIN_CONTENT_SECURITY_POLICY` 加显式媒体域契约：管理端媒体库在浏览器内用 `data:`/`blob:` 预览本地文件、对象 URL 与待上传缩略图（仅本地预览用途），已发布的缩略图/封面来自 `settings.media_base_url`（默认 `https://media.example.com`），因此 `img-src` 必须同时包含这两个本地来源与显式媒体 origin；管理端不发起支付，`Permissions-Policy` 显式 `payment=()`；同时输出 `X-Frame-Options: DENY`，兼容不支持 CSP `frame-ancestors` 的旧浏览器。这个放宽只发生在管理端独立域名，公开站点仍使用不含 `data:`/`blob:` 的标准片段；不得把管理端策略复制到公开站点，也不得把管理端 `img-src` 放宽成 `https:`、`*` 或媒体域通配。
 
-构建期 meta CSP 与响应头 CSP 由浏览器取交集，因此共享契约是“响应头 = 构建期 meta + `img-src` 显式媒体域”，除该媒体域外必须逐字一致。`scripts/check_nginx_templates.sh --static` 按这个契约比对 `admin-security-headers.conf` 与 `ADMIN_CONTENT_SECURITY_POLICY`：前端 handoff 落地前 meta 还没有媒体域，脚本会把默认媒体域补进 meta 后比对并打印提示；前端把同一 origin 加入 meta 后即为逐字一致。媒体域默认 `https://media.example.com`，必须与 `CMS_MEDIA_BASE_URL` 的 origin 相同（去掉 `/media` 路径）；只改 Nginx 或只改 meta 都不足以放行已发布缩略图，也不能用 `https:` 通配绕过。
+构建期 meta CSP 与响应头 CSP 由浏览器取交集，因此共享契约是两份策略逐字一致：`img-src` 都必须是 `'self' <媒体域> data: blob:`，媒体域来自 `CMS_ADMIN_MEDIA_ORIGIN`（默认 `https://media.example.com`，只取 origin）。`scripts/check_nginx_templates.sh --static` 用 python3 解析 `web/admin/src/security-headers.ts` 的 `DEFAULT_ADMIN_MEDIA_ORIGIN` 与 `buildAdminContentSecurityPolicy` 返回数组（兼容旧版数组），再与 Nginx 响应头逐字比对；meta 缺少媒体域或解析结构未知都会显式失败，不会静默跳过。因此合并顺序必须是前端 CSP PR #47 → 本 PR #44；媒体域必须与 `CMS_MEDIA_BASE_URL` 的 origin 相同（去掉 `/media` 路径）；只改 Nginx 或只改 meta 都不足以放行已发布缩略图，也不能用 `https:` 通配绕过。
 
 ```nginx
 # 与 deploy/nginx/security-headers.conf 保持一致；media.example.com 按实际域名替换
