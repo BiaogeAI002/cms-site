@@ -1,0 +1,271 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  createPublicApiSiteRepository,
+  type ApiFetch,
+  type ApiFetchResponse,
+} from '../data/public-api-repository'
+
+const BASE = 'https://api.cms.example.com'
+
+const sitePayload = {
+  id: 'site-1',
+  name: '澄明科技',
+  domain: 'cms.example.com',
+  locale: 'zh-CN',
+  navigation: {
+    revision: 2,
+    items: [
+      { id: 'nav-1', label: '首页', url: '/' },
+      { id: 'nav-2', label: '动态', url: '/articles' },
+    ],
+  },
+  seo_defaults: { title_suffix: ' | 澄明科技', default_description: '默认描述' },
+  organization: { name: '澄明科技', url: 'https://cms.example.com' },
+  updated_at: '2026-01-20T08:00:00Z',
+}
+
+const channelPayload = {
+  id: 'channel-1',
+  name: '动态',
+  slug: 'articles',
+  path: '/articles',
+  description: '产品进展',
+  children: [
+    {
+      id: 'channel-2',
+      name: '子频道',
+      slug: 'child',
+      path: '/articles/child',
+      description: null,
+      children: [],
+    },
+  ],
+}
+
+const pagePayload = {
+  title: '关于澄明科技',
+  slug: 'about',
+  path: '/about',
+  blocks: [
+    {
+      id: 'block-1',
+      type: 'rich_text',
+      schema_version: '1.0',
+      config: { blocks: [] },
+      slots: {},
+    },
+  ],
+  seo: { noindex: false, title: '关于页' },
+  published_at: '2026-01-02T00:00:00Z',
+  updated_at: '2026-01-18T00:00:00Z',
+}
+
+const articlePayload = {
+  title: '区块化内容运营的五个实践',
+  slug: 'blocks-practice',
+  path: '/articles/blocks-practice',
+  summary: '从页面装配到发布快照。',
+  cover_url: null,
+  tags: [{ id: 'tag-1', name: '实践', slug: 'practice' }],
+  published_at: '2026-01-12T02:00:00Z',
+  body_html: '<p>正文</p>',
+  seo: { noindex: false, description: '摘要' },
+  updated_at: '2026-01-14T03:00:00Z',
+  author_name: '林澄',
+}
+
+const sitemapPayload = {
+  site_url: 'https://cms.example.com',
+  entries: [
+    {
+      loc: 'https://cms.example.com/',
+      lastmod: '2026-01-20T08:00:00Z',
+      changefreq: 'weekly',
+      priority: 1,
+    },
+    {
+      loc: 'https://cms.example.com/about',
+      lastmod: '2026-01-18T00:00:00Z',
+      changefreq: 'monthly',
+      priority: 0.8,
+    },
+  ],
+}
+
+function createFetch(routes: Readonly<Record<string, { status?: number; body?: unknown }>>): {
+  fetchImpl: ApiFetch
+  calls: string[]
+} {
+  const calls: string[] = []
+  return {
+    calls,
+    fetchImpl: async (url: string): Promise<ApiFetchResponse> => {
+      calls.push(url)
+      const route = routes[url]
+      if (!route) return { ok: false, status: 404, json: async () => null }
+      return { ok: (route.status ?? 200) < 400, status: route.status ?? 200, json: async () => route.body }
+    },
+  }
+}
+
+const defaultRoutes = {
+  [`${BASE}/public/v1/site`]: { body: sitePayload },
+  [`${BASE}/public/v1/channels`]: { body: [channelPayload] },
+  [`${BASE}/public/v1/pages/about`]: { body: pagePayload },
+  [`${BASE}/public/v1/articles/blocks-practice`]: { body: articlePayload },
+  [`${BASE}/public/v1/articles?page=1&page_size=100`]: {
+    body: {
+      items: [articlePayload],
+      pagination: { page: 1, page_size: 100, total: 1, total_pages: 1 },
+    },
+  },
+  [`${BASE}/public/v1/articles?channel=articles&page=1&page_size=100`]: {
+    body: {
+      items: [articlePayload],
+      pagination: { page: 1, page_size: 100, total: 1, total_pages: 1 },
+    },
+  },
+  [`${BASE}/public/v1/sitemap`]: { body: sitemapPayload },
+  [`${BASE}/public/v1/redirects`]: {
+    body: { items: [{ from_path: '/old-about', to_path: '/about', status_code: 301 }] },
+  },
+} as const
+
+async function createRepository(routes: Readonly<Record<string, { status?: number; body?: unknown }>> = defaultRoutes) {
+  const { fetchImpl, calls } = createFetch(routes)
+  const repository = await createPublicApiSiteRepository({ apiBaseUrl: `${BASE}/`, fetchImpl })
+  return { repository, calls }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('公开 API 仓储', () => {
+  it('加载站点配置并缓存频道树', async () => {
+    const { repository, calls } = await createRepository()
+
+    expect(repository.site.name).toBe('澄明科技')
+    expect(repository.site.navigation).toHaveLength(2)
+    expect((await repository.listChannels()).map((channel) => channel.path)).toEqual(['/articles'])
+    expect((await repository.listChannels())[0]?.children[0]?.description).toBeUndefined()
+    expect((await repository.findChannelByPath('/articles'))?.id).toBe('channel-1')
+    expect(calls.filter((url) => url.endsWith('/channels'))).toHaveLength(1)
+  })
+
+  it('按 slug 取页面/文章并校验最终路径与请求路径一致', async () => {
+    const { repository, calls } = await createRepository()
+
+    const page = await repository.findPageByPath('/about')
+    expect(page?.title).toBe('关于澄明科技')
+    expect(page?.blocks[0]?.type).toBe('rich_text')
+
+    const article = await repository.findArticleByPath('/articles/blocks-practice')
+    expect(article?.authorName).toBe('林澄')
+    expect(article?.bodyHtml).toBe('<p>正文</p>')
+
+    expect(await repository.findPageByPath('/')).toBeUndefined()
+    expect(await repository.findPageByPath('/missing')).toBeUndefined()
+    expect(await repository.findArticleByPath('/articles/missing')).toBeUndefined()
+    expect(calls.some((url) => url.includes('/pages/'))).toBe(true)
+  })
+
+  it('路径不匹配时不返回内容，避免同一内容出现在多个 URL', async () => {
+    const routes = {
+      ...defaultRoutes,
+      [`${BASE}/public/v1/pages/about`]: { body: { ...pagePayload, path: '/team' } },
+    }
+    const { repository } = await createRepository(routes)
+
+    expect(await repository.findPageByPath('/about')).toBeUndefined()
+  })
+
+  it('文章列表支持频道过滤与分页上限', async () => {
+    const { repository } = await createRepository()
+
+    expect(await repository.listArticles()).toHaveLength(1)
+    expect(await repository.listArticles({ channelId: 'channel-1' })).toHaveLength(1)
+    expect(await repository.listArticles({ channelId: 'missing' })).toEqual([])
+
+    const { repository: limited } = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/articles?page=1&page_size=5`]: {
+        body: {
+          items: [articlePayload],
+          pagination: { page: 1, page_size: 5, total: 1, total_pages: 1 },
+        },
+      },
+    })
+    expect(await limited.listArticles({ limit: 5 })).toHaveLength(1)
+  })
+
+  it('sitemap、重定向与内容路由来自公开端快照', async () => {
+    const { repository } = await createRepository()
+
+    expect(await repository.listContentPaths()).toEqual(['/', '/about'])
+    const sitemap = await repository.getSitemap()
+    expect(sitemap?.siteUrl).toBe('https://cms.example.com')
+    expect(sitemap?.entries).toHaveLength(2)
+
+    const redirects = await repository.listRedirects()
+    expect(redirects[0]).toEqual({ fromPath: '/old-about', toPath: '/about', statusCode: 301 })
+
+    // 公开端没有“列出全部页面”的端点，构建期依靠 sitemap 枚举路由。
+    expect(await repository.listPages()).toEqual([])
+  })
+
+  it('非 404 的失败响应让构建失败', async () => {
+    const failed = createFetch({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/site`]: { status: 500 },
+    })
+    await expect(
+      createPublicApiSiteRepository({ apiBaseUrl: BASE, fetchImpl: failed.fetchImpl }),
+    ).rejects.toThrow(/GET \/public\/v1\/site 返回 500/)
+
+    const { repository } = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/sitemap`]: { status: 503 },
+    })
+    await expect(repository.listContentPaths()).rejects.toThrow(/返回 503/)
+  })
+
+  it('详情接口非 404 失败同样中断构建，非法 sitemap 地址被跳过', async () => {
+    const { repository } = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/articles/blocks-practice`]: { status: 500 },
+      [`${BASE}/public/v1/sitemap`]: {
+        body: {
+          site_url: 'https://cms.example.com',
+          entries: [
+            ...sitemapPayload.entries,
+            {
+              loc: 'not-a-url',
+              lastmod: '2026-01-20T08:00:00Z',
+              changefreq: 'weekly',
+              priority: 1,
+            },
+          ],
+        },
+      },
+    })
+
+    await expect(repository.findArticleByPath('/articles/blocks-practice')).rejects.toThrow(
+      /返回 500/,
+    )
+    expect(await repository.listContentPaths()).toEqual(['/', '/about'])
+  })
+
+  it('未注入 fetch 实现时使用全局 fetch', async () => {
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      requests.push(url)
+      return { ok: true, status: 200, json: async () => sitePayload }
+    }))
+
+    const repository = await createPublicApiSiteRepository({ apiBaseUrl: BASE })
+
+    expect(repository.site.id).toBe('site-1')
+    expect(requests).toEqual([`${BASE}/public/v1/site`])
+  })
+})

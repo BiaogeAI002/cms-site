@@ -61,8 +61,7 @@ const targetPaths = [
   'web/packages/blocks',
   'web/packages/ui',
   'web/admin/src',
-  'web/site/src/App.vue',
-  'web/site/src/demo-page.ts',
+  'web/site/src',
 ]
 
 const coveragePath = path.join(webDir, 'coverage/coverage-final.json')

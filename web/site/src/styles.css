@@ -43,3 +43,66 @@ body {
   font-synthesis: none;
   line-height: var(--cms-line-height);
 }
+
+/* 文章正文来自服务端白名单清洗后的 HTML，再由 SafeRichText 以 VNode 渲染。 */
+.cms-article-body {
+  font-family: var(--cms-font-family);
+  color: var(--cms-color-text);
+  line-height: var(--cms-line-height);
+}
+
+.cms-article-body h2,
+.cms-article-body h3,
+.cms-article-body h4 {
+  margin: var(--cms-space-5) 0 var(--cms-space-3);
+  line-height: 1.3;
+}
+
+.cms-article-body p,
+.cms-article-body ul,
+.cms-article-body ol,
+.cms-article-body blockquote,
+.cms-article-body pre,
+.cms-article-body table {
+  margin: 0 0 var(--cms-space-4);
+}
+
+.cms-article-body ul,
+.cms-article-body ol {
+  padding-left: var(--cms-space-5);
+}
+
+.cms-article-body blockquote {
+  padding: var(--cms-space-2) var(--cms-space-4);
+  border-left: 3px solid var(--cms-color-primary);
+  color: var(--cms-color-text-muted);
+}
+
+.cms-article-body a {
+  color: var(--cms-color-primary);
+}
+
+.cms-article-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--cms-radius-md);
+}
+
+.cms-article-body table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.cms-article-body th,
+.cms-article-body td {
+  padding: var(--cms-space-2);
+  border: 1px solid var(--cms-color-border);
+  text-align: left;
+}
+
+.cms-article-body pre {
+  overflow-x: auto;
+  padding: var(--cms-space-3);
+  border-radius: var(--cms-radius-sm);
+  background: var(--cms-color-bg);
+}
