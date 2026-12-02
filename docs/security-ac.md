@@ -253,11 +253,12 @@
 - **威胁场景**：XSS 纵深不足、点击劫持、MIME 嗅探、混合内容、Referer 泄漏。
 - **强制要求**：
   1. 生产环境仅 HTTPS 并启用 HSTS；管理端与公开端均配置 CSP：`default-src 'self'`，`script-src` 不含 `unsafe-inline`（首版无自定义 JS），`frame-ancestors 'none'`，`img-src` 仅当前站点与媒体域，`connect-src` 仅 API 域。
-  2. 响应头至少包含 `X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、最小化 `Permissions-Policy`。
-  3. 管理端响应 `Cache-Control: no-store`。
-- **实现约束**：响应头由后端中间件或反向代理/CDN 统一注入；SSG 静态托管同样配置；CSP 可先 Report-Only 短窗口收集，再切强制。PR #7 未实现运行时 CSP 响应头；CSP/安全响应头仍属 M4 实施项，落地位置为部署层（Nginx/CDN）或后端中间件。
-- **验证方法**：集成测试断言响应头；E2E 浏览器检查无 CSP 违规；手工审查部署配置。
-- **证据形式**：响应头测试节点 + 部署配置审查记录 + CSP 报告样例。
+  2. 页面/静态响应的 `Referrer-Policy` 为 `strict-origin-when-cross-origin`；响应头至少包含 `X-Content-Type-Options: nosniff`、该 Referrer 策略、最小化 `Permissions-Policy`。
+  3. `/public/v1` 与 `/preview` 的响应必须使用更严格的 `Referrer-Policy: no-referrer`，不得放宽为 `strict-origin-when-cross-origin` 或省略；`/public/v1` 的该头由后端中间件/应用响应保证（PR #40），反向代理/CDN 不得覆盖。
+  4. 管理端响应 `Cache-Control: no-store`。
+- **实现约束**：响应头由后端中间件或反向代理/CDN 统一注入，但必须按路径区分：页面/静态用 `strict-origin-when-cross-origin`，`/public/v1` 与 `/preview` 用 `no-referrer`；SSG 静态托管同样配置；CSP 可先 Report-Only 短窗口收集，再切强制。PR #7 未实现运行时 CSP 响应头；CSP/安全响应头仍属 M4 实施项，落地位置为部署层（Nginx/CDN）或后端中间件。
+- **验证方法**：集成测试断言页面/静态为 `strict-origin-when-cross-origin`、`/public/v1` 与 `/preview` 为 `no-referrer`，并验证反向代理/CDN 未覆盖该头；E2E 浏览器检查无 CSP 违规；手工审查部署配置。
+- **证据形式**：响应头测试节点（含 `/public/v1` 与 `/preview` 的 `no-referrer` 断言）+ 部署配置审查记录 + CSP 报告样例。
 
 #### AC-SEC-20 管理面收敛
 
