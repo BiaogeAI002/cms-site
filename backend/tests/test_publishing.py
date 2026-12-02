@@ -1076,6 +1076,53 @@ def test_failed_unpublish_and_concurrent_manual_release_cannot_revive_offline_pa
     assert "page-offline-keep" in sitemap
 
 
+def test_inflight_manual_release_fails_after_page_unpublished(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    editor = authenticated("editor")
+    page_id = _create_approved_page(
+        editor,
+        session_factory,
+        seeded,
+        slug="inflight-offline",
+    )
+    _create_release(editor, key="release-key-inflight-initial")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        initial_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-a")
+        assert initial_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, initial_claim, worker_settings) is True
+
+    manual = _create_release(editor, key="release-key-inflight-manual")
+    with session_factory() as db:
+        manual_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-b")
+        assert manual_claim is not None
+        assert manual_claim.release_id == uuid.UUID(str(manual["id"]))
+    unpublished = editor.post(f"/api/v1/pages/{page_id}/unpublish")
+    assert unpublished.status_code == 200
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, manual_claim, worker_settings) is False
+    with session_factory() as db:
+        failed = db.get(Release, (seeded.site_id, manual_claim.release_id))
+        assert failed is not None and failed.status == "failed"
+
+    with session_factory() as db:
+        unpublish_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-c")
+        assert unpublish_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, unpublish_claim, worker_settings) is True
+    sitemap = (worker_settings.release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
+    assert "page-inflight-offline" not in sitemap
+    with session_factory() as db:
+        page = db.get(Page, (seeded.site_id, uuid.UUID(page_id)))
+        assert page is not None and page.status == "offline"
+
+
 def test_rollback_restores_target_snapshot_and_marks_extra_content_offline(
     authenticated: Callable[[str], TestClient],
     session_factory: sessionmaker[Session],
@@ -1186,6 +1233,66 @@ def test_rollback_restores_target_snapshot_and_marks_extra_content_offline(
         / "index.html"
     ).read_bytes()
     assert rollback_artifact == target_artifact
+
+
+def test_soft_deleted_content_is_not_resurrected_by_rollback(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    editor = authenticated("editor")
+    page_id = _create_approved_page(
+        editor,
+        session_factory,
+        seeded,
+        slug="rollback-deleted",
+    )
+    first = _create_release(editor, key="release-key-rollback-deleted")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        first_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-a")
+        assert first_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, first_claim, worker_settings) is True
+
+    assert editor.post(f"/api/v1/pages/{page_id}/unpublish").status_code == 200
+    with session_factory() as db:
+        unpublish_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-b")
+        assert unpublish_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, unpublish_claim, worker_settings) is True
+
+    rollback = editor.post(
+        "/api/v1/publishing/rollback",
+        headers={"Idempotency-Key": "rollback-key-before-delete"},
+        json={"target_release_id": first["id"]},
+    )
+    assert rollback.status_code == 202, rollback.text
+    assert editor.delete(f"/api/v1/pages/{page_id}").status_code == 204
+
+    with session_factory() as db:
+        rollback_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-c")
+        assert rollback_claim is not None
+        assert rollback_claim.release_id == uuid.UUID(str(rollback.json()["id"]))
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, rollback_claim, worker_settings) is False
+
+    blocked = editor.post(
+        "/api/v1/publishing/rollback",
+        headers={"Idempotency-Key": "rollback-key-after-delete"},
+        json={"target_release_id": first["id"]},
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["details"]["reason"] == "TARGET_RELEASE_HAS_DELETED_CONTENT"
+    with session_factory() as db:
+        page = db.get(Page, (seeded.site_id, uuid.UUID(page_id)))
+        assert page is not None
+        assert page.deleted_at is not None
+        assert page.status != "published"
+    sitemap = (worker_settings.release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
+    assert "page-rollback-deleted" not in sitemap
 
 
 def test_failed_release_can_be_retried_with_a_new_job_generation(

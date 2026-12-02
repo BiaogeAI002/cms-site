@@ -2315,12 +2315,21 @@
       "title": "内容状态流转合法性与审核隔离",
       "feature": "F-008",
       "priority": "P1",
-      "verification": "状态机参数化测试：遍历合法/非法迁移；作者审批自己的内容 403；撤回待审通过 API-059/060 完成且作者只能撤回本人内容；审核意见写入审计记录。",
+      "verification": "参数化合法动作矩阵覆盖 page/article 提交、通过、驳回、撤回及审计 from/to_state；关键非法迁移与创建者/最后编辑者/最后提交者自审返回 403；撤回只允许本人内容。",
       "test_status": "covered",
       "tests": [
         "backend/tests/test_review_workflow.py::test_page_review_end_to_end_publishes_approved_revision",
         "backend/tests/test_review_workflow.py::test_review_four_eyes_reject_and_withdraw",
-        "backend/tests/test_review_workflow.py::test_article_review_preview_revocation_and_unpublish"
+        "backend/tests/test_review_workflow.py::test_article_review_preview_revocation_and_unpublish",
+        "backend/tests/test_review_workflow.py::test_last_editor_cannot_approve_page_or_article",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[page-submit-review-draft-pending_review-page.submitted_review]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[page-approve-pending_review-approved-page.approved]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[page-reject-pending_review-draft-page.rejected]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[page-withdraw-pending_review-draft-page.withdrawn]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-submit-review-draft-pending_review-article.submitted_review]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-approve-pending_review-approved-article.approved]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-reject-pending_review-draft-article.rejected]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-withdraw-pending_review-draft-article.withdrawn]"
       ]
     },
     {

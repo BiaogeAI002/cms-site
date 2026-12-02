@@ -340,6 +340,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 - 任何人不得审核自己创建或最后提交的内容（四眼原则），违反返回 403。
 - 已发布内容被编辑后状态回到 `draft`，但线上快照继续服务旧版本，直到新批次发布成功。
 - 下线只改变内容状态并触发一次移除发布；历史快照不删除，回滚可恢复。
+- 下线/删除推进 publish slot version，使既有排队普通发布失效；Worker 激活前还会复查 ReleaseItem 对应资源未删除且非 offline（rollback 仅允许恢复 offline）。
 - 已发布（`published_revision` 非空）的内容不能硬删除，必须先下线。
 - 每次状态迁移写入审计记录：操作者、动作、前后状态、意见、request_id、时间。
 
@@ -399,6 +400,8 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 下线：`POST /pages/{id}/unpublish` 或 `POST /articles/{id}/unpublish` 把内容置为 `offline`，并在同事务写入 `trigger=unpublish` 的发布批次；Worker 从线上产物移除对应路径，sitemap 同步移除。
 
 回滚：`POST /api/v1/publishing/rollback` 指定一个 `succeeded` 批次。服务端创建 `trigger=rollback` 的新批次，产物直接复用目标快照并原子切换指针，不重新构建内容。回滚后各内容的 `published_revision` 更新为目标快照中的值。
+
+软删除内容不会被回滚隐式恢复：目标批次包含已删除页面/文章时返回 409 `TARGET_RELEASE_HAS_DELETED_CONTENT`；仅 `offline` 内容可通过回滚恢复。已排队回滚在激活前也会复查资源删除状态，失败时不得复活内容。
 
 ## 8. SEO 规范
 

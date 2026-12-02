@@ -256,3 +256,104 @@ def test_article_review_preview_revocation_and_unpublish(
             .order_by(PreviewToken.created_at.desc())
         ).first()
         assert token_row is not None and token_row.revoked_at is not None
+
+
+def test_last_editor_cannot_approve_page_or_article(
+    authenticated: Callable[[str], TestClient],
+) -> None:
+    editor = authenticated("editor")
+    author = authenticated("author")
+
+    page = _page(editor, author, slug="review-last-editor-page")
+    edited_page = editor.patch(
+        f"/api/v1/pages/{page['id']}",
+        json={"title": "Edited by editor", "revision": 1},
+    )
+    assert edited_page.status_code == 200
+    assert author.post(f"/api/v1/pages/{page['id']}/submit-review").status_code == 200
+    page_self_review = editor.post(f"/api/v1/pages/{page['id']}/approve")
+    assert page_self_review.status_code == 403
+    assert page_self_review.json()["error"]["details"]["reason"] == "REVIEW_SELF"
+
+    article = _article(editor, author, slug="review-last-editor-article")
+    edited_article = editor.patch(
+        f"/api/v1/articles/{article['id']}",
+        json={"title": "Edited article by editor", "revision": 1},
+    )
+    assert edited_article.status_code == 200
+    assert author.post(f"/api/v1/articles/{article['id']}/submit-review").status_code == 200
+    article_self_review = editor.post(f"/api/v1/articles/{article['id']}/approve")
+    assert article_self_review.status_code == 403
+    assert article_self_review.json()["error"]["details"]["reason"] == "REVIEW_SELF"
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "action", "expected_from", "expected_to", "audit_action"),
+    [
+        ("page", "submit-review", "draft", "pending_review", "page.submitted_review"),
+        ("page", "approve", "pending_review", "approved", "page.approved"),
+        ("page", "reject", "pending_review", "draft", "page.rejected"),
+        ("page", "withdraw", "pending_review", "draft", "page.withdrawn"),
+        (
+            "article",
+            "submit-review",
+            "draft",
+            "pending_review",
+            "article.submitted_review",
+        ),
+        ("article", "approve", "pending_review", "approved", "article.approved"),
+        ("article", "reject", "pending_review", "draft", "article.rejected"),
+        ("article", "withdraw", "pending_review", "draft", "article.withdrawn"),
+    ],
+)
+def test_review_action_matrix_audits_transition(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    resource_type: str,
+    action: str,
+    expected_from: str,
+    expected_to: str,
+    audit_action: str,
+) -> None:
+    editor = authenticated("editor")
+    author = authenticated("author")
+    reviewer = authenticated("reviewer")
+    resource = (
+        _page(editor, author, slug=f"matrix-{resource_type}-{action}")
+        if resource_type == "page"
+        else _article(editor, author, slug=f"matrix-{resource_type}-{action}")
+    )
+    collection = "pages" if resource_type == "page" else "articles"
+    if action != "submit-review":
+        assert (
+            author.post(f"/api/v1/{collection}/{resource['id']}/submit-review").status_code == 200
+        )
+    actor = author if action in {"submit-review", "withdraw"} else reviewer
+    response = actor.post(
+        f"/api/v1/{collection}/{resource['id']}/{action}",
+        json={"comment": f"{resource_type} {action}"},
+    )
+    assert response.status_code == 200, response.text
+
+    with session_factory() as db:
+        resource_id = uuid.UUID(str(resource["id"]))
+        if resource_type == "page":
+            stored_page = db.get(Page, (seeded.site_id, resource_id))
+            assert stored_page is not None
+            assert stored_page.status == expected_to
+        else:
+            stored_article = db.get(Article, (seeded.site_id, resource_id))
+            assert stored_article is not None
+            assert stored_article.status == expected_to
+        audit = db.scalars(
+            select(AuditLog).where(
+                AuditLog.site_id == seeded.site_id,
+                AuditLog.action == audit_action,
+                AuditLog.resource_id == resource_id,
+            )
+        ).first()
+        assert audit is not None
+        assert audit.from_state == expected_from
+        assert audit.to_state == expected_to
+        assert audit.redacted_diff["comment"] == f"{resource_type} {action}"

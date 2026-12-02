@@ -567,6 +567,46 @@ def _commit_idempotent_command(
         ) from exc
 
 
+def _assert_rollback_target_restorable(
+    db: Session,
+    site_id: uuid.UUID,
+    target: Release,
+) -> None:
+    items = db.scalars(
+        select(ReleaseItem).where(
+            ReleaseItem.site_id == site_id,
+            ReleaseItem.release_id == target.id,
+        )
+    ).all()
+    for item in items:
+        if item.resource_type == "page":
+            page = db.scalar(
+                select(Page).where(
+                    Page.site_id == site_id,
+                    Page.id == item.resource_id,
+                )
+            )
+            if page is None or page.deleted_at is not None:
+                raise ApiError(
+                    409,
+                    ErrorCode.CONFLICT,
+                    details={"reason": "TARGET_RELEASE_HAS_DELETED_CONTENT"},
+                )
+        else:
+            article = db.scalar(
+                select(Article).where(
+                    Article.site_id == site_id,
+                    Article.id == item.resource_id,
+                )
+            )
+            if article is None or article.deleted_at is not None:
+                raise ApiError(
+                    409,
+                    ErrorCode.CONFLICT,
+                    details={"reason": "TARGET_RELEASE_HAS_DELETED_CONTENT"},
+                )
+
+
 def create_release(
     db: Session,
     actor: Actor,
@@ -746,6 +786,7 @@ def rollback_release(
             ErrorCode.PRECONDITION_FAILED,
             details={"reason": "TARGET_RELEASE_NOT_SUCCEEDED"},
         )
+    _assert_rollback_target_restorable(db, actor.site_id, target)
     slot = _ensure_slot(db, actor.site_id)
     snapshots, manifest = _snapshot_content(
         db,
@@ -810,6 +851,7 @@ def unpublish_page(
             _release_items(db, actor.site_id, slot.current_release_id),
         )
     snapshots.pop(("page", str(page.id)), None)
+    slot.version += 1
     page.status = "offline"
     page.updated_at = _now()
     content_service._revoke_preview_tokens(db, actor.site_id, "page", page.id)
@@ -854,6 +896,7 @@ def unpublish_article(
             _release_items(db, actor.site_id, slot.current_release_id),
         )
     snapshots.pop(("article", str(article.id)), None)
+    slot.version += 1
     article.status = "offline"
     article.updated_at = _now()
     content_service._revoke_preview_tokens(db, actor.site_id, "article", article.id)

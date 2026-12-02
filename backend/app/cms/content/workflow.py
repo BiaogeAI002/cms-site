@@ -49,6 +49,8 @@ def _audit_review(
         resource_type,
         resource_id,
         diff,
+        from_state=from_state,
+        to_state=to_state,
     )
 
 
@@ -57,8 +59,9 @@ def _assert_four_eyes(
     *,
     owner_id: uuid.UUID,
     submitted_by: uuid.UUID | None,
+    revision_created_by: uuid.UUID,
 ) -> None:
-    if actor.membership_id == owner_id or actor.membership_id == submitted_by:
+    if actor.membership_id in {owner_id, submitted_by, revision_created_by}:
         raise ApiError(
             403,
             ErrorCode.FORBIDDEN,
@@ -123,6 +126,7 @@ def approve_page_review(
         actor,
         owner_id=page.owner_id,
         submitted_by=page.last_submitted_by,
+        revision_created_by=revision.created_by,
     )
     page.status = "approved"
     page.approved_revision_id = revision.id
@@ -163,6 +167,7 @@ def reject_page_review(
         actor,
         owner_id=page.owner_id,
         submitted_by=page.last_submitted_by,
+        revision_created_by=revision.created_by,
     )
     page.status = "draft"
     page.approved_revision_id = None
@@ -276,6 +281,7 @@ def approve_article_review(
         actor,
         owner_id=article.author_id,
         submitted_by=article.last_submitted_by,
+        revision_created_by=revision.created_by,
     )
     article.status = "approved"
     article.approved_revision_id = revision.id
@@ -316,6 +322,7 @@ def reject_article_review(
         actor,
         owner_id=article.author_id,
         submitted_by=article.last_submitted_by,
+        revision_created_by=revision.created_by,
     )
     article.status = "draft"
     article.approved_revision_id = None

@@ -274,6 +274,42 @@ def _lock_release_and_job(
     return release, job
 
 
+def _assert_release_items_available(db: Session, release: Release) -> None:
+    items = db.scalars(
+        select(ReleaseItem).where(
+            ReleaseItem.site_id == release.site_id,
+            ReleaseItem.release_id == release.id,
+        )
+    ).all()
+    for item in items:
+        if item.resource_type == "page":
+            page = db.scalar(
+                select(Page)
+                .where(
+                    Page.site_id == release.site_id,
+                    Page.id == item.resource_id,
+                )
+                .with_for_update()
+            )
+            if page is None or page.deleted_at is not None:
+                raise StaleActivation("RELEASE_ITEM_DELETED")
+            if release.trigger != "rollback" and page.status == "offline":
+                raise StaleActivation("RELEASE_ITEM_OFFLINE")
+        else:
+            article = db.scalar(
+                select(Article)
+                .where(
+                    Article.site_id == release.site_id,
+                    Article.id == item.resource_id,
+                )
+                .with_for_update()
+            )
+            if article is None or article.deleted_at is not None:
+                raise StaleActivation("RELEASE_ITEM_DELETED")
+            if release.trigger != "rollback" and article.status == "offline":
+                raise StaleActivation("RELEASE_ITEM_OFFLINE")
+
+
 def _verify_files(
     root: Path,
     artifacts: list[tuple[str, bytes, int]],
@@ -310,6 +346,7 @@ def _stage_activation(
     artifacts: list[RenderArtifact],
 ) -> None:
     release, _ = _lock_release_and_job(db, claim)
+    _assert_release_items_available(db, release)
     # 数据库 CAS 是激活提交点；成功后仍保持 running/pending，等待文件指针确认。
     slot_result = cast(
         CursorResult[Any],
@@ -381,6 +418,7 @@ def _publish_content(
                 select(Page).where(
                     Page.site_id == site_id,
                     Page.id == item.resource_id,
+                    Page.deleted_at.is_(None),
                 )
             )
             if page is not None:
@@ -396,6 +434,7 @@ def _publish_content(
                 select(Article).where(
                     Article.site_id == site_id,
                     Article.id == item.resource_id,
+                    Article.deleted_at.is_(None),
                 )
             )
             if article is not None:
