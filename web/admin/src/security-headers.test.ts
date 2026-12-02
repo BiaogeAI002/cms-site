@@ -197,13 +197,44 @@ describe('管理端媒体域配置', () => {
     )
   })
 
-  it('只取配置的 origin，兼容带路径的媒体基址', () => {
+  it('只取配置的 origin，兼容带路径、端口与 IPv6 字面量', () => {
     expect(resolveAdminMediaOrigin('https://cdn.example.com/media')).toBe('https://cdn.example.com')
     expect(resolveAdminMediaOrigin('https://cdn.example.com/')).toBe('https://cdn.example.com')
+    expect(resolveAdminMediaOrigin('https://cdn.example.com:8443/media')).toBe(
+      'https://cdn.example.com:8443',
+    )
+    expect(resolveAdminMediaOrigin('https://[::1]:8443/media')).toBe('https://[::1]:8443')
+    expect(resolveAdminMediaOrigin('https://localhost:8443')).toBe('https://localhost:8443')
+  })
+
+  it('拒绝通配、CSP 分隔符与百分号编码，避免向 img-src 注入新指令', () => {
+    const invalidOrigins = [
+      'https://*.example.com',
+      'https://cdn.example.com;frame-src',
+      'https://cdn.example.com,evil.example.com',
+      'https://cdn.example.com%3Bscript-src',
+      'https://cdn.example.com%2Cevil.example.com',
+      'https://cdn.exa mple.com',
+    ]
+    for (const invalid of invalidOrigins) {
+      expect(() => resolveAdminMediaOrigin(invalid), invalid).toThrow(
+        /合法的 https origin|不是合法 URL/,
+      )
+    }
+  })
+
+  it('拒绝带用户名或密码的 origin', () => {
+    expect(() => resolveAdminMediaOrigin('https://user:pass@cdn.example.com')).toThrow(
+      /用户名或密码/,
+    )
+    expect(() => resolveAdminMediaOrigin('https://user@cdn.example.com')).toThrow(/用户名或密码/)
   })
 
   it('拒绝非 HTTPS 或非法 URL，避免构建产物放行混合内容', () => {
     expect(() => resolveAdminMediaOrigin('http://cdn.example.com')).toThrow(/https/)
+    expect(() => resolveAdminMediaOrigin('ftp://cdn.example.com')).toThrow(/https/)
+    expect(() => resolveAdminMediaOrigin('javascript:alert(1)')).toThrow(/https/)
+    expect(() => resolveAdminMediaOrigin('https://')).toThrow(/合法 URL/)
     expect(() => resolveAdminMediaOrigin('not a url')).toThrow(/合法 URL/)
   })
 })

@@ -293,8 +293,10 @@ object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 - `img-src` 只允许当前站点、显式配置的媒体域，以及本地预览例外 `data:`/`blob:`。
   媒体库、选图弹窗与文章封面渲染后端按 `CMS_MEDIA_BASE_URL` 返回的图片，生产必须
   放行实际媒体域：构建时用 `CMS_ADMIN_MEDIA_ORIGIN` 配置（默认示例域
-  `https://media.example.com`，只取 origin；媒体与页面同域时配置为页面 origin）。默认值
-  同时写入 README 的 Nginx 示例，部署时一并替换。
+  `https://media.example.com`，只取 origin；媒体与页面同域时配置为页面 origin）。构建期
+  只接受合法 https origin：拒绝通配符、`;`/`,` 分隔符、百分号编码、空白以及用户名/密码，
+  避免把分隔符或凭据拼进 CSP 指令；校验失败会直接终止构建。默认值同时写入 README 的
+  Nginx 示例，部署时一并替换。
 - **本地预览例外**：媒体库上传后在当前会话用 object URL 展示缩略图
   （`MediaLibraryView` / `MediaPickerDialog` / `ArticleEditorView` 共用 `media.url`，
   mock 仓库通过 `URL.createObjectURL` 生成），没有服务端可回读地址，因此保留

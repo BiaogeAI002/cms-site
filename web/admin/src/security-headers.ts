@@ -13,9 +13,19 @@ export const DEFAULT_ADMIN_MEDIA_ORIGIN = 'https://media.example.com'
 /**
  * 解析管理端媒体域：
  * - 未配置时使用与部署模板一致的占位媒体域；
- * - 只接受 https，避免 HTTPS 管理端加载混合内容被浏览器拦截；
+ * - 只接受 https 且不含用户名/密码，避免 HTTPS 管理端加载混合内容或在 origin 中夹带凭据；
  * - 带路径的配置取其 origin（CSP 的 img-src 只按来源匹配，不匹配路径）。
+ *
+ * origin 会原样拼进 CSP 的 img-src，必须按 hostname 白名单校验：URL 解析器允许
+ * `https://cdn.example.com;frame-src` 与 `https://cdn.example.com%3Bscript-src`
+ * 这类输入（后者的百分号编码会被解码成分号），直接取 origin 会把
+ * `;frame-src`/`;script-src` 注入为新的 CSP 指令；通配符与逗号同理。
  */
+const ADMIN_MEDIA_HOSTNAME_PATTERN =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$|^\[[0-9a-f:.]+\]$/i
+/** origin 中不允许出现空白、通配符、CSP 分隔符、百分号编码残余或引号/括号。 */
+const ADMIN_MEDIA_FORBIDDEN_ORIGIN_CHARS = /[\s*;,%\\"'`(){}|^<>@]/
+
 export function resolveAdminMediaOrigin(configured?: string): string {
   const value = configured?.trim()
   if (!value) return DEFAULT_ADMIN_MEDIA_ORIGIN
@@ -28,6 +38,15 @@ export function resolveAdminMediaOrigin(configured?: string): string {
   }
   if (url.protocol !== 'https:') {
     throw new Error(`CMS_ADMIN_MEDIA_ORIGIN 必须是 https origin：${value}`)
+  }
+  if (url.username !== '' || url.password !== '') {
+    throw new Error(`CMS_ADMIN_MEDIA_ORIGIN 不能包含用户名或密码：${value}`)
+  }
+  if (
+    !ADMIN_MEDIA_HOSTNAME_PATTERN.test(url.hostname) ||
+    ADMIN_MEDIA_FORBIDDEN_ORIGIN_CHARS.test(url.origin)
+  ) {
+    throw new Error(`CMS_ADMIN_MEDIA_ORIGIN 不是合法的 https origin：${value}`)
   }
   return url.origin
 }
