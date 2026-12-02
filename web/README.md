@@ -61,7 +61,7 @@ web/
 | `pnpm test:coverage` | Vitest coverage（v8）；blocks/ui/admin 编辑器/site 阈值各 90%，产物在 `coverage/` |
 | `pnpm coverage:changed` | 相对 `origin/main` 的变更行覆盖率（读取 `coverage/coverage-final.json`） |
 | `pnpm test:visual` | Playwright 视觉回归（375/768/1440，六个区块） |
-| `pnpm ci` | 本地串联 lint / typecheck / test / coverage / build / check:api |
+| `pnpm ci:web` | 本地串联 lint / typecheck / test / coverage / build / check:api |
 | `pnpm test:visual:update` | 更新视觉回归基线 |
 | `pnpm build` | 递归构建 admin 与 site；site 产出预渲染静态 HTML |
 | `pnpm generate:api` | 从 `contracts/openapi.lock.json` 生成类型 |
@@ -124,6 +124,6 @@ pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pn
 - 不实现登录、真实内容 CRUD、媒体上传或真实 API 请求；页面保存与区块取数都是本地 mock。
 - 区块 schema 随包发布；M4 接入 `GET /api/v1/blocks/schemas`（API-044）后以其为准，前端定义仍需存在对应 type@version 的 View/Edit 才能渲染。
 - 区块级富文本使用结构化片段（段落/小标题/列表项），不保存任意 HTML；文章正文的 HTML 白名单清洗仍由服务端负责。
-- 根 CI 只覆盖后端；前端 lane 在 `chore/ci-web-lane`（PR #7）推进。本地 `pnpm ci` 与它接入的命令保持一致
+- 根 CI 只覆盖后端；前端 lane 在 `chore/ci-web-lane`（PR #7）推进。本地 `pnpm ci:web` 与它接入的命令保持一致
   （lint / typecheck / test / coverage / build / check:api），PR #9 在 lane 合入 main 前只能展示本地证据。
 - `packages/api-client` 没有单元测试，由 `pnpm check:api` 的契约零漂移检查覆盖；其余 package 均有测试。
