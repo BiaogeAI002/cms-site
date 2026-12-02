@@ -21,6 +21,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """构建应用实例；测试可传入独立配置，避免共享全局状态。"""
     resolved = settings or get_settings()
     logging.basicConfig(level=resolved.log_level.upper())
+    if resolved.env == "dev":
+        logging.getLogger(__name__).warning(
+            "CMS_ENV=dev：当前使用非生产配置（临时签名密钥、非 Secure Cookie、开放文档）；"
+            "生产部署必须显式设置 CMS_ENV=prod。"
+        )
 
     # 生产环境不暴露交互式文档，减少管理面暴露；契约仍由 /openapi.json 提供给构建流水线。
     docs_enabled = not resolved.is_production
@@ -40,8 +45,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             CORSMiddleware,
             allow_origins=resolved.allowed_origins,
             allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=[
+                "Content-Type",
+                "X-CSRF-Token",
+                "X-Request-ID",
+                "Idempotency-Key",
+            ],
             expose_headers=["X-Request-ID"],
         )
 

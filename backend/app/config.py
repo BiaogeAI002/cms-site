@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     session_cookie_name: str = "cms_session"
     session_ttl_seconds: int = 8 * 60 * 60
     cookie_secure: bool = False
+    cookie_httponly: bool = True
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
     preview_token_ttl_seconds: int = 30 * 60
@@ -53,6 +54,25 @@ class Settings(BaseSettings):
         """生产环境必须显式提供签名密钥，禁止回退到进程内临时密钥。"""
         if self.env == "prod" and "secret_key" not in self.model_fields_set:
             raise ValueError("生产环境必须通过 CMS_SECRET_KEY 显式设置会话签名密钥")
+        return self
+
+    @model_validator(mode="after")
+    def require_secure_cookie_in_production(self) -> Self:
+        """生产会话 Cookie 必须 Secure + HttpOnly，避免部署漏配导致明文传输或被脚本读取。"""
+        if self.env == "prod":
+            if not self.cookie_secure:
+                raise ValueError("生产环境必须设置 CMS_COOKIE_SECURE=true")
+            if not self.cookie_httponly:
+                raise ValueError("生产环境必须保持 CMS_COOKIE_HTTPONLY=true")
+        if self.cookie_samesite == "none" and not self.cookie_secure:
+            raise ValueError("SameSite=None 必须同时启用 Secure Cookie")
+        return self
+
+    @model_validator(mode="after")
+    def reject_wildcard_cors_origin(self) -> Self:
+        """允许凭证的 CORS 配置禁止通配来源，否则等价于放开任意站点携带 Cookie。"""
+        if "*" in self.allowed_origins:
+            raise ValueError("CMS_ALLOWED_ORIGINS 不允许 *：allow_credentials 与通配源不能同时使用")
         return self
 
 

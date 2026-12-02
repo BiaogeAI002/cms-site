@@ -141,6 +141,16 @@
       }
     },
     "responses": {
+      "Conflict": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "slug 重复、revision 过期、非法状态迁移或被引用不可删除，返回 CONFLICT。"
+      },
       "Error": {
         "content": {
           "application/json": {
@@ -151,15 +161,97 @@
         },
         "description": "统一错误响应，错误码见 `Error.code`。"
       },
+      "Forbidden": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "权限不足、CSRF 校验失败或所有权不符，返回 FORBIDDEN；details 给出 required_permission/reason。"
+      },
       "NoContent": {
         "description": "操作成功，无响应体。"
+      },
+      "NotFound": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "资源不存在或不属于当前站点，返回 NOT_FOUND。"
+      },
+      "PayloadTooLarge": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "上传或请求体超过大小限制，返回 PAYLOAD_TOO_LARGE。"
+      },
+      "PreconditionFailed": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "发布前置条件不满足（如目标批次不是 succeeded），返回 PRECONDITION_FAILED。"
+      },
+      "RateLimited": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "登录或接口请求过于频繁，返回 RATE_LIMITED。"
+      },
+      "Unauthorized": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "未登录或会话已过期，返回 UNAUTHENTICATED。"
+      },
+      "UnsupportedMediaType": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "上传文件的 magic number 与允许类型不符，返回 UNSUPPORTED_MEDIA_TYPE。"
+      },
+      "ValidationError": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "参数、区块协议或富文本校验失败，返回 VALIDATION_ERROR。"
       }
     },
     "schemas": {
       "ArticleCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "body_html": {
             "maxLength": 200000,
+            "minLength": 1,
             "type": "string"
           },
           "channel_id": {
@@ -190,6 +282,7 @@
           },
           "title": {
             "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -272,6 +365,7 @@
             "type": "string"
           },
           "revision": {
+            "description": "资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。",
             "minimum": 1,
             "type": "integer"
           },
@@ -322,10 +416,12 @@
         "type": "object"
       },
       "ArticleUpdateRequest": {
+        "additionalProperties": false,
         "minProperties": 1,
         "properties": {
           "body_html": {
             "maxLength": 200000,
+            "minLength": 1,
             "type": "string"
           },
           "channel_id": {
@@ -335,6 +431,11 @@
             "format": "uuid",
             "nullable": true,
             "type": "string"
+          },
+          "revision": {
+            "description": "客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
           },
           "seo": {
             "$ref": "#/components/schemas/SeoMeta"
@@ -355,9 +456,13 @@
           },
           "title": {
             "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           }
         },
+        "required": [
+          "revision"
+        ],
         "type": "object"
       },
       "Block": {
@@ -518,6 +623,11 @@
           "path": {
             "$ref": "#/components/schemas/Path"
           },
+          "revision": {
+            "description": "资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
+          },
           "site_id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -545,11 +655,13 @@
           "sort_order",
           "status",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "revision"
         ],
         "type": "object"
       },
       "ChannelCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "description": {
             "maxLength": 500,
@@ -558,6 +670,7 @@
           },
           "name": {
             "maxLength": 80,
+            "minLength": 1,
             "type": "string"
           },
           "parent_id": {
@@ -602,11 +715,18 @@
         "type": "object"
       },
       "ChannelMoveRequest": {
+        "additionalProperties": false,
+        "description": "调整频道父节点与排序的唯一入口；移动后同步维护内容路径与 301。",
         "properties": {
           "parent_id": {
             "format": "uuid",
             "nullable": true,
             "type": "string"
+          },
+          "revision": {
+            "description": "客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
           },
           "sort_order": {
             "minimum": 0,
@@ -615,7 +735,8 @@
         },
         "required": [
           "parent_id",
-          "sort_order"
+          "sort_order",
+          "revision"
         ],
         "type": "object"
       },
@@ -627,6 +748,8 @@
         "type": "string"
       },
       "ChannelUpdateRequest": {
+        "additionalProperties": false,
+        "description": "仅更新频道元数据（名称、slug、描述、状态）；父节点与排序必须使用 move 接口。",
         "minProperties": 1,
         "properties": {
           "description": {
@@ -636,24 +759,24 @@
           },
           "name": {
             "maxLength": 80,
+            "minLength": 1,
             "type": "string"
           },
-          "parent_id": {
-            "format": "uuid",
-            "nullable": true,
-            "type": "string"
+          "revision": {
+            "description": "客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
           },
           "slug": {
             "$ref": "#/components/schemas/Slug"
-          },
-          "sort_order": {
-            "minimum": 0,
-            "type": "integer"
           },
           "status": {
             "$ref": "#/components/schemas/ChannelStatus"
           }
         },
+        "required": [
+          "revision"
+        ],
         "type": "object"
       },
       "ContentStatus": {
@@ -750,6 +873,7 @@
         "type": "string"
       },
       "LoginRequest": {
+        "additionalProperties": false,
         "properties": {
           "email": {
             "format": "email",
@@ -802,6 +926,11 @@
             ],
             "type": "string"
           },
+          "revision": {
+            "description": "资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
+          },
           "sha256": {
             "pattern": "^[a-f0-9]{64}$",
             "type": "string"
@@ -835,7 +964,8 @@
           "url",
           "alt_text",
           "sha256",
-          "created_at"
+          "created_at",
+          "revision"
         ],
         "type": "object"
       },
@@ -858,15 +988,22 @@
         "type": "object"
       },
       "MediaUpdateRequest": {
+        "additionalProperties": false,
         "properties": {
           "alt_text": {
             "maxLength": 200,
             "nullable": true,
             "type": "string"
+          },
+          "revision": {
+            "description": "客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "required": [
-          "alt_text"
+          "alt_text",
+          "revision"
         ],
         "type": "object"
       },
@@ -884,6 +1021,7 @@
           },
           "label": {
             "maxLength": 60,
+            "minLength": 1,
             "type": "string"
           },
           "page_id": {
@@ -892,8 +1030,9 @@
             "type": "string"
           },
           "url": {
-            "description": "站内相对路径或 https 绝对地址；首版最多两级。",
+            "description": "仅允许站内单斜杠相对路径或 https:// 绝对地址；禁止 javascript:、data:、协议相对 URL 与其他 scheme。",
             "maxLength": 255,
+            "pattern": "^(?:/(?!/)[A-Za-z0-9._~!$&()*+,;=:@%/-]*|https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~!$&()*+,;=:@%/-]*)?)$",
             "type": "string"
           }
         },
@@ -912,10 +1051,16 @@
             },
             "maxItems": 30,
             "type": "array"
+          },
+          "revision": {
+            "description": "资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "required": [
-          "items"
+          "items",
+          "revision"
         ],
         "type": "object"
       },
@@ -926,8 +1071,10 @@
         "description": "Organization 结构化数据源，输出到所有公开页面。",
         "properties": {
           "logo_url": {
+            "description": "必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。",
             "format": "uri",
             "nullable": true,
+            "pattern": "^https?://[^\\s]+$",
             "type": "string"
           },
           "name": {
@@ -937,13 +1084,16 @@
           "same_as": {
             "items": {
               "format": "uri",
+              "pattern": "^https?://[^\\s]+$",
               "type": "string"
             },
             "maxItems": 20,
             "type": "array"
           },
           "url": {
+            "description": "必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。",
             "format": "uri",
+            "pattern": "^https?://[^\\s]+$",
             "type": "string"
           }
         },
@@ -954,6 +1104,7 @@
         "type": "object"
       },
       "PageBlocksUpdateRequest": {
+        "additionalProperties": false,
         "properties": {
           "blocks": {
             "items": {
@@ -963,7 +1114,7 @@
             "type": "array"
           },
           "revision": {
-            "description": "客户端持有的页面修订号；过期返回 409 CONFLICT。",
+            "description": "客户端持有的页面修订号；与当前值不一致返回 409 CONFLICT。",
             "minimum": 1,
             "type": "integer"
           }
@@ -975,6 +1126,7 @@
         "type": "object"
       },
       "PageCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "channel_id": {
             "$ref": "#/components/schemas/Id"
@@ -987,6 +1139,7 @@
           },
           "title": {
             "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -1062,6 +1215,7 @@
             "type": "string"
           },
           "revision": {
+            "description": "资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。",
             "minimum": 1,
             "type": "integer"
           },
@@ -1097,10 +1251,16 @@
         "type": "object"
       },
       "PageUpdateRequest": {
+        "additionalProperties": false,
         "minProperties": 1,
         "properties": {
           "channel_id": {
             "$ref": "#/components/schemas/Id"
+          },
+          "revision": {
+            "description": "客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
           },
           "seo": {
             "$ref": "#/components/schemas/SeoMeta"
@@ -1110,9 +1270,13 @@
           },
           "title": {
             "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           }
         },
+        "required": [
+          "revision"
+        ],
         "type": "object"
       },
       "Pagination": {
@@ -1194,6 +1358,7 @@
               },
               "body_html": {
                 "description": "服务端清洗后的富文本 HTML。",
+                "maxLength": 200000,
                 "type": "string"
               },
               "seo": {
@@ -1489,6 +1654,7 @@
         "type": "object"
       },
       "ReleaseCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "note": {
             "maxLength": 500,
@@ -1545,6 +1711,7 @@
         "type": "string"
       },
       "RollbackRequest": {
+        "additionalProperties": false,
         "properties": {
           "note": {
             "maxLength": 500,
@@ -1567,8 +1734,10 @@
             "type": "string"
           },
           "default_og_image_url": {
+            "description": "必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。",
             "format": "uri",
             "nullable": true,
+            "pattern": "^https?://[^\\s]+$",
             "type": "string"
           },
           "title_suffix": {
@@ -1582,8 +1751,10 @@
       "SeoMeta": {
         "properties": {
           "canonical_url": {
+            "description": "必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。",
             "format": "uri",
             "nullable": true,
+            "pattern": "^https?://[^\\s]+$",
             "type": "string"
           },
           "description": {
@@ -1601,8 +1772,10 @@
             "type": "string"
           },
           "og_image_url": {
+            "description": "必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。",
             "format": "uri",
             "nullable": true,
+            "pattern": "^https?://[^\\s]+$",
             "type": "string"
           },
           "og_title": {
@@ -1640,6 +1813,9 @@
       },
       "Site": {
         "properties": {
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
           "domain": {
             "description": "站点主域名，用于生成 canonical 与 sitemap 绝对地址。",
             "maxLength": 255,
@@ -1660,6 +1836,11 @@
           "organization": {
             "$ref": "#/components/schemas/OrganizationJsonLd"
           },
+          "revision": {
+            "description": "资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
+          },
           "seo_defaults": {
             "$ref": "#/components/schemas/SeoDefaults"
           },
@@ -1674,11 +1855,14 @@
           "locale",
           "seo_defaults",
           "organization",
-          "updated_at"
+          "updated_at",
+          "revision",
+          "created_at"
         ],
         "type": "object"
       },
       "SiteUpdateRequest": {
+        "additionalProperties": false,
         "minProperties": 1,
         "properties": {
           "domain": {
@@ -1691,15 +1875,24 @@
           },
           "name": {
             "maxLength": 120,
+            "minLength": 1,
             "type": "string"
           },
           "organization": {
             "$ref": "#/components/schemas/OrganizationJsonLd"
           },
+          "revision": {
+            "description": "客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
+          },
           "seo_defaults": {
             "$ref": "#/components/schemas/SeoDefaults"
           }
         },
+        "required": [
+          "revision"
+        ],
         "type": "object"
       },
       "SitemapEntry": {
@@ -1772,6 +1965,11 @@
             "maxLength": 50,
             "type": "string"
           },
+          "revision": {
+            "description": "资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
+          },
           "slug": {
             "$ref": "#/components/schemas/Slug"
           }
@@ -1780,14 +1978,17 @@
           "id",
           "name",
           "slug",
-          "created_at"
+          "created_at",
+          "revision"
         ],
         "type": "object"
       },
       "TagCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "maxLength": 50,
+            "minLength": 1,
             "type": "string"
           },
           "slug": {
@@ -1839,16 +2040,26 @@
         "type": "object"
       },
       "TagUpdateRequest": {
+        "additionalProperties": false,
         "minProperties": 1,
         "properties": {
           "name": {
             "maxLength": 50,
+            "minLength": 1,
             "type": "string"
+          },
+          "revision": {
+            "description": "客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。",
+            "minimum": 1,
+            "type": "integer"
           },
           "slug": {
             "$ref": "#/components/schemas/Slug"
           }
         },
+        "required": [
+          "revision"
+        ],
         "type": "object"
       },
       "Timestamp": {
@@ -1904,6 +2115,7 @@
         "type": "object"
       },
       "WorkflowActionRequest": {
+        "additionalProperties": false,
         "properties": {
           "comment": {
             "description": "审核意见或下线原因，写入审计日志。",
@@ -1969,6 +2181,12 @@
             },
             "description": "文章分页列表。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2014,6 +2232,18 @@
             },
             "description": "创建成功。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2046,6 +2276,18 @@
         "responses": {
           "204": {
             "$ref": "#/components/responses/NoContent"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2081,6 +2323,15 @@
             },
             "description": "文章详情。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2098,7 +2349,7 @@
         "x-trace-id": "API-027"
       },
       "patch": {
-        "description": "更新正文时重新执行白名单清洗；已发布文章修改后进入新的草稿修订，线上版本保持不变。\n",
+        "description": "更新文章元数据与正文；必须携带 revision，过期返回 409。更新正文时重新执行白名单清洗；已发布文章修改后进入新的草稿修订。",
         "operationId": "updateArticle",
         "parameters": [
           {
@@ -2128,6 +2379,21 @@
               }
             },
             "description": "更新后的文章。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2179,6 +2445,21 @@
             },
             "description": "状态已更新。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2218,6 +2499,18 @@
               }
             },
             "description": "预览链接已创建。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2269,6 +2562,21 @@
             },
             "description": "状态已更新。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2318,6 +2626,21 @@
               }
             },
             "description": "状态已更新。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2369,6 +2692,21 @@
             },
             "description": "状态已更新，下线任务已入队。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2384,6 +2722,71 @@
         ],
         "x-required-permission": "content.publish",
         "x-trace-id": "API-033"
+      }
+    },
+    "/api/v1/articles/{article_id}/withdraw": {
+      "post": {
+        "description": "待审 → 草稿；作者只能撤回自己提交的内容，编辑与管理员可撤回任意内容。非法状态返回 409。",
+        "operationId": "withdrawArticle",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathArticleId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowActionRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArticleDetail"
+                }
+              }
+            },
+            "description": "状态已更新。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "撤回待审文章",
+        "tags": [
+          "articles"
+        ],
+        "x-required-permission": "content.write",
+        "x-trace-id": "API-060"
       }
     },
     "/api/v1/auth/login": {
@@ -2411,6 +2814,15 @@
             },
             "description": "登录成功。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2436,6 +2848,12 @@
         "responses": {
           "204": {
             "$ref": "#/components/responses/NoContent"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2469,6 +2887,9 @@
             },
             "description": "当前会话信息。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2500,6 +2921,12 @@
               }
             },
             "description": "区块 schema 列表。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2537,6 +2964,18 @@
               }
             },
             "description": "指定类型的区块 schema 列表。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2587,6 +3026,12 @@
             },
             "description": "频道分页列表。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2632,6 +3077,18 @@
             },
             "description": "创建成功。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2664,6 +3121,18 @@
         "responses": {
           "204": {
             "$ref": "#/components/responses/NoContent"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2699,6 +3168,15 @@
             },
             "description": "频道详情。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2716,7 +3194,7 @@
         "x-trace-id": "API-010"
       },
       "patch": {
-        "description": "修改 slug 会改变该频道下内容的路径，服务端自动登记旧路径到新路径的 301 重定向；\n将频道移动到二级频道下会形成三级结构，返回 422。\n",
+        "description": "更新频道元数据；父节点与排序只能通过 move 接口。修改 slug 会改变该频道下内容的路径，服务端自动登记旧路径到新路径的 301 重定向。",
         "operationId": "updateChannel",
         "parameters": [
           {
@@ -2747,6 +3225,21 @@
             },
             "description": "更新后的频道。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2766,7 +3259,7 @@
     },
     "/api/v1/channels/{channel_id}/move": {
       "post": {
-        "description": "更新父频道与排序值；不允许把频道移动到自己的后代之下（409）。",
+        "description": "调整父频道与排序的唯一入口；必须携带 revision，不允许把频道移动到自己的后代之下（409）。",
         "operationId": "moveChannel",
         "parameters": [
           {
@@ -2796,6 +3289,21 @@
               }
             },
             "description": "移动后的频道。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2852,6 +3360,12 @@
               }
             },
             "description": "媒体分页列表。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2911,6 +3425,21 @@
             },
             "description": "上传成功。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2943,6 +3472,18 @@
         "responses": {
           "204": {
             "$ref": "#/components/responses/NoContent"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2978,6 +3519,15 @@
             },
             "description": "媒体元数据。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -2995,7 +3545,7 @@
         "x-trace-id": "API-041"
       },
       "patch": {
-        "description": "当前仅支持修改替代文本（alt）。",
+        "description": "更新媒体元数据；当前仅支持修改替代文本（alt），必须携带 revision。",
         "operationId": "updateMedia",
         "parameters": [
           {
@@ -3025,6 +3575,21 @@
               }
             },
             "description": "更新后的媒体元数据。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3057,6 +3622,12 @@
             },
             "description": "主导航配置。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3074,7 +3645,7 @@
         "x-trace-id": "API-006"
       },
       "put": {
-        "description": "仅管理员可操作；最多两级，重复或循环引用返回 422。",
+        "description": "仅管理员可操作；必须携带 revision，最多两级，重复或循环引用返回 422。",
         "operationId": "updateNavigation",
         "parameters": [
           {
@@ -3101,6 +3672,18 @@
               }
             },
             "description": "更新后的主导航。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3151,6 +3734,12 @@
             },
             "description": "页面分页列表。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3196,6 +3785,18 @@
             },
             "description": "创建成功。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3228,6 +3829,18 @@
         "responses": {
           "204": {
             "$ref": "#/components/responses/NoContent"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3263,6 +3876,15 @@
             },
             "description": "页面详情，含区块与 SEO 配置。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3280,7 +3902,7 @@
         "x-trace-id": "API-016"
       },
       "patch": {
-        "description": "更新标题、slug、频道或 SEO；不接收 blocks，区块通过 `PUT /pages/{page_id}/blocks` 全量保存。\n已发布页面修改后进入新的草稿修订，线上版本保持不变。\n",
+        "description": "更新标题、slug、频道或 SEO；必须携带 revision，过期返回 409。不接收 blocks，区块通过 PUT /pages/{page_id}/blocks 全量保存。已发布页面修改后进入新的草稿修订，线上版本保持不变。",
         "operationId": "updatePage",
         "parameters": [
           {
@@ -3310,6 +3932,21 @@
               }
             },
             "description": "更新后的页面。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3361,6 +3998,21 @@
             },
             "description": "状态已更新。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3411,6 +4063,21 @@
             },
             "description": "保存后的页面。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3450,6 +4117,18 @@
               }
             },
             "description": "预览链接已创建。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3501,6 +4180,21 @@
             },
             "description": "状态已更新。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3550,6 +4244,21 @@
               }
             },
             "description": "状态已更新。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3601,6 +4310,21 @@
             },
             "description": "状态已更新，下线任务已入队。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3616,6 +4340,71 @@
         ],
         "x-required-permission": "content.publish",
         "x-trace-id": "API-023"
+      }
+    },
+    "/api/v1/pages/{page_id}/withdraw": {
+      "post": {
+        "description": "待审 → 草稿；作者只能撤回自己提交的内容，编辑与管理员可撤回任意内容。非法状态返回 409。",
+        "operationId": "withdrawPage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathPageId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowActionRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageDetail"
+                }
+              }
+            },
+            "description": "状态已更新。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "撤回待审页面",
+        "tags": [
+          "pages"
+        ],
+        "x-required-permission": "content.write",
+        "x-trace-id": "API-059"
       }
     },
     "/api/v1/publishing/releases": {
@@ -3650,6 +4439,12 @@
             },
             "description": "发布批次分页列表。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3667,17 +4462,17 @@
         "x-trace-id": "API-046"
       },
       "post": {
-        "description": "将当前所有“已批准”内容打包发布：事务内写入 queued 批次与 outbox 任务，返回 202。\nWorker 持租约构建不可变快照并原子切换线上指针；失败不破坏当前线上版本。\n重复提交同一幂等键不会产生重复批次（见 `Idempotency-Key` 请求头约定）。\n",
+        "description": "将当前所有“已批准”内容打包发布：事务内写入 queued 批次与 outbox 任务，返回 202。Worker 持租约构建不可变快照并原子切换线上指针；失败不破坏当前线上版本。请求必须携带 Idempotency-Key，24 小时内同键重复提交不会产生重复批次。",
         "operationId": "createRelease",
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
           },
           {
-            "description": "可选幂等键，24 小时内重复提交返回同一批次。",
+            "description": "必填。24 小时内相同键的重复请求返回同一 release id 与原 HTTP 状态，不重复构建或切换线上版本。",
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
               "maxLength": 128,
               "minLength": 8,
@@ -3705,6 +4500,18 @@
               }
             },
             "description": "发布任务已入队。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3743,6 +4550,15 @@
             },
             "description": "发布批次详情。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3760,13 +4576,79 @@
         "x-trace-id": "API-048"
       }
     },
+    "/api/v1/publishing/releases/{release_id}/retry": {
+      "post": {
+        "description": "failed → queued：复用原批次的内容选择重新入队，历史失败记录保留，新构建写入独立产物目录；非 failed 状态返回 409。",
+        "operationId": "retryRelease",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathReleaseId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Release"
+                }
+              }
+            },
+            "description": "重试任务已入队。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "重试失败的发布批次",
+        "tags": [
+          "publishing"
+        ],
+        "x-required-permission": "publish.manage",
+        "x-trace-id": "API-061"
+      }
+    },
     "/api/v1/publishing/rollback": {
       "post": {
-        "description": "目标批次必须为 succeeded。服务端创建一个 trigger=rollback 的新批次，\n其产物直接复用目标快照并原子切换线上指针；回滚本身也留下完整批次记录。\n",
+        "description": "目标批次必须为 succeeded。服务端创建一个 trigger=rollback 的新批次，其产物直接复用目标快照并原子切换线上指针；回滚本身也留下完整批次记录。请求必须携带 Idempotency-Key，24 小时内同键重复提交不会创建重复批次。",
         "operationId": "rollbackRelease",
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "description": "必填。24 小时内相同键的重复回滚返回同一 Release id 与原 HTTP 状态，不重复创建批次。",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -3789,6 +4671,24 @@
               }
             },
             "description": "回滚任务已入队。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3821,6 +4721,12 @@
             },
             "description": "当前站点配置。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3838,7 +4744,7 @@
         "x-trace-id": "API-004"
       },
       "patch": {
-        "description": "仅管理员可操作。域名变更后需重新生成 canonical、sitemap 与 301 规则，\n变更本身不会立即触发发布。\n",
+        "description": "仅管理员可操作；必须携带 revision，过期返回 409。域名变更后需重新生成 canonical、sitemap 与 301 规则，变更本身不会立即触发发布。",
         "operationId": "updateSite",
         "parameters": [
           {
@@ -3865,6 +4771,18 @@
               }
             },
             "description": "更新后的站点配置。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3907,6 +4825,12 @@
               }
             },
             "description": "标签分页列表。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -3953,6 +4877,18 @@
             },
             "description": "创建成功。"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -3986,6 +4922,15 @@
           "204": {
             "$ref": "#/components/responses/NoContent"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -4003,7 +4948,7 @@
         "x-trace-id": "API-038"
       },
       "patch": {
-        "description": "修改 slug 后旧标签路径登记 301 重定向。",
+        "description": "修改标签；必须携带 revision。修改 slug 后旧标签路径登记 301 重定向。",
         "operationId": "updateTag",
         "parameters": [
           {
@@ -4033,6 +4978,21 @@
               }
             },
             "description": "更新后的标签。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4123,6 +5083,9 @@
             },
             "description": "公开文章分页列表。"
           },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -4155,6 +5118,9 @@
               }
             },
             "description": "公开文章。"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4219,6 +5185,9 @@
               }
             },
             "description": "公开页面。"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4407,6 +5376,6 @@
   "x-lock": {
     "generator": "scripts/generate_openapi_lock.py",
     "source": "contracts/openapi.yaml",
-    "source_sha256": "92f969d2e3400b385847e7e982e735b84e807556f4bd221a896d847b5b0af027"
+    "source_sha256": "9aaf018c5172445f16cacecbfe63271c0c7978c0960e1255f9a7dffcee3519e0"
   }
 }

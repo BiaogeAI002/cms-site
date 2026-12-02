@@ -19,6 +19,8 @@ import json
 import re
 import sys
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Any, cast
 
@@ -84,12 +86,12 @@ def _section(document: dict[str, Any], name: str, errors: list[str]) -> list[dic
 def _index(
     items: list[dict[str, Any]], prefix: str, section: str, errors: list[str]
 ) -> dict[str, dict[str, Any]]:
-    pattern = re.compile(rf"^{prefix}-\d{{3}}$")
+    pattern = re.compile(rf"^{prefix}-\d{{3,}}$")
     result: dict[str, dict[str, Any]] = {}
     for item in items:
         item_id = item.get("id")
         if not isinstance(item_id, str) or not pattern.fullmatch(item_id):
-            errors.append(f"{section}: 非法 id {item_id!r}，应形如 {prefix}-001")
+            errors.append(f"{section}: 非法 id {item_id!r}，应形如 {prefix}-001（至少 3 位数字）")
             continue
         if item_id in result:
             errors.append(f"{section}: id 重复 {item_id}")
@@ -171,32 +173,56 @@ def _candidate_nodeids(testcase: ET.Element) -> set[str]:
     return {candidate for candidate in candidates if candidate}
 
 
+@dataclass(frozen=True)
+class JUnitResult:
+    """JUnit 对账所需的执行结果。"""
+
+    executed: dict[str, list[bool]] = dataclass_field(default_factory=dict)
+    testcase_count: int = 0
+    skipped: tuple[str, ...] = ()
+
+
 def _testcase_passed(testcase: ET.Element) -> bool:
     """失败、错误或被跳过的 testcase 都不算真正执行通过。"""
     return all(testcase.find(tag) is None for tag in ("failure", "error", "skipped"))
 
 
-def _load_junit(path: Path, errors: list[str]) -> dict[str, list[bool]]:
+def _testcase_label(testcase: ET.Element) -> str:
+    classname = testcase.get("classname", "")
+    name = testcase.get("name", "")
+    return f"{classname}::{name}" if classname else name
+
+
+def _load_junit(path: Path, errors: list[str]) -> JUnitResult:
     if not path.is_file():
         errors.append(
             f"缺少 JUnit 报告 {_display_path(path)}；先运行 make test 或 "
             "pytest --junitxml=reports/junit.xml"
         )
-        return {}
+        return JUnitResult()
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as exc:
         errors.append(f"JUnit 报告解析失败 {_display_path(path)}: {exc}")
-        return {}
+        return JUnitResult()
 
     executed: dict[str, list[bool]] = {}
+    skipped: list[str] = []
+    testcase_count = 0
     for testcase in root.iter("testcase"):
+        testcase_count += 1
+        if testcase.find("skipped") is not None:
+            skipped.append(_testcase_label(testcase))
         passed = _testcase_passed(testcase)
         for nodeid in _candidate_nodeids(testcase):
             executed.setdefault(nodeid, []).append(passed)
     if not executed:
         errors.append(f"JUnit 报告 {_display_path(path)} 中没有可对账的 testcase")
-    return executed
+    return JUnitResult(
+        executed=executed,
+        testcase_count=testcase_count,
+        skipped=tuple(skipped),
+    )
 
 
 def _check_covered_tests(
@@ -471,7 +497,10 @@ def main(argv: list[str] | None = None) -> int:
     document = _load_document(errors)
     spec, _ = load_contract()
     contract_ops = {op.trace_id: op for op in iter_operations(spec)}
-    executed = _load_junit(junit_path, errors)
+    junit = _load_junit(junit_path, errors)
+    executed = junit.executed
+    if junit.skipped:
+        errors.append("JUnit 中存在被跳过的测试，CI 不允许跳过用例：" + "、".join(junit.skipped))
     ci_text = CI_WORKFLOW_PATH.read_text(encoding="utf-8") if CI_WORKFLOW_PATH.is_file() else ""
     if not ci_text:
         errors.append(f"缺少 CI 工作流 {CI_WORKFLOW_PATH.relative_to(ROOT)}，无法校验 gate 脚本")
@@ -559,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
         "追踪链检查通过："
         f"F={len(features)}，WF={len(workflows)}，SM={len(state_machines)}，"
         f"CMP={len(components)}，API={len(apis)}，AC={len(acs)}，"
-        f"JUnit 节点={len(executed)}。"
+        f"JUnit testcase={junit.testcase_count}。"
     )
     return 0
 

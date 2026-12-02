@@ -38,6 +38,19 @@ def _app_with_test_routes() -> FastAPI:
     def unavailable() -> None:
         raise StarletteHTTPException(status_code=503, detail="upstream down")
 
+    @app.get("/_test/leaky-details")
+    def leaky_details() -> None:
+        raise ApiError(
+            400,
+            ErrorCode.BAD_REQUEST,
+            details={
+                "required_permission": "site.manage",
+                "reason": "MISSING_PERMISSION",
+                "sql": "SELECT * FROM secrets",
+                "input": "raw-password",
+            },
+        )
+
     return app
 
 
@@ -109,3 +122,17 @@ def test_unmapped_server_error_uses_internal_error_without_detail() -> None:
     assert error["code"] == "INTERNAL_ERROR"
     assert error["message"] == "服务器内部错误"
     assert "upstream down" not in response.text
+
+
+def test_error_details_are_filtered_by_allowlist() -> None:
+    with TestClient(_app_with_test_routes()) as client:
+        response = client.get("/_test/leaky-details")
+
+    assert response.status_code == 400
+    details = response.json()["error"]["details"]
+    assert details == {
+        "required_permission": "site.manage",
+        "reason": "MISSING_PERMISSION",
+    }
+    assert "SELECT" not in response.text
+    assert "raw-password" not in response.text

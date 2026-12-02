@@ -8,8 +8,8 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 
-os.environ.setdefault("CMS_ENV", "test")
-os.environ.setdefault("CMS_DATABASE_URL", "mysql+pymysql://cms:cms@127.0.0.1:3306/cms_test")
+os.environ["CMS_ENV"] = "test"
+os.environ["CMS_DATABASE_URL"] = "mysql+pymysql://cms:cms@127.0.0.1:3306/cms_test"
 
 import pytest
 from fastapi.testclient import TestClient

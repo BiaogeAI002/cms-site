@@ -177,6 +177,60 @@ components:
     NoContent:
       description: 操作成功，无响应体。
 
+    Unauthorized:
+      description: 未登录或会话已过期，返回 UNAUTHENTICATED。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: 权限不足、CSRF 校验失败或所有权不符，返回 FORBIDDEN；details 给出 required_permission/reason。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: 资源不存在或不属于当前站点，返回 NOT_FOUND。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: slug 重复、revision 过期、非法状态迁移或被引用不可删除，返回 CONFLICT。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PreconditionFailed:
+      description: 发布前置条件不满足（如目标批次不是 succeeded），返回 PRECONDITION_FAILED。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ValidationError:
+      description: 参数、区块协议或富文本校验失败，返回 VALIDATION_ERROR。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PayloadTooLarge:
+      description: 上传或请求体超过大小限制，返回 PAYLOAD_TOO_LARGE。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedMediaType:
+      description: 上传文件的 magic number 与允许类型不符，返回 UNSUPPORTED_MEDIA_TYPE。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimited:
+      description: 登录或接口请求过于频繁，返回 RATE_LIMITED。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
   schemas:
     Id:
       type: string
@@ -302,6 +356,7 @@ components:
           minLength: 8
           maxLength: 128
           format: password
+      additionalProperties: false
     SessionResponse:
       type: object
       required: [user, csrf_token, expires_at]
@@ -327,6 +382,8 @@ components:
           type: string
           format: uri
           nullable: true
+          pattern: ^https?://[^\s]+$
+          description: '必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。'
     OrganizationJsonLd:
       type: object
       required: [name, url]
@@ -338,19 +395,24 @@ components:
         url:
           type: string
           format: uri
+          pattern: ^https?://[^\s]+$
+          description: '必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。'
         logo_url:
           type: string
           format: uri
           nullable: true
+          pattern: ^https?://[^\s]+$
+          description: '必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。'
         same_as:
           type: array
           maxItems: 20
           items:
             type: string
             format: uri
+            pattern: ^https?://[^\s]+$
     Site:
       type: object
-      required: [id, name, domain, locale, seo_defaults, organization, updated_at]
+      required: [id, name, domain, locale, seo_defaults, organization, updated_at, revision, created_at]
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -371,6 +433,12 @@ components:
           $ref: '#/components/schemas/OrganizationJsonLd'
         updated_at:
           $ref: '#/components/schemas/Timestamp'
+        revision:
+          type: integer
+          minimum: 1
+          description: 资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
     SiteUpdateRequest:
       type: object
       minProperties: 1
@@ -378,6 +446,7 @@ components:
         name:
           type: string
           maxLength: 120
+          minLength: 1
         domain:
           type: string
           maxLength: 255
@@ -388,6 +457,13 @@ components:
           $ref: '#/components/schemas/SeoDefaults'
         organization:
           $ref: '#/components/schemas/OrganizationJsonLd'
+        revision:
+          type: integer
+          minimum: 1
+          description: 客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。
+      required:
+        - revision
+      additionalProperties: false
     NavItem:
       type: object
       required: [id, label, url]
@@ -397,10 +473,13 @@ components:
         label:
           type: string
           maxLength: 60
+          minLength: 1
         url:
           type: string
           maxLength: 255
-          description: 站内相对路径或 https 绝对地址；首版最多两级。
+          description: 仅允许站内单斜杠相对路径或 https:// 绝对地址；禁止 javascript:、data:、协议相对 URL 与其他 scheme。
+          pattern: 
+            ^(?:/(?!/)[A-Za-z0-9._~!$&()*+,;=:@%/-]*|https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~!$&()*+,;=:@%/-]*)?)$
         page_id:
           type: string
           format: uuid
@@ -412,13 +491,17 @@ components:
             $ref: '#/components/schemas/NavItem'
     Navigation:
       type: object
-      required: [items]
+      required: [items, revision]
       properties:
         items:
           type: array
           maxItems: 30
           items:
             $ref: '#/components/schemas/NavItem'
+        revision:
+          type: integer
+          minimum: 1
+          description: 资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。
     NavigationUpdateRequest:
       $ref: '#/components/schemas/Navigation'
     ChannelStatus:
@@ -426,8 +509,7 @@ components:
       enum: [enabled, disabled]
     Channel:
       type: object
-      required:
-        [id, site_id, parent_id, name, slug, path, sort_order, status, created_at, updated_at]
+      required: [id, site_id, parent_id, name, slug, path, sort_order, status, created_at, updated_at, revision]
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -458,6 +540,10 @@ components:
           $ref: '#/components/schemas/Timestamp'
         updated_at:
           $ref: '#/components/schemas/Timestamp'
+        revision:
+          type: integer
+          minimum: 1
+          description: 资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。
     ChannelCreateRequest:
       type: object
       required: [name, slug]
@@ -465,6 +551,7 @@ components:
         name:
           type: string
           maxLength: 80
+          minLength: 1
         slug:
           $ref: '#/components/schemas/Slug'
         parent_id:
@@ -481,6 +568,7 @@ components:
           default: 0
         status:
           $ref: '#/components/schemas/ChannelStatus'
+      additionalProperties: false
     ChannelUpdateRequest:
       type: object
       minProperties: 1
@@ -488,24 +576,26 @@ components:
         name:
           type: string
           maxLength: 80
+          minLength: 1
         slug:
           $ref: '#/components/schemas/Slug'
-        parent_id:
-          type: string
-          format: uuid
-          nullable: true
         description:
           type: string
           maxLength: 500
           nullable: true
-        sort_order:
-          type: integer
-          minimum: 0
         status:
           $ref: '#/components/schemas/ChannelStatus'
+        revision:
+          type: integer
+          minimum: 1
+          description: 客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。
+      required:
+        - revision
+      description: 仅更新频道元数据（名称、slug、描述、状态）；父节点与排序必须使用 move 接口。
+      additionalProperties: false
     ChannelMoveRequest:
       type: object
-      required: [parent_id, sort_order]
+      required: [parent_id, sort_order, revision]
       properties:
         parent_id:
           type: string
@@ -514,6 +604,12 @@ components:
         sort_order:
           type: integer
           minimum: 0
+        revision:
+          type: integer
+          minimum: 1
+          description: 客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。
+      description: 调整频道父节点与排序的唯一入口；移动后同步维护内容路径与 301。
+      additionalProperties: false
     ChannelList:
       type: object
       required: [items, pagination]
@@ -545,6 +641,8 @@ components:
           type: string
           format: uri
           nullable: true
+          pattern: ^https?://[^\s]+$
+          description: '必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。'
         og_title:
           type: string
           maxLength: 70
@@ -557,6 +655,8 @@ components:
           type: string
           format: uri
           nullable: true
+          pattern: ^https?://[^\s]+$
+          description: '必须为 http(s) 绝对地址；禁止 javascript:、data: 等 scheme。'
         noindex:
           type: boolean
           default: false
@@ -603,11 +703,11 @@ components:
         revision:
           type: integer
           minimum: 1
-          description: 客户端持有的页面修订号；过期返回 409 CONFLICT。
+          description: 客户端持有的页面修订号；与当前值不一致返回 409 CONFLICT。
+      additionalProperties: false
     PageSummary:
       type: object
-      required:
-        [id, site_id, channel_id, title, slug, path, status, revision, published_at, updated_at]
+      required: [id, site_id, channel_id, title, slug, path, status, revision, published_at, updated_at]
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -627,6 +727,7 @@ components:
         revision:
           type: integer
           minimum: 1
+          description: 资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。
         published_at:
           type: string
           format: date-time
@@ -657,10 +758,12 @@ components:
         title:
           type: string
           maxLength: 200
+          minLength: 1
         slug:
           $ref: '#/components/schemas/Slug'
         seo:
           $ref: '#/components/schemas/SeoMeta'
+      additionalProperties: false
     PageUpdateRequest:
       type: object
       minProperties: 1
@@ -670,10 +773,18 @@ components:
         title:
           type: string
           maxLength: 200
+          minLength: 1
         slug:
           $ref: '#/components/schemas/Slug'
         seo:
           $ref: '#/components/schemas/SeoMeta'
+        revision:
+          type: integer
+          minimum: 1
+          description: 客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。
+      required:
+        - revision
+      additionalProperties: false
     PageList:
       type: object
       required: [items, pagination]
@@ -692,6 +803,7 @@ components:
           maxLength: 2000
           nullable: true
           description: 审核意见或下线原因，写入审计日志。
+      additionalProperties: false
     TagRef:
       type: object
       required: [id, name, slug]
@@ -746,6 +858,7 @@ components:
         revision:
           type: integer
           minimum: 1
+          description: 资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。
         author:
           $ref: '#/components/schemas/UserRef'
         tags:
@@ -782,6 +895,7 @@ components:
         title:
           type: string
           maxLength: 200
+          minLength: 1
         slug:
           $ref: '#/components/schemas/Slug'
         summary:
@@ -791,6 +905,7 @@ components:
         body_html:
           type: string
           maxLength: 200000
+          minLength: 1
         cover_media_id:
           type: string
           format: uuid
@@ -802,6 +917,7 @@ components:
             $ref: '#/components/schemas/Id'
         seo:
           $ref: '#/components/schemas/SeoMeta'
+      additionalProperties: false
     ArticleUpdateRequest:
       type: object
       minProperties: 1
@@ -811,6 +927,7 @@ components:
         title:
           type: string
           maxLength: 200
+          minLength: 1
         slug:
           $ref: '#/components/schemas/Slug'
         summary:
@@ -819,6 +936,7 @@ components:
         body_html:
           type: string
           maxLength: 200000
+          minLength: 1
         cover_media_id:
           type: string
           format: uuid
@@ -830,6 +948,13 @@ components:
             $ref: '#/components/schemas/Id'
         seo:
           $ref: '#/components/schemas/SeoMeta'
+        revision:
+          type: integer
+          minimum: 1
+          description: 客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。
+      required:
+        - revision
+      additionalProperties: false
     ArticleList:
       type: object
       required: [items, pagination]
@@ -842,7 +967,7 @@ components:
           $ref: '#/components/schemas/Pagination'
     Tag:
       type: object
-      required: [id, name, slug, created_at]
+      required: [id, name, slug, created_at, revision]
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -853,6 +978,10 @@ components:
           $ref: '#/components/schemas/Slug'
         created_at:
           $ref: '#/components/schemas/Timestamp'
+        revision:
+          type: integer
+          minimum: 1
+          description: 资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。
     TagCreateRequest:
       type: object
       required: [name, slug]
@@ -860,8 +989,10 @@ components:
         name:
           type: string
           maxLength: 50
+          minLength: 1
         slug:
           $ref: '#/components/schemas/Slug'
+      additionalProperties: false
     TagUpdateRequest:
       type: object
       minProperties: 1
@@ -869,8 +1000,16 @@ components:
         name:
           type: string
           maxLength: 50
+          minLength: 1
         slug:
           $ref: '#/components/schemas/Slug'
+        revision:
+          type: integer
+          minimum: 1
+          description: 客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。
+      required:
+        - revision
+      additionalProperties: false
     TagList:
       type: object
       required: [items, pagination]
@@ -883,8 +1022,8 @@ components:
           $ref: '#/components/schemas/Pagination'
     Media:
       type: object
-      required:
-        [id, site_id, filename, mime_type, size_bytes, width, height, url, alt_text, sha256, created_at]
+      required: [id, site_id, filename, mime_type, size_bytes, width, height, url, alt_text, sha256, created_at, 
+            revision]
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -921,14 +1060,23 @@ components:
           pattern: '^[a-f0-9]{64}$'
         created_at:
           $ref: '#/components/schemas/Timestamp'
+        revision:
+          type: integer
+          minimum: 1
+          description: 资源修订号；每次成功更新 +1。更新请求必须回传客户端持有的值，与当前修订不一致返回 409 CONFLICT。
     MediaUpdateRequest:
       type: object
-      required: [alt_text]
+      required: [alt_text, revision]
       properties:
         alt_text:
           type: string
           maxLength: 200
           nullable: true
+        revision:
+          type: integer
+          minimum: 1
+          description: 客户端持有的资源修订号；与当前值不一致返回 409 CONFLICT。
+      additionalProperties: false
     MediaList:
       type: object
       required: [items, pagination]
@@ -957,8 +1105,7 @@ components:
             type: string
     BlockSchema:
       type: object
-      required:
-        [type, schema_version, title, description, category, config_schema, slots, deprecated]
+      required: [type, schema_version, title, description, category, config_schema, slots, deprecated]
       properties:
         type:
           type: string
@@ -1078,6 +1225,7 @@ components:
           type: string
           maxLength: 500
           nullable: true
+      additionalProperties: false
     RollbackRequest:
       type: object
       required: [target_release_id]
@@ -1088,6 +1236,7 @@ components:
           type: string
           maxLength: 500
           nullable: true
+      additionalProperties: false
     ReleaseList:
       type: object
       required: [items, pagination]
@@ -1189,6 +1338,7 @@ components:
             body_html:
               type: string
               description: 服务端清洗后的富文本 HTML。
+              maxLength: 200000
             seo:
               $ref: '#/components/schemas/SeoMeta'
             updated_at:
@@ -1288,6 +1438,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1306,6 +1462,10 @@ paths:
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1326,6 +1486,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1345,15 +1507,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Site'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
     patch:
       tags: [site]
       operationId: updateSite
       summary: 更新站点配置
-      description: |
-        仅管理员可操作。域名变更后需重新生成 canonical、sitemap 与 301 规则，
-        变更本身不会立即触发发布。
+      description: |-
+        仅管理员可操作；必须携带 revision，过期返回 409。域名变更后需重新生成 canonical、sitemap 与 301 规则，变更本身不会立即触发发布。
       x-trace-id: API-005
       x-required-permission: site.manage
       security:
@@ -1373,6 +1538,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Site'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1392,13 +1565,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Navigation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
     put:
       tags: [site]
       operationId: updateNavigation
       summary: 全量替换主导航
-      description: 仅管理员可操作；最多两级，重复或循环引用返回 422。
+      description: 仅管理员可操作；必须携带 revision，最多两级，重复或循环引用返回 422。
       x-trace-id: API-007
       x-required-permission: site.manage
       security:
@@ -1418,6 +1595,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Navigation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1447,6 +1632,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChannelList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
     post:
@@ -1475,6 +1664,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Channel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1496,15 +1693,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Channel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
     patch:
       tags: [channels]
       operationId: updateChannel
       summary: 更新频道
-      description: |
-        修改 slug 会改变该频道下内容的路径，服务端自动登记旧路径到新路径的 301 重定向；
-        将频道移动到二级频道下会形成三级结构，返回 422。
+      description: |-
+        更新频道元数据；父节点与排序只能通过 move 接口。修改 slug 会改变该频道下内容的路径，服务端自动登记旧路径到新路径的 301 重定向。
       x-trace-id: API-011
       x-required-permission: channel.manage
       security:
@@ -1525,6 +1727,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Channel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -1542,6 +1754,14 @@ paths:
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1550,7 +1770,7 @@ paths:
       tags: [channels]
       operationId: moveChannel
       summary: 移动/排序频道
-      description: 更新父频道与排序值；不允许把频道移动到自己的后代之下（409）。
+      description: 调整父频道与排序的唯一入口；必须携带 revision，不允许把频道移动到自己的后代之下（409）。
       x-trace-id: API-013
       x-required-permission: channel.manage
       security:
@@ -1571,6 +1791,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Channel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1597,6 +1827,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
     post:
@@ -1623,6 +1857,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1644,15 +1886,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
     patch:
       tags: [pages]
       operationId: updatePage
       summary: 更新页面元数据
-      description: |
-        更新标题、slug、频道或 SEO；不接收 blocks，区块通过 `PUT /pages/{page_id}/blocks` 全量保存。
-        已发布页面修改后进入新的草稿修订，线上版本保持不变。
+      description: |-
+        更新标题、slug、频道或 SEO；必须携带 revision，过期返回 409。不接收 blocks，区块通过 PUT /pages/{page_id}/blocks 全量保存。已发布页面修改后进入新的草稿修订，线上版本保持不变。
       x-trace-id: API-017
       x-required-permission: content.write
       security:
@@ -1673,6 +1920,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -1690,6 +1947,14 @@ paths:
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1721,6 +1986,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1750,6 +2025,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1779,6 +2064,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1808,9 +2103,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
+  /api/v1/pages/{page_id}/withdraw:
+    post:
+      tags:
+        - pages
+      operationId: withdrawPage
+      summary: 撤回待审页面
+      description: 待审 → 草稿；作者只能撤回自己提交的内容，编辑与管理员可撤回任意内容。非法状态返回 409。
+      x-trace-id: API-059
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/pages/{page_id}/unpublish:
     post:
       tags: [pages]
@@ -1839,6 +2183,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1864,6 +2218,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PreviewLink'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1891,6 +2253,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArticleList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
     post:
@@ -1919,6 +2285,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -1940,14 +2314,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
     patch:
       tags: [articles]
       operationId: updateArticle
       summary: 更新文章
-      description: |
-        更新正文时重新执行白名单清洗；已发布文章修改后进入新的草稿修订，线上版本保持不变。
+      description: |-
+        更新文章元数据与正文；必须携带 revision，过期返回 409。更新正文时重新执行白名单清洗；已发布文章修改后进入新的草稿修订。
       x-trace-id: API-028
       x-required-permission: content.write
       security:
@@ -1968,6 +2348,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -1985,6 +2375,14 @@ paths:
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2014,6 +2412,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2043,6 +2451,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2072,9 +2490,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
+  /api/v1/articles/{article_id}/withdraw:
+    post:
+      tags:
+        - articles
+      operationId: withdrawArticle
+      summary: 撤回待审文章
+      description: 待审 → 草稿；作者只能撤回自己提交的内容，编辑与管理员可撤回任意内容。非法状态返回 409。
+      x-trace-id: API-060
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathArticleId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/articles/{article_id}/unpublish:
     post:
       tags: [articles]
@@ -2103,6 +2570,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2128,6 +2605,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PreviewLink'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2151,6 +2636,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TagList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
     post:
@@ -2177,6 +2666,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Tag'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2185,7 +2682,7 @@ paths:
       tags: [tags]
       operationId: updateTag
       summary: 更新标签
-      description: 修改 slug 后旧标签路径登记 301 重定向。
+      description: 修改标签；必须携带 revision。修改 slug 后旧标签路径登记 301 重定向。
       x-trace-id: API-037
       x-required-permission: tag.manage
       security:
@@ -2206,6 +2703,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Tag'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -2223,6 +2730,12 @@ paths:
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2254,6 +2767,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MediaList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
     post:
@@ -2291,6 +2808,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Media'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2312,13 +2839,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Media'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
     patch:
       tags: [media]
       operationId: updateMedia
       summary: 更新媒体元数据
-      description: 当前仅支持修改替代文本（alt）。
+      description: 更新媒体元数据；当前仅支持修改替代文本（alt），必须携带 revision。
       x-trace-id: API-042
       x-required-permission: media.write
       security:
@@ -2339,6 +2872,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Media'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -2356,6 +2899,14 @@ paths:
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2376,6 +2927,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BlockSchemaList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2398,6 +2953,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BlockSchemaList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2427,16 +2990,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReleaseList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
     post:
       tags: [publishing]
       operationId: createRelease
       summary: 创建发布批次
-      description: |
-        将当前所有“已批准”内容打包发布：事务内写入 queued 批次与 outbox 任务，返回 202。
-        Worker 持租约构建不可变快照并原子切换线上指针；失败不破坏当前线上版本。
-        重复提交同一幂等键不会产生重复批次（见 `Idempotency-Key` 请求头约定）。
+      description: |-
+        将当前所有“已批准”内容打包发布：事务内写入 queued 批次与 outbox 任务，返回 202。Worker 持租约构建不可变快照并原子切换线上指针；失败不破坏当前线上版本。请求必须携带 Idempotency-Key，24 小时内同键重复提交不会产生重复批次。
       x-trace-id: API-047
       x-required-permission: publish.manage
       security:
@@ -2445,8 +3010,8 @@ paths:
         - $ref: '#/components/parameters/CsrfToken'
         - name: Idempotency-Key
           in: header
-          required: false
-          description: 可选幂等键，24 小时内重复提交返回同一批次。
+          required: true
+          description: 必填。24 小时内相同键的重复请求返回同一 release id 与原 HTTP 状态，不重复构建或切换线上版本。
           schema:
             type: string
             minLength: 8
@@ -2464,6 +3029,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Release'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2486,23 +3059,69 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Release'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
 
+  /api/v1/publishing/releases/{release_id}/retry:
+    post:
+      tags:
+        - publishing
+      operationId: retryRelease
+      summary: 重试失败的发布批次
+      description: failed → queued：复用原批次的内容选择重新入队，历史失败记录保留，新构建写入独立产物目录；非 failed 状态返回 409。
+      x-trace-id: API-061
+      x-required-permission: publish.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathReleaseId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '202':
+          description: 重试任务已入队。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Release'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/publishing/rollback:
     post:
       tags: [publishing]
       operationId: rollbackRelease
       summary: 回滚到历史发布快照
-      description: |
-        目标批次必须为 succeeded。服务端创建一个 trigger=rollback 的新批次，
-        其产物直接复用目标快照并原子切换线上指针；回滚本身也留下完整批次记录。
+      description: |-
+        目标批次必须为 succeeded。服务端创建一个 trigger=rollback 的新批次，其产物直接复用目标快照并原子切换线上指针；回滚本身也留下完整批次记录。请求必须携带 Idempotency-Key，24 小时内同键重复提交不会创建重复批次。
       x-trace-id: API-049
       x-required-permission: publish.manage
       security:
         - sessionCookie: []
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: 必填。24 小时内相同键的重复回滚返回同一 Release id 与原 HTTP 状态，不重复创建批次。
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
       requestBody:
         required: true
         content:
@@ -2516,6 +3135,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Release'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2579,6 +3210,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicPage'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2614,6 +3247,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicArticleList'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -2637,6 +3272,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicArticle'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
 

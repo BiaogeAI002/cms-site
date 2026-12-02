@@ -33,8 +33,9 @@ cp .env.example .env
 | `CMS_SECRET_KEY` | 进程内随机生成 | **生产必须显式设置**（≥32 字符），用于会话与预览令牌签名；显式空值会被拒绝 |
 | `CMS_SESSION_COOKIE_NAME` | `cms_session` | 会话 Cookie 名 |
 | `CMS_SESSION_TTL_SECONDS` | `28800` | 会话有效期（8 小时） |
-| `CMS_COOKIE_SECURE` | `false` | 生产环境必须为 `true` |
-| `CMS_COOKIE_SAMESITE` | `lax` | `lax` / `strict` / `none` |
+| `CMS_COOKIE_SECURE` | `false` | 生产环境必须为 `true`，否则启动失败 |
+| `CMS_COOKIE_HTTPONLY` | `true` | 生产环境必须保持 `true` |
+| `CMS_COOKIE_SAMESITE` | `lax` | `lax` / `strict` / `none`；`none` 必须配合 Secure |
 | `CMS_PREVIEW_TOKEN_TTL_SECONDS` | `1800` | 预览令牌有效期（30 分钟） |
 | `CMS_UPLOAD_MAX_BYTES` | `10485760` | 上传大小上限（10 MiB） |
 | `CMS_ALLOWED_ORIGINS` | `[]` | CORS 白名单，JSON 数组 |
@@ -76,7 +77,7 @@ make check           # 与 CI 相同：lint + typecheck + 覆盖率 + 契约覆�
 - M0 的测试覆盖健康检查、request_id、统一错误格式、数据库脚手架与生产配置约束。
 - **覆盖率硬门禁**：`pyproject.toml` 的 `fail_under = 80` 作为合并覆盖率兜底；`scripts/check_coverage.py` 还会分别校验行覆盖率与分支覆盖率各 ≥ 80%，任一不达标 CI 变红。
 - **JUnit 对账**：`make test` 与 `make test-cov` 都会生成 `reports/junit.xml`；`check_traceability.py` 用它确认 `covered` AC 绑定的 pytest nodeid 真实执行且通过。缺失 JUnit 报告或测试被跳过都会失败。
-- M0 当前 18 个测试，行/分支覆盖率均为 100%；新增功能必须附带测试并保持阈值以上。
+- M0 当前 36 个测试，行/分支覆盖率均为 100%；新增功能必须附带测试并保持阈值以上。
 
 ## 7. 契约变更与覆盖检查
 
@@ -84,10 +85,14 @@ make check           # 与 CI 相同：lint + typecheck + 覆盖率 + 契约覆�
    - 唯一 `operationId` 与 `x-trace-id`（`API-xxx`）；
    - `x-required-permission`（取值见 `docs/spec.md` 4.2 权限矩阵）；
    - 至少一个 tag、成功响应 schema、`default` 统一错误响应；
-   - 管理端写操作声明 `X-CSRF-Token`，管理端操作声明 `sessionCookie`。
+   - 管理端写操作声明 `X-CSRF-Token`，管理端操作声明 `sessionCookie`；
+   - 所有可并发修改资源暴露 `revision`，Update/Move 请求体 required `revision`；
+   - 按端点能力声明 401/403/404/409/412/413/415/422/429 业务错误码；
+   - 创建发布与回滚声明必填 `Idempotency-Key`；
+   - `NavItem.url` 与 SEO URL 使用协议白名单 pattern。
 2. `make openapi` 生成 `contracts/openapi.lock.json`。
 3. 更新 `docs/traceability.json` 的 API 记录（operationId/方法/路径/权限/组件/AC）。
-4. `make check` 通过后提交；锁文件必须与源契约一起提交，CI 会拒绝锁文件漂移。
+4. `make check` 通过后提交；锁文件必须与源契约一起提交，CI 会在内存中重建锁文件并逐字节比较，拒绝任何漂移。
 
 `scripts/check_contract.py` 是**契约覆盖检查**：源契约规范校验、锁文件逐字节一致、操作元数据完整，以及导入 FastAPI 应用比对 `app.openapi()` 后要求运行时 **path/method** 已被契约覆盖。它不是字段级或前端类型的零漂移检查。M2 前端出现后，再增加“由 `openapi.lock.json` 生成 TypeScript 类型 → `git diff --exit-code`”的零漂移门禁，并补齐已实现端点的字段级契约测试（见 `docs/spec.md` 11.7）。
 
@@ -110,7 +115,7 @@ make check           # 与 CI 相同：lint + typecheck + 覆盖率 + 契约覆�
 `.github/workflows/ci.yml` 在 PR 与 main push 时运行两个并行任务：
 
 - `quality`：ruff lint、ruff format check、mypy、pytest（生成 `coverage.json` 与 JUnit）、`check_coverage.py` 行/分支阈值检查。
-- `contract`：先跑 pytest 生成 JUnit 证据，再执行 `check_contract.py`（契约覆盖检查）与 `check_traceability.py`（JUnit 对账）。
+- `contract`：先跑 pytest 生成 JUnit 证据，再执行 `check_contract.py`（契约覆盖检查）与 `check_traceability.py`（JUnit 对账与禁止跳过用例）。
 
 任何一步失败即红。合并前必须两个任务全绿，并保证分支与 `main` 同步、无冲突。
 

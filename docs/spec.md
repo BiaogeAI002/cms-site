@@ -106,8 +106,11 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 
 ### 4.3 会话与 CSRF
 
-- 登录成功后服务端写入 `cms_session` Cookie：`HttpOnly`、`SameSite=Lax`、生产环境 `Secure`；默认 8 小时过期，登录时轮换会话标识。
+- 登录成功后服务端写入 `cms_session` Cookie：`HttpOnly`、`SameSite=Lax`，默认 8 小时过期，登录时轮换会话标识。
+- 生产环境强制 `Secure` + `HttpOnly`；`SameSite=None` 必须同时启用 `Secure`。配置校验拒绝生产环境 `cookie_secure=false` 或 `cookie_httponly=false`，不允许以不安全默认值启动。
 - 登录响应返回 `csrf_token`；所有管理端写请求（POST/PUT/PATCH/DELETE，登录除外）必须携带 `X-CSRF-Token`，缺失或不匹配返回 403 `FORBIDDEN`，`details.reason=CSRF_INVALID`。
+- 登录接口豁免 CSRF 令牌，但必须校验 `Origin`/`Referer` 与站点域名一致，防止登录 CSRF。
+- CORS 只允许显式来源白名单；因为携带凭证，禁止 `*` 通配源（配置校验直接拒绝），并收窄方法与请求头。
 - 登出、改密后当前会话立即失效；过期会话返回 401 `UNAUTHENTICATED`。
 - 登录失败统一返回 401，不区分邮箱是否存在；同一 IP/账号连续失败触发限速，返回 429 `RATE_LIMITED`。
 
@@ -130,6 +133,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | `locale` | string(20) | 如 `zh-CN` |
 | `seo_defaults` | object | `title_suffix`、`default_description`、`default_og_image_url` |
 | `organization` | object | Organization JSON-LD：`name`、`url`、`logo_url`、`same_as[]` |
+| `revision` | int ≥ 1 | 每次成功更新 +1；`PATCH /site` 必须回传，过期返回 409 |
 | `created_at` / `updated_at` | datetime | UTC |
 
 站点配置修改不会自动触发发布；下一次发布批次生效。
@@ -147,10 +151,12 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | `description` | string(500) nullable | 频道描述 |
 | `sort_order` | int ≥ 0 | 同级排序，稳定排序键为 `(sort_order, id)` |
 | `status` | enum | `enabled` / `disabled`；disabled 不出现在公开端 |
+| `revision` | int ≥ 1 | 每次成功更新 +1；PATCH 与 move 都必须回传 |
 | `created_at` / `updated_at` | datetime | UTC |
 
 约束：
 
+- 频道元数据（名称、slug、描述、状态）通过 `PATCH /channels/{id}` 更新；父节点与排序只能通过 `POST /channels/{id}/move` 调整，避免两个入口产生冲突。
 - 深度最多两级：不允许给二级频道再挂子频道；移动频道时若目标父节点有父节点则拒绝。
 - 不允许把频道移动到自己或自己的后代下（首版只有两级，仍显式校验）。
 - 频道 slug 或父节点变化会改变其下内容路径，必须登记 301 重定向。
@@ -208,6 +214,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | `site_id` | UUID | 租户隔离 |
 | `name` | string(50) | 站点内唯一 |
 | `slug` | string(80) | 站点内唯一 |
+| `revision` | int ≥ 1 | 每次成功更新 +1；更新必须回传 |
 | `created_at` | datetime | UTC |
 
 删除标签会解除文章关联，不删除文章；标签页与标签路径变更同样登记 301。
@@ -226,6 +233,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | `sha256` | string(64) | 内容校验和 |
 | `alt_text` | string(200) nullable | 无障碍替代文本 |
 | `created_by` | UUID | 上传者 |
+| `revision` | int ≥ 1 | 每次成功更新 +1；PATCH 必须回传 |
 | `created_at` | datetime | UTC |
 
 禁止 SVG（可携带脚本），禁止可执行文件；图片解码失败或尺寸超过 12,000 px 拒绝。
@@ -233,7 +241,8 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 ### 5.7 导航（Navigation）
 
 - 站点级主导航，最多两级，单项子节点 ≤ 30。
-- 每项包含 `id`、`label`、`url`、可选 `page_id`；`url` 只允许站内相对路径或 `https://` 绝对地址。
+- 每项包含 `id`、`label`、`url`、可选 `page_id`；`url` 只允许单斜杠站内相对路径或 `https://` 绝对地址，禁止 `javascript:`、`data:`、协议相对 URL（`//host`）与其他 scheme。
+- 导航配置带 `revision`，全量替换时客户端必须回传，过期返回 409。
 - 导航不参与内容状态机，修改后随下一次发布批次生效。
 
 ## 6. 区块协议
@@ -268,6 +277,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 4. `slots` 的键必须在该区块 schema 声明内；槽位内区块类型不得超过 `allowed_types`，为空表示不限制。
 5. 单页区块总数 ≤ 200；单槽位 ≤ 50；嵌套深度 ≤ 5（首版实际组件不超过 3 层）。
 6. `id` 由客户端生成 UUID 并在页面内唯一；重复 id 返回 422。
+7. 公开渲染遇到注册表缺失的 `type`（例如已下线组件）时：跳过该区块并记录 warning/指标，页面仍返回 200；其余区块正常输出，禁止把未知 `config` 透传到前端，也禁止 500。
 
 ### 6.3 版本演进
 
@@ -275,6 +285,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 - 旧版本可标记 `deprecated=true`，编辑器不得新建该版本，但已存内容仍可读取与渲染。
 - 删除区块类型前必须完成内容迁移，迁移脚本与发布批次分开执行。
 - 首版不提供自定义 HTML/JS 区块，也不允许在 config 中存放脚本 URL 或 `javascript:` 链接。
+- 公开端只渲染当前发布快照中仍被注册的区块类型；未知类型按 6.2 的降级规则处理，保证历史内容不会因组件下线导致整页 500。
 
 ### 6.4 注册与读取
 
@@ -301,7 +312,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | 从 | 到 | 动作 | 所需权限 | 触发接口 |
 | --- | --- | --- | --- | --- |
 | draft | pending_review | submit_review | `content.write` | API-020 / API-030 |
-| pending_review | draft | withdraw | `content.write` | 编辑器撤回（M1 实现，复用审核接口语义） |
+| pending_review | draft | withdraw | `content.write` | API-059 / API-060（作者撤回本人内容，编辑/管理员可撤回任意内容） |
 | pending_review | draft | reject | `content.review` | API-022 / API-032 |
 | pending_review | approved | approve | `content.review` | API-021 / API-031 |
 | approved | draft | edit | `content.write` | API-017 / API-028 |
@@ -338,9 +349,9 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | running | succeeded | worker_completed | `system` |
 | running | failed | worker_failed | `system` |
 | running | queued | lease_expired | `system` |
-| failed | queued | retry | `publish.manage` |
+| failed | queued | retry | `publish.manage`（API-061） |
 
-终态 `succeeded` / `failed` 不可回退为其他状态；重试创建新的尝试记录或重置失败批次，由 M3 实现确定，但不得复用已成功的快照目录名。
+终态 `succeeded` / `failed` 不可回退为其他状态；`POST /publishing/releases/{release_id}/retry` 只允许 failed 批次，复用原内容选择重新入队，历史失败记录保留，新构建写入独立产物目录，不得复用已成功的快照目录名。
 
 ### 7.3 SM-003 预览令牌状态机
 
@@ -371,7 +382,8 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 5. 同一事务内把 included 内容的 `published_revision` 更新为快照修订、状态改为 `published`，批次改为 `succeeded`。
 6. 任一步失败：批次标记 `failed` 并记录摘要错误；`current` 指针保持原值，线上不受影响；outbox 任务可重试。
 7. 租约到期未续租时，其他 Worker 可接管；因产物写入独立目录并使用唯一键，重复执行不会污染线上快照。
-8. 幂等：`Idempotency-Key` 在 24 小时内映射到同一 `release_id`；重复提交不新建批次。
+8. 幂等：创建发布必须携带 `Idempotency-Key`；24 小时内相同键映射到同一 `release_id`，重复提交返回同一批次与原 HTTP 状态，不重复构建。
+9. 重试：failed 批次可通过 `POST /api/v1/publishing/releases/{release_id}/retry` 回到 queued；重试复用原批次的内容选择，产生新的构建尝试与独立快照目录。
 
 下线：`POST /pages/{id}/unpublish` 或 `POST /articles/{id}/unpublish` 把内容置为 `offline`，并在同事务写入 `trigger=unpublish` 的发布批次；Worker 从线上产物移除对应路径，sitemap 同步移除。
 
@@ -429,6 +441,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 
 ### 9.2 RBAC 与站点隔离
 
+- M1 起认证采用路由级默认拒绝：除显式 public allowlist（登录、健康检查、公开读取）外，所有端点默认要求会话；新增路由必须同时写入契约，契约覆盖检查会拒绝未声明认证的非 public 操作。
 - 权限校验在路由依赖与服务层双重执行；不得只依赖前端隐藏按钮。
 - 所有权校验（作者只能操作本人内容）在服务层完成，跨站点与跨用户访问统一 404/403 且不泄露细节。
 - 所有管理端端点声明 `x-required-permission`；追踪链与契约覆盖检查会核对权限集合。
@@ -456,9 +469,10 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 
 ### 9.5 其他基线
 
-- 生产环境仅 HTTPS，Cookie `Secure`；管理端与公开端同源或明确 CORS 白名单。
-- 请求体大小、分页上限、上传数量均有限制；错误响应不含堆栈与 SQL。
-- 依赖漏洞扫描与密钥扫描在 CI 后续里程碑加入；M0 先保证仓库无密钥、配置全部走环境变量。
+- 生产环境仅 HTTPS，Cookie 强制 `Secure` + `HttpOnly`；管理端与公开端同源或使用显式 CORS 白名单，禁止携带凭证时使用 `*` 通配源。
+- 请求体大小、分页上限、上传数量均有限制；错误响应不含堆栈与 SQL，`details` 只输出白名单字段。
+- 供应链：GitHub Actions 已固定到 commit SHA；gitleaks 与 pip-audit 在 M1 前加入 CI（M0 记录为后续阻断项）。
+- 登录请求校验 Origin/Referer；M1 认证实现采用路由级默认拒绝 + public allowlist，并增加按契约遍历非 public 操作断言 401/403 的测试。
 - 审计日志记录登录、权限拒绝、内容状态迁移、发布/回滚/下线、媒体删除，保留 180 天。
 
 ## 10. API 约定
@@ -468,9 +482,10 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 - 管理端前缀 `/api/v1`，公开端前缀 `/public/v1`，系统探针 `/healthz`。
 - 资源 ID 为 UUID；时间为 UTC RFC 3339；金额等无关字段不出现。
 - 管理端认证使用 `cms_session` Cookie；写操作要求 `X-CSRF-Token`。
-- 列表统一 `{items, pagination}`；`page` 从 1 开始，`page_size` 默认 20、最大 100，越界返回 422。
-- 乐观锁使用内容 `revision`；过期返回 409 `CONFLICT`。
-- 创建发布的幂等键为 `Idempotency-Key`，24 小时内重复请求返回同一批次。
+- 列表统一 `{items, pagination}`；`page` 从 1 开始，`page_size` 默认 20、最大 100，越界返回 422。树/查找表例外：`GET /public/v1/channels` 返回频道树数组，区块 schema 与 redirects 返回 `{items}` 集合，不分页。
+- 乐观锁统一使用资源 `revision`：站点、导航、频道、标签、媒体、页面、文章都暴露 `revision`，所有 Update/Move 请求体必须携带客户端持有的 revision，不一致返回 409 `CONFLICT`。页面区块保存同样使用 `PageBlocksUpdateRequest.revision`。
+- 创建发布与回滚必须携带 `Idempotency-Key`；24 小时内相同键返回首次创建的 `Release` 与原 HTTP 状态，不重复构建。无键请求直接 422，不保证幂等。
+- 每个操作在契约中显式声明适用业务错误码（401/403/404/409/412/413/415/422/429），`default` 仅作为未预期错误的兜底；客户端按 `error.code` 分支。
 - 公开端只读且可缓存；管理端响应默认 `Cache-Control: no-store`。
 
 ### 10.2 错误格式
@@ -503,6 +518,8 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 
 权限错误使用 401（未认证）与 403（已认证但权限不足）；403 的 `details.required_permission` 必须给出缺失权限，`details.reason` 取 `MISSING_PERMISSION`、`OWNERSHIP_REQUIRED`、`CSRF_INVALID`、`SELF_REVIEW_FORBIDDEN` 之一。
 
+`details` 只允许白名单字段（`required_permission`、`reason`、`errors`、`current_revision`、`expected_revision`、`field`、`block_type`、`schema_version`、`media_type`、`max_bytes`）；校验错误仅保留 `loc/msg/type`，禁止回显原始输入、SQL 或内部对象。
+
 ### 10.3 端点与权限
 
 管理端：
@@ -531,6 +548,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | API-020 | POST | `/api/v1/pages/{page_id}/submit-review` | content.write | WF-008 |
 | API-021 | POST | `/api/v1/pages/{page_id}/approve` | content.review | WF-008 |
 | API-022 | POST | `/api/v1/pages/{page_id}/reject` | content.review | WF-008 |
+| API-059 | POST | `/api/v1/pages/{page_id}/withdraw` | content.write | WF-008 |
 | API-023 | POST | `/api/v1/pages/{page_id}/unpublish` | content.publish | WF-011 |
 | API-024 | POST | `/api/v1/pages/{page_id}/preview` | content.read | WF-009 |
 | API-025 | GET | `/api/v1/articles` | content.read | WF-006 |
@@ -541,6 +559,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | API-030 | POST | `/api/v1/articles/{article_id}/submit-review` | content.write | WF-008 |
 | API-031 | POST | `/api/v1/articles/{article_id}/approve` | content.review | WF-008 |
 | API-032 | POST | `/api/v1/articles/{article_id}/reject` | content.review | WF-008 |
+| API-060 | POST | `/api/v1/articles/{article_id}/withdraw` | content.write | WF-008 |
 | API-033 | POST | `/api/v1/articles/{article_id}/unpublish` | content.publish | WF-011 |
 | API-034 | POST | `/api/v1/articles/{article_id}/preview` | content.read | WF-009 |
 | API-035 | GET | `/api/v1/tags` | content.read | WF-006 |
@@ -557,6 +576,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | API-046 | GET | `/api/v1/publishing/releases` | publish.read | WF-010 |
 | API-047 | POST | `/api/v1/publishing/releases` | publish.manage | WF-010 |
 | API-048 | GET | `/api/v1/publishing/releases/{release_id}` | publish.read | WF-010 |
+| API-061 | POST | `/api/v1/publishing/releases/{release_id}/retry` | publish.manage | WF-010 |
 | API-049 | POST | `/api/v1/publishing/rollback` | publish.manage | WF-012 |
 
 公开端与系统：
@@ -590,22 +610,24 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 
 链路：`F → WF → SM（状态型流程必填，非状态型流程须给出理由码）→ CMP → API → AC → 测试`。机器可读版本为 `docs/traceability.json`，其中 API 的方法、路径、operationId、权限必须与契约逐项一致。
 
+编号至少 3 位数字（`API-001`）；超过 999 后自然扩展为 4 位（`API-1000`），契约与追踪链检查的正则已按 `\d{3,}` 支持扩容，不再依赖固定字符串长度。
+
 ### 11.2 功能清单
 
 | F | 功能 | 里程碑 | 工作流 | 验收标准 |
 | --- | --- | --- | --- | --- |
-| F-001 | 认证与会话 | M1 | WF-001 | AC-001、AC-006、AC-007 |
+| F-001 | 认证与会话 | M1 | WF-001 | AC-001、AC-006、AC-007、AC-034 |
 | F-002 | 角色与权限控制 | M1 | WF-002 | AC-001、AC-002、AC-003 |
-| F-003 | 站点配置与导航 | M1 | WF-003 | AC-002、AC-018 |
-| F-004 | 两级频道树 | M1 | WF-004 | AC-009、AC-020 |
-| F-005 | 页面与区块装配 | M2 | WF-005、WF-014 | AC-008、AC-010、AC-011 |
-| F-006 | 文章与标签 | M2 | WF-006 | AC-004、AC-010、AC-011、AC-024 |
-| F-007 | 媒体库 | M2 | WF-007 | AC-005、AC-024 |
+| F-003 | 站点配置与导航 | M1 | WF-003 | AC-002、AC-018、AC-028 |
+| F-004 | 两级频道树 | M1 | WF-004 | AC-009、AC-020、AC-030 |
+| F-005 | 页面与区块装配 | M2 | WF-005、WF-014 | AC-008、AC-010、AC-011、AC-031 |
+| F-006 | 文章与标签 | M2 | WF-006 | AC-004、AC-010、AC-011、AC-024、AC-029、AC-031 |
+| F-007 | 媒体库 | M2 | WF-007 | AC-005、AC-024、AC-031 |
 | F-008 | 内容审核流转 | M2 | WF-008 | AC-002、AC-012 |
 | F-009 | 内容预览 | M3 | WF-009 | AC-013 |
 | F-010 | 发布、下线与回滚 | M3 | WF-010、WF-011、WF-012 | AC-014、AC-015、AC-016、AC-017 |
 | F-011 | SEO、sitemap 与重定向 | M3 | WF-016、WF-017 | AC-018、AC-019、AC-020、AC-021 |
-| F-012 | 公开内容读取（SSG） | M3 | WF-013 | AC-016、AC-018、AC-021 |
+| F-012 | 公开内容读取（SSG） | M3 | WF-013 | AC-016、AC-018、AC-021、AC-032、AC-033 |
 | F-013 | 质量门禁与运行探针 | M0 | WF-015 | AC-022、AC-023、AC-025、AC-026、AC-027 |
 
 ### 11.3 工作流清单
@@ -619,11 +641,11 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | WF-005 | 页面区块编辑与保存 | F-005 | SM-001 | CMP-006、CMP-007、CMP-002 | API-014~019 |
 | WF-006 | 文章创作与标签管理 | F-006 | SM-001 | CMP-009、CMP-008、CMP-010、CMP-002 | API-025~029、API-035~038 |
 | WF-007 | 媒体上传与校验 | F-007 | SM-005 | CMP-011、CMP-012、CMP-002 | API-039~043 |
-| WF-008 | 内容提交审核与审批 | F-008 | SM-001 | CMP-013、CMP-002 | API-020~022、API-030~032 |
+| WF-008 | 内容提交审核与审批 | F-008 | SM-001 | CMP-013、CMP-002 | API-020~022、API-030~032、API-059、API-060 |
 | WF-009 | 预览链接生成与访问 | F-009 | SM-003 | CMP-014、CMP-002 | API-024、API-034 |
-| WF-010 | 发布批次执行 | F-010 | SM-001、SM-002 | CMP-015、CMP-016、CMP-013 | API-046~048 |
-| WF-011 | 内容下线 | F-010 | SM-001、SM-002 | CMP-013、CMP-015、CMP-016 | API-023、API-033 |
-| WF-012 | 发布回滚 | F-010 | SM-002 | CMP-015、CMP-016 | API-049 |
+| WF-010 | 发布批次执行 | F-010 | SM-001、SM-002 | CMP-015、CMP-016、CMP-013、CMP-002 | API-046~048、API-061 |
+| WF-011 | 内容下线 | F-010 | SM-001、SM-002 | CMP-013、CMP-015、CMP-016、CMP-002 | API-023、API-033 |
+| WF-012 | 发布回滚 | F-010 | SM-002 | CMP-015、CMP-016、CMP-002 | API-049 |
 | WF-013 | 公开站点内容读取 | F-012 | `READ_MODEL` | CMP-019 | API-050~054 |
 | WF-014 | 区块 schema 读取与保存校验 | F-005 | `SCHEMA_READ` | CMP-007 | API-019、API-044、API-045 |
 | WF-015 | 系统健康检查 | F-013 | `HEALTH_PROBE` | CMP-020 | API-058 |
@@ -649,7 +671,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | CMP | 组件 | 代码位置 | 参与工作流 |
 | --- | --- | --- | --- |
 | CMP-001 | 认证会话与密码校验 | `backend/app/security/` | WF-001 |
-| CMP-002 | RBAC 权限守卫与站点隔离 | `backend/app/security/` | WF-001~009 |
+| CMP-002 | RBAC 权限守卫与站点隔离 | `backend/app/security/` | WF-001~012 |
 | CMP-003 | 站点配置 | `backend/app/cms/content/` | WF-003 |
 | CMP-004 | 主导航 | `backend/app/cms/content/` | WF-003 |
 | CMP-005 | 两级频道树 | `backend/app/cms/content/` | WF-004 |
@@ -677,29 +699,36 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | AC-002 | P0 | 四角色权限矩阵生效，越权 403 且给出 required_permission | 参数化测试 | 计划 M1 |
 | AC-003 | P0 | 跨 site_id 不可读写，查询强制站点过滤 | 集成+仓储测试 | 计划 M1 |
 | AC-004 | P0 | 富文本 XSS 白名单清洗，危险标签/属性/URL 被移除 | 单元+集成 | 计划 M2 |
-| AC-005 | P0 | 上传按 magic number 校验，超限与非法文件名被拒 | 集成测试 | 计划 M2 |
-| AC-006 | P0 | 管理端写操作 CSRF 缺失/错误返回 403 | 集成测试 | 计划 M1 |
-| AC-007 | P0 | 登录失败不区分账号、限速、Cookie 属性正确、密码非明文 | 集成测试 | 计划 M1 |
+| AC-005 | P0 | 上传 magic number、大小、文件名与 SVG/PDF 处理规则 | 集成测试 | 计划 M2 |
+| AC-006 | P0 | 管理端写操作 CSRF 缺失/错误返回 403；登录校验 Origin | 集成测试 | 计划 M1 |
+| AC-007 | P0 | 登录安全：会话轮换、Secure/HttpOnly/SameSite、限速与密码哈希 | 集成测试 | 计划 M1 |
 | AC-008 | P1 | 区块协议（type/version/config/slots）校验 | 单元测试 | 计划 M2 |
 | AC-009 | P1 | 频道最多两级、无循环、移动校验 | 集成测试 | 计划 M1 |
 | AC-010 | P1 | slug 格式、保留字、全站唯一与 301 | 集成测试 | 计划 M1 |
-| AC-011 | P1 | 过期 revision 返回 409 | 集成测试 | 计划 M2 |
-| AC-012 | P1 | 状态机合法/非法迁移、作者不能自审 | 参数化测试 | 计划 M2 |
+| AC-011 | P1 | 所有可并发修改资源使用 revision，过期返回 409 | 契约测试 + 集成测试 | 计划 M2 |
+| AC-012 | P1 | 状态机合法/非法迁移、作者不能自审、撤回待审有端点 | 参数化测试 | 计划 M2 |
 | AC-013 | P1 | 预览令牌授权、过期、noindex、不进 sitemap | 集成测试 | 计划 M3 |
-| AC-014 | P0 | 发布事务写 outbox，幂等键复用批次 | 集成测试 | 计划 M3 |
-| AC-015 | P0 | 发布失败不破坏线上，Worker 租约接管幂等 | 故障注入 | 计划 M3 |
+| AC-014 | P0 | 发布事务写 outbox；必填幂等键 24 小时内复用批次 | 集成测试 | 计划 M3 |
+| AC-015 | P0 | 发布失败不破坏线上；租约接管幂等；失败批次可重试 | 故障注入 | 计划 M3 |
 | AC-016 | P1 | 下线后公开 404、sitemap 移除、快照保留 | 集成测试 | 计划 M3 |
-| AC-017 | P1 | 回滚生成新批次且线上与目标快照一致 | 集成测试 | 计划 M3 |
-| AC-018 | P1 | SEO 字段回退规则与 canonical 绝对地址 | 快照测试 | 计划 M3 |
-| AC-019 | P1 | sitemap 仅含已发布内容，robots 正确 | 集成测试 | 计划 M3 |
-| AC-020 | P1 | slug/频道变更生成 301 且无链式跳转 | 集成测试 | 计划 M3 |
+| AC-017 | P1 | 回滚生成新批次且线上与目标快照一致；必填幂等键防重复回滚 | 集成测试 | 计划 M3 |
+| AC-018 | P1 | SEO 回退、70/300 截断、canonical 绝对地址与 noindex | 快照测试 | 计划 M3 |
+| AC-019 | P1 | sitemap 仅含已发布内容；robots 行与 Disallow 规则正确 | 集成测试 | 计划 M3 |
+| AC-020 | P1 | slug/频道/标签变更生成 301 且无链式跳转 | 集成测试 | 计划 M3 |
 | AC-021 | P1 | Organization/Article JSON-LD 结构合法 | JSON Schema 校验 | 计划 M3 |
-| AC-022 | P1 | 统一错误格式、request_id 追踪、500 不泄露细节 | pytest | 已覆盖（JUnit 对账） |
+| AC-022 | P1 | 统一错误格式、request_id、details 白名单、500 不泄露 | pytest | 已覆盖（JUnit 对账） |
 | AC-023 | P0 | 契约锁、契约覆盖与追踪链完整 | CI 脚本 | CI 门禁（脚本） |
 | AC-024 | P1 | 已发布内容与引用媒体删除保护 | 集成测试 | 计划 M2 |
 | AC-025 | P1 | 健康探针可用且不依赖数据库 | pytest | 已覆盖（JUnit 对账） |
 | AC-026 | P1 | 分页边界与统一列表结构 | 集成测试 | 计划 M1 |
 | AC-027 | P0 | CI 覆盖率硬门禁：行/分支各 ≥ 80% | coverage.json + CI 脚本 | CI 门禁（脚本） |
+| AC-028 | P1 | 站点配置与导航：revision、两级、URL 白名单与发布生效 | 集成测试 | 计划 M1 |
+| AC-029 | P1 | 标签 CRUD、名称/slug 唯一、删除解除关联与 301 | 集成测试 | 计划 M2 |
+| AC-030 | P1 | 频道排序、move 唯一入口、仅空频道可删、disabled 不可见 | 集成测试 | 计划 M1 |
+| AC-031 | P1 | 基础 CRUD 成功路径与统一列表结构 | 集成测试 | 计划 M1/M2 |
+| AC-032 | P1 | 草稿与未发布内容公开不可见 | 集成测试 | 计划 M3 |
+| AC-033 | P1 | 公开端未知区块跳过并告警，页面仍 200 | 集成测试 | 计划 M3 |
+| AC-034 | P0 | 生产安全默认值与 CORS 凭证限制 | pytest 配置测试 | 已覆盖（JUnit 对账） |
 
 测试状态语义：
 
@@ -727,7 +756,8 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 2. `openapi.lock.json` 与源契约逐字节一致；
 3. 每个操作具备唯一 `operationId`、`x-trace-id`、已声明的权限、tags、成功响应 schema 与统一错误响应；
 4. 管理端写操作声明 CSRF，公开操作不要求认证；
-5. FastAPI 运行时暴露的 **path/method** 全部已被契约覆盖。
+5. 静态 schema 约束：所有可并发修改资源暴露 `revision`、更新请求 required `revision`、每个端点声明适用业务错误码、`NavItem.url`/SEO URL 协议白名单、`createRelease`/`rollback` 的 `Idempotency-Key` 必填；
+6. FastAPI 运行时暴露的 **path/method** 全部已被契约覆盖。
 
 它**不是**零漂移检查：目前不比较运行时与契约的字段级 schema、状态码或前端生成类型。M0 没有前端代码，因此该部分不适用。M2 前端接入后，在 CI 增加“由 `openapi.lock.json` 生成 TypeScript 类型 → `git diff --exit-code`”的零漂移门禁，并补齐已实现端点的字段级契约测试；在此之前，本门禁统一称为“契约覆盖检查”，不得表述为零漂移。
 
@@ -735,7 +765,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 
 | 层级 | 触发 | 门禁内容 | 落地阶段 |
 | --- | --- | --- | --- |
-| PR premerge | 每个 PR / push main | ruff、mypy、pytest + JUnit、行/分支覆盖各 ≥ 80%、契约覆盖检查、追踪链检查 | M0（本次） |
+| PR premerge | 每个 PR / push main | ruff、mypy、pytest + JUnit（禁止跳过用例）、行/分支覆盖各 ≥ 80%、契约覆盖检查、追踪链检查 | M0（本次） |
 | PR premerge（数据层） | 涉及模型/迁移的 PR | MySQL 8 service container：`alembic upgrade head` → `downgrade base` → `upgrade head` 往返；迁移 autogenerate 空 diff；真实 MySQL 集成测试 | M1 首个业务 PR 前 |
 | nightly | 每日定时 | 全量测试、MySQL 迁移往返、依赖漏洞扫描、覆盖率趋势、慢测与发布链路冒烟 | M1 起 |
 | 前端 premerge | M2 起的前端 PR | vue-tsc / ESLint / 前端单测；由契约生成类型并校验零漂移 | M2 |
@@ -791,6 +821,10 @@ M0 先固化门禁定义与 PR 级实现；M1 首个业务 PR 前必须补齐真
 | A-13 | 301 重定向由系统自动登记，不提供手工任意重定向录入。 |
 | A-14 | 首版不支持定时发布与预约下线。 |
 | A-15 | 审计日志保留 180 天；日志中不记录密码、会话令牌与完整上传内容。 |
+| A-16 | 所有可并发修改资源统一使用 `revision` 乐观锁；不采用 ETag/If-Match 双轨方案。 |
+| A-17 | 创建发布与回滚必须携带 `Idempotency-Key`；无键请求返回 422，不承诺幂等。 |
+| A-18 | 频道元数据 PATCH 不接收父节点与排序，`/channels/{id}/move` 是唯一树结构调整入口。 |
+| A-19 | GitHub Actions 在 M0 已固定到 commit SHA；gitleaks 与 pip-audit 安排在 M1 前加入 CI。 |
 
 ## 15. 待确认事项（不阻塞 M1）
 

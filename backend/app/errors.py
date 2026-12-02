@@ -28,6 +28,23 @@ logger = logging.getLogger(__name__)
 REQUEST_ID_HEADER = "X-Request-ID"
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
+# details 只允许输出约定的机器可读字段，避免把 SQL、原始输入或内部对象透传给客户端。
+ALLOWED_DETAIL_KEYS = frozenset(
+    {
+        "required_permission",
+        "reason",
+        "errors",
+        "current_revision",
+        "expected_revision",
+        "field",
+        "block_type",
+        "schema_version",
+        "media_type",
+        "max_bytes",
+    }
+)
+_ALLOWED_VALIDATION_KEYS = frozenset({"loc", "msg", "type"})
+
 
 class ErrorCode(StrEnum):
     """契约中公开的稳定错误码，前端按 code 而不是 message 做分支。"""
@@ -115,6 +132,21 @@ def _request_id(request: Request) -> str:
     return str(getattr(request.state, "request_id", ""))
 
 
+def _sanitize_details(details: dict[str, Any] | None) -> dict[str, Any] | None:
+    """按白名单裁剪错误细节；校验错误只保留 loc/msg/type。"""
+    if details is None:
+        return None
+    sanitized = {key: value for key, value in details.items() if key in ALLOWED_DETAIL_KEYS}
+    if isinstance(sanitized.get("errors"), list):
+        sanitized["errors"] = [
+            {key: value for key, value in item.items() if key in _ALLOWED_VALIDATION_KEYS}
+            if isinstance(item, dict)
+            else item
+            for item in sanitized["errors"]
+        ]
+    return sanitized or None
+
+
 def error_payload(
     request: Request,
     code: ErrorCode,
@@ -127,8 +159,9 @@ def error_payload(
         "message": message,
         "request_id": _request_id(request),
     }
-    if details is not None:
-        error["details"] = details
+    sanitized_details = _sanitize_details(details)
+    if sanitized_details is not None:
+        error["details"] = sanitized_details
     return {"error": error}
 
 

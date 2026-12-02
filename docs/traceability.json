@@ -14,7 +14,8 @@
       "acceptance": [
         "AC-001",
         "AC-006",
-        "AC-007"
+        "AC-007",
+        "AC-034"
       ]
     },
     {
@@ -39,7 +40,8 @@
       ],
       "acceptance": [
         "AC-002",
-        "AC-018"
+        "AC-018",
+        "AC-028"
       ]
     },
     {
@@ -51,7 +53,8 @@
       ],
       "acceptance": [
         "AC-009",
-        "AC-020"
+        "AC-020",
+        "AC-030"
       ]
     },
     {
@@ -65,7 +68,8 @@
       "acceptance": [
         "AC-008",
         "AC-010",
-        "AC-011"
+        "AC-011",
+        "AC-031"
       ]
     },
     {
@@ -79,7 +83,9 @@
         "AC-004",
         "AC-010",
         "AC-011",
-        "AC-024"
+        "AC-024",
+        "AC-029",
+        "AC-031"
       ]
     },
     {
@@ -91,7 +97,8 @@
       ],
       "acceptance": [
         "AC-005",
-        "AC-024"
+        "AC-024",
+        "AC-031"
       ]
     },
     {
@@ -158,7 +165,9 @@
       "acceptance": [
         "AC-016",
         "AC-018",
-        "AC-021"
+        "AC-021",
+        "AC-032",
+        "AC-033"
       ]
     },
     {
@@ -197,7 +206,8 @@
       "acceptance": [
         "AC-001",
         "AC-006",
-        "AC-007"
+        "AC-007",
+        "AC-034"
       ]
     },
     {
@@ -254,7 +264,10 @@
         "API-046",
         "API-047",
         "API-048",
-        "API-049"
+        "API-049",
+        "API-059",
+        "API-060",
+        "API-061"
       ],
       "acceptance": [
         "AC-001",
@@ -284,7 +297,8 @@
       ],
       "acceptance": [
         "AC-002",
-        "AC-018"
+        "AC-018",
+        "AC-028"
       ],
       "no_state_machine_reason": {
         "code": "CONFIG_CRUD",
@@ -312,7 +326,8 @@
       "acceptance": [
         "AC-002",
         "AC-009",
-        "AC-020"
+        "AC-020",
+        "AC-030"
       ],
       "no_state_machine_reason": {
         "code": "TAXONOMY_CRUD",
@@ -344,7 +359,8 @@
         "AC-008",
         "AC-010",
         "AC-011",
-        "AC-024"
+        "AC-024",
+        "AC-031"
       ]
     },
     {
@@ -376,7 +392,9 @@
         "AC-004",
         "AC-010",
         "AC-011",
-        "AC-024"
+        "AC-024",
+        "AC-029",
+        "AC-031"
       ]
     },
     {
@@ -401,7 +419,8 @@
       "acceptance": [
         "AC-002",
         "AC-005",
-        "AC-024"
+        "AC-024",
+        "AC-031"
       ]
     },
     {
@@ -421,7 +440,9 @@
         "API-022",
         "API-030",
         "API-031",
-        "API-032"
+        "API-032",
+        "API-059",
+        "API-060"
       ],
       "acceptance": [
         "AC-002",
@@ -458,12 +479,14 @@
       "components": [
         "CMP-015",
         "CMP-016",
-        "CMP-013"
+        "CMP-013",
+        "CMP-002"
       ],
       "apis": [
         "API-046",
         "API-047",
-        "API-048"
+        "API-048",
+        "API-061"
       ],
       "acceptance": [
         "AC-014",
@@ -482,7 +505,8 @@
       "components": [
         "CMP-013",
         "CMP-015",
-        "CMP-016"
+        "CMP-016",
+        "CMP-002"
       ],
       "apis": [
         "API-023",
@@ -501,7 +525,8 @@
       ],
       "components": [
         "CMP-015",
-        "CMP-016"
+        "CMP-016",
+        "CMP-002"
       ],
       "apis": [
         "API-049"
@@ -528,7 +553,9 @@
       "acceptance": [
         "AC-016",
         "AC-018",
-        "AC-021"
+        "AC-021",
+        "AC-032",
+        "AC-033"
       ],
       "no_state_machine_reason": {
         "code": "READ_MODEL",
@@ -892,7 +919,10 @@
         "WF-006",
         "WF-007",
         "WF-008",
-        "WF-009"
+        "WF-009",
+        "WF-010",
+        "WF-011",
+        "WF-012"
       ],
       "apis": [
         "API-003",
@@ -941,7 +971,10 @@
         "API-046",
         "API-047",
         "API-048",
-        "API-049"
+        "API-049",
+        "API-059",
+        "API-060",
+        "API-061"
       ]
     },
     {
@@ -1098,7 +1131,9 @@
         "API-030",
         "API-031",
         "API-032",
-        "API-033"
+        "API-033",
+        "API-059",
+        "API-060"
       ]
     },
     {
@@ -1128,7 +1163,8 @@
         "API-046",
         "API-047",
         "API-048",
-        "API-049"
+        "API-049",
+        "API-061"
       ]
     },
     {
@@ -1142,7 +1178,8 @@
       ],
       "apis": [
         "API-047",
-        "API-049"
+        "API-049",
+        "API-061"
       ]
     },
     {
@@ -1254,7 +1291,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-018"
+        "AC-018",
+        "AC-028"
       ]
     },
     {
@@ -1269,7 +1307,8 @@
       ],
       "acceptance": [
         "AC-002",
-        "AC-003"
+        "AC-003",
+        "AC-028"
       ]
     },
     {
@@ -1283,7 +1322,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-018"
+        "AC-018",
+        "AC-028"
       ]
     },
     {
@@ -1298,7 +1338,8 @@
       ],
       "acceptance": [
         "AC-002",
-        "AC-018"
+        "AC-018",
+        "AC-028"
       ]
     },
     {
@@ -1312,7 +1353,9 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-003"
+        "AC-003",
+        "AC-030",
+        "AC-031"
       ]
     },
     {
@@ -1326,7 +1369,9 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-009"
+        "AC-009",
+        "AC-030",
+        "AC-031"
       ]
     },
     {
@@ -1340,7 +1385,9 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-003"
+        "AC-003",
+        "AC-030",
+        "AC-031"
       ]
     },
     {
@@ -1356,7 +1403,9 @@
       ],
       "acceptance": [
         "AC-009",
-        "AC-020"
+        "AC-020",
+        "AC-030",
+        "AC-031"
       ]
     },
     {
@@ -1370,7 +1419,9 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-024"
+        "AC-024",
+        "AC-030",
+        "AC-031"
       ]
     },
     {
@@ -1384,7 +1435,9 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-009"
+        "AC-009",
+        "AC-030",
+        "AC-031"
       ]
     },
     {
@@ -1398,7 +1451,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-003"
+        "AC-003",
+        "AC-031"
       ]
     },
     {
@@ -1413,7 +1467,8 @@
       ],
       "acceptance": [
         "AC-008",
-        "AC-010"
+        "AC-010",
+        "AC-031"
       ]
     },
     {
@@ -1427,7 +1482,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-003"
+        "AC-003",
+        "AC-031"
       ]
     },
     {
@@ -1442,7 +1498,8 @@
       ],
       "acceptance": [
         "AC-010",
-        "AC-011"
+        "AC-011",
+        "AC-031"
       ]
     },
     {
@@ -1456,7 +1513,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-024"
+        "AC-024",
+        "AC-031"
       ]
     },
     {
@@ -1558,7 +1616,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-003"
+        "AC-003",
+        "AC-031"
       ]
     },
     {
@@ -1574,7 +1633,8 @@
       ],
       "acceptance": [
         "AC-004",
-        "AC-010"
+        "AC-010",
+        "AC-031"
       ]
     },
     {
@@ -1588,7 +1648,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-003"
+        "AC-003",
+        "AC-031"
       ]
     },
     {
@@ -1604,7 +1665,8 @@
       ],
       "acceptance": [
         "AC-004",
-        "AC-011"
+        "AC-011",
+        "AC-031"
       ]
     },
     {
@@ -1618,7 +1680,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-024"
+        "AC-024",
+        "AC-031"
       ]
     },
     {
@@ -1704,7 +1767,9 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-003"
+        "AC-003",
+        "AC-029",
+        "AC-031"
       ]
     },
     {
@@ -1719,7 +1784,9 @@
       ],
       "acceptance": [
         "AC-002",
-        "AC-010"
+        "AC-010",
+        "AC-029",
+        "AC-031"
       ]
     },
     {
@@ -1733,7 +1800,9 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-010"
+        "AC-010",
+        "AC-029",
+        "AC-031"
       ]
     },
     {
@@ -1747,7 +1816,9 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-024"
+        "AC-024",
+        "AC-029",
+        "AC-031"
       ]
     },
     {
@@ -1761,7 +1832,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-003"
+        "AC-003",
+        "AC-031"
       ]
     },
     {
@@ -1776,7 +1848,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-005"
+        "AC-005",
+        "AC-031"
       ]
     },
     {
@@ -1790,7 +1863,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-003"
+        "AC-003",
+        "AC-031"
       ]
     },
     {
@@ -1804,7 +1878,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-002"
+        "AC-002",
+        "AC-031"
       ]
     },
     {
@@ -1818,7 +1893,8 @@
         "CMP-002"
       ],
       "acceptance": [
-        "AC-024"
+        "AC-024",
+        "AC-031"
       ]
     },
     {
@@ -1948,7 +2024,9 @@
       ],
       "acceptance": [
         "AC-016",
-        "AC-018"
+        "AC-018",
+        "AC-032",
+        "AC-033"
       ]
     },
     {
@@ -1961,7 +2039,8 @@
         "CMP-019"
       ],
       "acceptance": [
-        "AC-016"
+        "AC-016",
+        "AC-032"
       ]
     },
     {
@@ -1976,7 +2055,8 @@
       ],
       "acceptance": [
         "AC-018",
-        "AC-021"
+        "AC-021",
+        "AC-032"
       ]
     },
     {
@@ -2030,6 +2110,49 @@
       "acceptance": [
         "AC-025"
       ]
+    },
+    {
+      "id": "API-059",
+      "operation_id": "withdrawPage",
+      "method": "POST",
+      "path": "/api/v1/pages/{page_id}/withdraw",
+      "permission": "content.write",
+      "components": [
+        "CMP-013",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-012"
+      ]
+    },
+    {
+      "id": "API-060",
+      "operation_id": "withdrawArticle",
+      "method": "POST",
+      "path": "/api/v1/articles/{article_id}/withdraw",
+      "permission": "content.write",
+      "components": [
+        "CMP-013",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-012"
+      ]
+    },
+    {
+      "id": "API-061",
+      "operation_id": "retryRelease",
+      "method": "POST",
+      "path": "/api/v1/publishing/releases/{release_id}/retry",
+      "permission": "publish.manage",
+      "components": [
+        "CMP-015",
+        "CMP-016",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-015"
+      ]
     }
   ],
   "acceptance_criteria": [
@@ -2074,7 +2197,7 @@
       "title": "媒体上传 magic number、大小与文件名安全",
       "feature": "F-007",
       "priority": "P0",
-      "verification": "集成：伪装扩展名/Content-Type 返回 415，超限 413，路径穿越文件名被拒，真实类型识别正确。",
+      "verification": "集成：伪装扩展名/Content-Type 返回 415，超限 413，路径穿越文件名被拒；禁止 SVG；损坏或超尺寸图片拒绝；PDF 响应带 Content-Disposition: attachment；真实类型识别正确。",
       "test_status": "planned",
       "tests": []
     },
@@ -2083,7 +2206,7 @@
       "title": "管理端写操作 CSRF 保护",
       "feature": "F-001",
       "priority": "P0",
-      "verification": "集成：缺失或错误 X-CSRF-Token 的写请求返回 403，正确令牌通过；登录接口不要求 CSRF。",
+      "verification": "集成：缺失或错误 X-CSRF-Token 的写请求返回 403，正确令牌通过；登录接口豁免 CSRF 但校验 Origin/Referer 与站点域名一致。",
       "test_status": "planned",
       "tests": []
     },
@@ -2092,7 +2215,7 @@
       "title": "登录与会话安全",
       "feature": "F-001",
       "priority": "P0",
-      "verification": "集成：错误密码与不存在账号返回同一错误；连续失败触发 429；Cookie 含 HttpOnly/SameSite；密码非明文存储。",
+      "verification": "集成：错误密码与不存在账号返回同一错误；连续失败 429；登录轮换会话；Cookie 为 HttpOnly/SameSite 正确，生产环境强制 Secure；密码非明文存储。",
       "test_status": "planned",
       "tests": []
     },
@@ -2128,7 +2251,7 @@
       "title": "并发编辑乐观锁",
       "feature": "F-005",
       "priority": "P1",
-      "verification": "集成：使用过期 revision 保存页面区块或更新内容返回 409，最新 revision 保存成功。",
+      "verification": "契约测试：所有 Update/Move 请求体 required revision 且更新端点声明 409；M1/M2 集成：site/nav/channel/tag/media/page/article 使用过期 revision 均 409，最新 revision 可保存。",
       "test_status": "planned",
       "tests": []
     },
@@ -2137,7 +2260,7 @@
       "title": "内容状态流转合法性与审核隔离",
       "feature": "F-008",
       "priority": "P1",
-      "verification": "状态机参数化测试：遍历合法/非法迁移；作者审批自己的内容 403；审核意见写入审计记录。",
+      "verification": "状态机参数化测试：遍历合法/非法迁移；作者审批自己的内容 403；撤回待审通过 API-059/060 完成且作者只能撤回本人内容；审核意见写入审计记录。",
       "test_status": "planned",
       "tests": []
     },
@@ -2155,7 +2278,7 @@
       "title": "发布批次事务与幂等键",
       "feature": "F-010",
       "priority": "P0",
-      "verification": "集成：创建发布返回 202 且同事务存在 outbox 任务；相同 Idempotency-Key 重复提交返回同一 release id。",
+      "verification": "集成：创建发布返回 202 且同事务存在 outbox 任务；Idempotency-Key 必填，24 小时内同键重复提交返回同一 release id 与原 HTTP 状态。",
       "test_status": "planned",
       "tests": []
     },
@@ -2164,7 +2287,7 @@
       "title": "发布失败隔离与 Worker 租约幂等",
       "feature": "F-010",
       "priority": "P0",
-      "verification": "故障注入：构建失败后线上版本与产物校验和不变；租约过期后另一 Worker 接管且产物只生成一次。",
+      "verification": "故障注入：构建失败后线上版本与产物校验和不变；租约过期后另一 Worker 接管且产物只生成一次；failed 批次可通过 API-061 重试为 queued。",
       "test_status": "planned",
       "tests": []
     },
@@ -2182,7 +2305,7 @@
       "title": "回滚到目标发布快照",
       "feature": "F-010",
       "priority": "P1",
-      "verification": "集成：回滚生成 trigger=rollback 的新批次，线上产物校验和与目标快照一致。",
+      "verification": "集成：回滚生成 trigger=rollback 的新批次，线上产物校验和与目标快照一致；回滚必须携带 Idempotency-Key，24 小时内同键不重复创建批次。",
       "test_status": "planned",
       "tests": []
     },
@@ -2191,7 +2314,7 @@
       "title": "SEO meta/canonical/OG 输出规则",
       "feature": "F-011",
       "priority": "P1",
-      "verification": "快照测试：页面/文章 title、description、canonical、OG 按回退规则输出；canonical 为绝对地址。",
+      "verification": "快照测试：页面/文章 title 70 字符、description 300 字符截断；canonical 为不带查询串的绝对地址；OG 回退规则与 noindex 输出正确。",
       "test_status": "planned",
       "tests": []
     },
@@ -2200,7 +2323,7 @@
       "title": "sitemap 与 robots 正确性",
       "feature": "F-011",
       "priority": "P1",
-      "verification": "集成：sitemap 仅含 published 内容；robots 含 Sitemap 且 Disallow /api/ 与 /preview/。",
+      "verification": "集成：sitemap 仅含 published 内容；robots 含 Sitemap 行并 Disallow /api/、/preview/、/admin/；lastmod 与 changefreq/priority 使用默认规则。",
       "test_status": "planned",
       "tests": []
     },
@@ -2209,7 +2332,7 @@
       "title": "slug/频道变更生成 301 且无链式跳转",
       "feature": "F-011",
       "priority": "P1",
-      "verification": "集成：修改 slug 或频道后 redirects 出现 301，无链式/循环，旧路径一次跳转到新路径。",
+      "verification": "集成：修改页面/文章 slug、文章频道、频道 slug 或标签 slug 后生成 301，无链式/循环，旧路径一次跳转到新路径。",
       "test_status": "planned",
       "tests": []
     },
@@ -2227,12 +2350,13 @@
       "title": "统一错误格式、请求追踪与不泄露内部细节",
       "feature": "F-013",
       "priority": "P1",
-      "verification": "pytest：错误响应含 code/message/request_id 且与 X-Request-ID 一致；500 响应不包含异常文本。",
+      "verification": "pytest：错误响应含 code/message/request_id 且与 X-Request-ID 一致；details 按白名单输出，不泄露原始输入或内部信息；500 不包含异常文本。",
       "test_status": "covered",
       "tests": [
         "backend/tests/test_errors.py::test_not_found_uses_unified_error_envelope",
         "backend/tests/test_errors.py::test_validation_error_hides_raw_input",
-        "backend/tests/test_errors.py::test_unexpected_error_returns_internal_error_without_leak"
+        "backend/tests/test_errors.py::test_unexpected_error_returns_internal_error_without_leak",
+        "backend/tests/test_errors.py::test_error_details_are_filtered_by_allowlist"
       ]
     },
     {
@@ -2286,6 +2410,75 @@
       "test_status": "gate",
       "tests": [
         "scripts/check_coverage.py"
+      ]
+    },
+    {
+      "id": "AC-028",
+      "title": "站点配置与导航功能规则",
+      "feature": "F-003",
+      "priority": "P1",
+      "verification": "集成：站点配置 PATCH 必须携带 revision；导航最多两级、单项子节点 ≤30、url 仅允许站内相对路径或 https://（拒绝 javascript:/data:/协议相对）；配置与导航修改随下一次发布批次生效。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-029",
+      "title": "标签 CRUD 与文章关联",
+      "feature": "F-006",
+      "priority": "P1",
+      "verification": "集成：标签创建/更新/删除成功路径；名称与 slug 站点内唯一（冲突 409）；删除标签解除文章关联但保留文章；标签 slug 变更生成 301。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-030",
+      "title": "频道排序、删除与禁用规则",
+      "feature": "F-004",
+      "priority": "P1",
+      "verification": "集成：同级按 (sort_order, id) 稳定排序；父节点与排序只能通过 move 接口调整；仅空频道可删除（否则 409）；disabled 频道不出现在公开端。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-031",
+      "title": "基础 CRUD 成功路径与统一列表结构",
+      "feature": "F-005",
+      "priority": "P1",
+      "verification": "集成：频道/页面/文章/标签/媒体的创建、详情、列表、更新成功路径返回契约状态码与结构；列表统一 items+pagination（树/查找表例外）。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-032",
+      "title": "草稿与未发布内容公开不可见",
+      "feature": "F-012",
+      "priority": "P1",
+      "verification": "公开端对 draft/pending_review/approved/offline 内容统一 404，错误不泄露标题或正文；只有当前线上快照中 published 的内容可按 slug 读取。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-033",
+      "title": "公开端未知区块降级",
+      "feature": "F-012",
+      "priority": "P1",
+      "verification": "构造注册表缺失的区块 type：页面仍返回 200，跳过该区块并记录 warning/指标，其余区块正常输出；不得 500，也不得输出该区块 config。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-034",
+      "title": "生产安全默认值与 CORS 凭证限制",
+      "feature": "F-001",
+      "priority": "P0",
+      "verification": "配置测试：生产环境缺少 Secure 或 HttpOnly Cookie 配置时拒绝启动；SameSite=None 必须配合 Secure；allowed_origins 含 * 时拒绝；dev 环境启动输出显式警告。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_config.py::test_production_rejects_insecure_cookie",
+        "backend/tests/test_config.py::test_production_rejects_non_httponly_cookie",
+        "backend/tests/test_config.py::test_samesite_none_requires_secure_cookie",
+        "backend/tests/test_config.py::test_wildcard_cors_origin_is_rejected",
+        "backend/tests/test_main.py::test_dev_settings_emit_explicit_warning"
       ]
     }
   ]

@@ -6,9 +6,9 @@
 
 M0（范围与契约冻结）已完成：
 
-- 仓库脚手架：FastAPI 应用、配置、数据库基础、`cms` 领域包边界、Alembic 迁移环境、18 个 pytest 基线测试（行/分支覆盖率 100%）。
+- 仓库脚手架：FastAPI 应用、配置、数据库基础、`cms` 领域包边界、Alembic 迁移环境、36 个 pytest 基线测试（行/分支覆盖率 100%）。
 - 正式规格：`docs/spec.md` 覆盖 MVP 范围、非目标、角色权限矩阵、内容模型、区块协议、状态机、SEO、安全与验收标准。
-- API 契约：`contracts/openapi.yaml`（58 个操作）+ 确定性锁文件 `contracts/openapi.lock.json`。
+- API 契约：`contracts/openapi.yaml`（61 个操作）+ 确定性锁文件 `contracts/openapi.lock.json`。
 - 追踪链：`docs/traceability.json`（F → WF → SM → CMP → API → AC → 测试），`covered` 验收标准由 JUnit 实际执行记录对账，非状态型工作流必须给出理由码。
 - CI 门禁：ruff、mypy、pytest + JUnit、行/分支覆盖率各 ≥ 80% 硬门禁、契约覆盖检查、追踪链检查。
 
@@ -99,10 +99,10 @@ make migrate
 
 ## 契约覆盖检查与追踪链
 
-1. 修改 `contracts/openapi.yaml`；每个操作必须带唯一 `x-trace-id`、`x-required-permission`、tags、成功响应 schema 和统一 `default` 错误响应。
+1. 修改 `contracts/openapi.yaml`；每个操作必须带唯一 `x-trace-id`、`x-required-permission`、tags、成功响应 schema、按能力声明的业务错误码（401/403/404/409/412/413/415/422/429）和统一 `default` 错误响应。所有可并发修改资源和 Update/Move 请求必须包含 `revision`；发布与回滚必须携带 `Idempotency-Key`。
 2. 执行 `make openapi` 更新锁文件。
 3. 同步 `docs/traceability.json` 中的 API 记录与上下游引用；非状态型工作流填写 `no_state_machine_reason`。
-4. 执行 `make check`。CI 会重新生成锁文件并逐字节比较，同时检查运行时 path/method 是否已被契约覆盖。
+4. 执行 `make check`。CI 会在内存中重建锁文件内容并逐字节比较，同时检查运行时 path/method 是否已被契约覆盖。
 
 需要区分：M0 的 `check_contract.py` 是**契约覆盖检查**（规范校验、锁文件同步、运行时 path/method ⊆ 契约），**不是**前端生成类型的零漂移检查。M2 前端出现后，CI 再增加“由 `openapi.lock.json` 生成 TypeScript 类型并 `git diff --exit-code`”的零漂移门禁；字段级契约测试也随实现端点补齐。详见 `docs/spec.md` 11.7。
 
