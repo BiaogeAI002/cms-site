@@ -107,6 +107,22 @@ describe('SEO 元数据解析', () => {
     )
   })
 
+  it('canonical 去掉查询串与哈希，保持绝对地址', () => {
+    const seo = resolveSeo({
+      site,
+      path: '/about',
+      contentTitle: '关于',
+      seo: {
+        noindex: false,
+        canonical_url: 'https://other.example.com/about-us?utm_source=news#top',
+      },
+    })
+
+    expect(seo.canonicalUrl).toBe('https://other.example.com/about-us')
+    expect(seo.canonicalUrl).not.toContain('?')
+    expect(seo.canonicalUrl).not.toContain('#')
+  })
+
   it('OG 图片按 seo → 封面 → 默认图回退，并补全站内相对地址', () => {
     expect(
       resolveSeo({

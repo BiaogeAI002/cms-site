@@ -1,4 +1,4 @@
-import { flattenChannels } from './snapshot'
+import { flattenChannels } from './channels'
 import type { ArticleQuery, SiteRepository } from './repository'
 import type { SiteArticleRecord, SiteSnapshotBundle, SitemapDocument } from './types'
 

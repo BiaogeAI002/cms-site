@@ -18,9 +18,18 @@ export function normalizeRoutePath(rawPath: string): string | undefined {
   return trimmed.length > 0 ? trimmed : '/'
 }
 
-/** 客户端 hydration 时按同源静态文件取当前页数据；每页一个 page-data.json。 */
-export function pageDataUrl(pathname: string): string {
-  const path = normalizeRoutePath(pathname) ?? '/'
+/**
+ * 客户端 hydration 时按同源静态文件取当前页数据；每页一个 page-data.json。
+ * 非法路径返回 undefined，绝不能回退到根 /page-data.json，否则 /Bad 之类会拿到首页数据。
+ */
+export function pageDataUrl(pathname: string): string | undefined {
+  const path = normalizeRoutePath(pathname)
+  if (!path) return undefined
+  return pageDataUrlForRoute(path)
+}
+
+/** 已归一化的路由一定有 page-data 地址，避免调用方再处理不可能发生的 undefined。 */
+export function pageDataUrlForRoute(path: string): string {
   return path === '/' ? '/page-data.json' : `${path}/page-data.json`
 }
 

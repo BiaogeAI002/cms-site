@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import fixture from '../../fixtures/demo-release.json'
+import type { SiteRepository } from '../data/repository'
 import { createSnapshotSiteRepository } from '../data/snapshot-repository'
 import { parseSnapshotBundle } from '../data/snapshot'
 import { createSiteBuild } from '../ssg/build-site'
+import { renderSitemap } from '../ssg/sitemap'
 
 const build = createSiteBuild(createSnapshotSiteRepository(parseSnapshotBundle(fixture)))
 
@@ -112,24 +114,111 @@ describe('SSG sitemap 与 robots', () => {
     expect(sitemap).not.toContain('localhost')
   })
 
-  it('公开端提供 sitemap 时直接使用其条目', async () => {
+  const contentPaths = [
+    '/',
+    '/about',
+    '/articles/blocks-practice',
+    '/articles/rebuild-with-blocks',
+    '/articles/rollback-design',
+    '/articles/versioning-blocks',
+    '/contact',
+    '/privacy',
+  ] as const
+
+  function matchingSitemapEntries() {
+    return contentPaths.map((path, index) => ({
+      loc: `https://cms.example.com${path === '/' ? '/' : path}`,
+      lastmod: `2026-02-0${(index % 9) + 1}T00:00:00Z`,
+      changefreq: 'daily' as const,
+      priority: 0.5,
+    }))
+  }
+
+  function buildWithSitemap(entries: readonly unknown[]) {
     const raw = cloneFixture()
     raw.sitemap = {
       site_url: 'https://cms.example.com',
-      entries: [
+      entries,
+    }
+    return createSiteBuild(createSnapshotSiteRepository(parseSnapshotBundle(raw)))
+  }
+
+  it('公开端 sitemap 与构建路由完全一致时直接使用其条目', async () => {
+    const sitemap = await buildWithSitemap(matchingSitemapEntries()).renderSitemap()
+
+    expect(sitemap).toContain('https://cms.example.com/about')
+    expect(sitemap).toContain('<changefreq>daily</changefreq>')
+    expect(sitemap).toContain('<priority>0.5</priority>')
+    expect(sitemap).not.toContain('<priority>1.0</priority>')
+  })
+
+  it.each([
+    [
+      '缺少构建路由',
+      () => matchingSitemapEntries().filter((entry) => !entry.loc.endsWith('/about')),
+      /缺少 sitemap 条目/,
+    ],
+    [
+      '包含未知路径',
+      () => [
+        ...matchingSitemapEntries(),
         {
-          loc: 'https://cms.example.com/custom',
+          loc: 'https://cms.example.com/ghost',
           lastmod: '2026-02-01T00:00:00Z',
           changefreq: 'daily',
           priority: 0.5,
         },
       ],
-    }
-    const customBuild = createSiteBuild(createSnapshotSiteRepository(parseSnapshotBundle(raw)))
-    const sitemap = await customBuild.renderSitemap()
+      /不在本次构建的内容路由中/,
+    ],
+    [
+      '使用其他域名',
+      () => [
+        ...matchingSitemapEntries().slice(1),
+        {
+          loc: 'https://other.example.com/',
+          lastmod: '2026-02-01T00:00:00Z',
+          changefreq: 'daily',
+          priority: 0.5,
+        },
+      ],
+      /不同源/,
+    ],
+    [
+      '重复登记路径',
+      () => [...matchingSitemapEntries(), matchingSitemapEntries()[0]],
+      /重复登记/,
+    ],
+  ])('公开端 sitemap 交叉校验失败：%s', async (_name, entries, expected) => {
+    await expect(buildWithSitemap(entries()).renderSitemap()).rejects.toThrow(expected as RegExp)
+  })
 
-    expect(sitemap).toContain('https://cms.example.com/custom')
-    expect(sitemap).not.toContain('https://cms.example.com/about')
+  it('公开端 sitemap 条目地址无法解析时拒绝构建', async () => {
+    const site = parseSnapshotBundle(fixture).site
+    const repository: SiteRepository = {
+      site,
+      listChannels: async () => [],
+      findChannelByPath: async () => undefined,
+      findPageByPath: async () => undefined,
+      findArticleByPath: async () => undefined,
+      listPages: async () => [],
+      listArticles: async () => [],
+      listContentPaths: async () => ['/'],
+      getSitemap: async () => ({
+        siteUrl: 'https://cms.example.com',
+        entries: [
+          {
+            loc: 'not-a-url',
+            lastmod: '2026-01-01T00:00:00Z',
+            changefreq: 'weekly',
+            priority: 1,
+          },
+        ],
+      }),
+      listRedirects: async () => [],
+    }
+
+    await expect(renderSitemap(repository)).rejects.toThrow(/不是合法绝对地址/)
   })
 
   it('XML 特殊字符被转义', async () => {

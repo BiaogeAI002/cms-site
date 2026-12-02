@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { RedirectValidationError } from '../data/redirects'
 import {
   createPublicApiSiteRepository,
+  PublicApiCapabilityError,
   type ApiFetch,
   type ApiFetchResponse,
 } from '../data/public-api-repository'
+import { createSiteBuild } from '../ssg/build-site'
 
 const BASE = 'https://api.cms.example.com'
 
@@ -125,6 +128,12 @@ const defaultRoutes = {
       pagination: { page: 1, page_size: 100, total: 1, total_pages: 1 },
     },
   },
+  [`${BASE}/public/v1/articles?channel=child&page=1&page_size=100`]: {
+    body: {
+      items: [articlePayload],
+      pagination: { page: 1, page_size: 100, total: 1, total_pages: 1 },
+    },
+  },
   [`${BASE}/public/v1/sitemap`]: { body: sitemapPayload },
   [`${BASE}/public/v1/redirects`]: {
     body: { items: [{ from_path: '/old-about', to_path: '/about', status_code: 301 }] },
@@ -142,14 +151,18 @@ afterEach(() => {
 })
 
 describe('公开 API 仓储', () => {
-  it('加载站点配置并缓存频道树', async () => {
+  it('频道树展开为含子频道的列表', async () => {
     const { repository, calls } = await createRepository()
 
     expect(repository.site.name).toBe('澄明科技')
     expect(repository.site.navigation).toHaveLength(2)
-    expect((await repository.listChannels()).map((channel) => channel.path)).toEqual(['/articles'])
-    expect((await repository.listChannels())[0]?.children[0]?.description).toBeUndefined()
+    expect((await repository.listChannels()).map((channel) => channel.path)).toEqual([
+      '/articles',
+      '/articles/child',
+    ])
     expect((await repository.findChannelByPath('/articles'))?.id).toBe('channel-1')
+    expect((await repository.findChannelByPath('/articles/child'))?.id).toBe('channel-2')
+    expect((await repository.findChannelByPath('/articles/child'))?.description).toBeUndefined()
     expect(calls.filter((url) => url.endsWith('/channels'))).toHaveLength(1)
   })
 
@@ -164,7 +177,7 @@ describe('公开 API 仓储', () => {
     expect(article?.authorName).toBe('林澄')
     expect(article?.bodyHtml).toBe('<p>正文</p>')
 
-    expect(await repository.findPageByPath('/')).toBeUndefined()
+    await expect(repository.findPageByPath('/')).rejects.toThrow(PublicApiCapabilityError)
     expect(await repository.findPageByPath('/missing')).toBeUndefined()
     expect(await repository.findArticleByPath('/articles/missing')).toBeUndefined()
     expect(calls.some((url) => url.includes('/pages/'))).toBe(true)
@@ -180,12 +193,14 @@ describe('公开 API 仓储', () => {
     expect(await repository.findPageByPath('/about')).toBeUndefined()
   })
 
-  it('文章列表支持频道过滤与分页上限', async () => {
+  it('文章列表支持频道过滤（含子频道）与条数上限', async () => {
     const { repository } = await createRepository()
 
     expect(await repository.listArticles()).toHaveLength(1)
     expect(await repository.listArticles({ channelId: 'channel-1' })).toHaveLength(1)
+    expect(await repository.listArticles({ channelId: 'channel-2' })).toHaveLength(1)
     expect(await repository.listArticles({ channelId: 'missing' })).toEqual([])
+    expect(await repository.listArticles({ limit: 0 })).toEqual([])
 
     const { repository: limited } = await createRepository({
       ...defaultRoutes,
@@ -197,6 +212,85 @@ describe('公开 API 仓储', () => {
       },
     })
     expect(await limited.listArticles({ limit: 5 })).toHaveLength(1)
+  })
+
+  it('无 limit 时按页拉取全部文章，limit 时只请求所需页', async () => {
+    const makeItems = (start: number, count: number) =>
+      Array.from({ length: count }, (_, offset) => ({
+        ...articlePayload,
+        slug: `article-${start + offset}`,
+        path: `/articles/article-${start + offset}`,
+        title: `文章 ${start + offset}`,
+      }))
+    const firstPage = makeItems(0, 100)
+    const secondPage = makeItems(100, 50)
+    const routes = {
+      ...defaultRoutes,
+      [`${BASE}/public/v1/articles?page=1&page_size=100`]: {
+        body: {
+          items: firstPage,
+          pagination: { page: 1, page_size: 100, total: 150, total_pages: 2 },
+        },
+      },
+      [`${BASE}/public/v1/articles?page=2&page_size=100`]: {
+        body: {
+          items: secondPage,
+          pagination: { page: 2, page_size: 100, total: 150, total_pages: 2 },
+        },
+      },
+      [`${BASE}/public/v1/articles?page=1&page_size=25`]: {
+        body: {
+          items: firstPage.slice(0, 25),
+          pagination: { page: 1, page_size: 25, total: 150, total_pages: 6 },
+        },
+      },
+    }
+
+    const { repository, calls } = await createRepository(routes)
+    expect(await repository.listArticles()).toHaveLength(150)
+    expect(calls.filter((url) => url.includes('/articles?'))).toHaveLength(2)
+
+    const { repository: limited, calls: limitedCalls } = await createRepository(routes)
+    expect(await limited.listArticles({ limit: 25 })).toHaveLength(25)
+    expect(limitedCalls.filter((url) => url.includes('/articles?'))).toEqual([
+      `${BASE}/public/v1/articles?page=1&page_size=25`,
+    ])
+  })
+
+  it('空路径不发起详情请求，分页超过安全上限时中断构建', async () => {
+    const { repository, calls } = await createRepository()
+    expect(await repository.findPageByPath('')).toBeUndefined()
+    expect(await repository.findArticleByPath('')).toBeUndefined()
+    expect(calls.some((url) => url.includes('/pages/') || url.includes('/articles/'))).toBe(false)
+
+    const fullPage = Array.from({ length: 100 }, (_, offset) => ({
+      ...articlePayload,
+      slug: `article-${offset}`,
+      path: `/articles/article-${offset}`,
+    }))
+    const { fetchImpl } = createFetch({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/articles?page=1&page_size=100`]: {
+        body: {
+          items: fullPage,
+          pagination: { page: 1, page_size: 100, total: 200, total_pages: 2 },
+        },
+      },
+    })
+    const limited = await createPublicApiSiteRepository({
+      apiBaseUrl: BASE,
+      fetchImpl,
+      maxPages: 1,
+    })
+    await expect(limited.listArticles()).rejects.toThrow(/超过 1 页/)
+  })
+
+  it('API 构建路由包含子频道，首页因契约缺 slug 端点显式失败', async () => {
+    const { repository } = await createRepository()
+    const build = createSiteBuild(repository)
+
+    expect(await build.listRoutes()).toContain('/articles/child')
+    await expect(build.renderRoute('/')).rejects.toThrow(/未定义首页 slug/)
   })
 
   it('sitemap、重定向与内容路由来自公开端快照', async () => {
@@ -254,6 +348,34 @@ describe('公开 API 仓储', () => {
       /返回 500/,
     )
     expect(await repository.listContentPaths()).toEqual(['/', '/about'])
+  })
+
+  it('公开端重定向同样经过重复/链式校验', async () => {
+    const { repository: duplicate } = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/redirects`]: {
+        body: {
+          items: [
+            { from_path: '/old', to_path: '/new', status_code: 301 },
+            { from_path: '/old', to_path: '/other', status_code: 301 },
+          ],
+        },
+      },
+    })
+    await expect(duplicate.listRedirects()).rejects.toThrow(RedirectValidationError)
+
+    const { repository: chained } = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/redirects`]: {
+        body: {
+          items: [
+            { from_path: '/a', to_path: '/b', status_code: 301 },
+            { from_path: '/b', to_path: '/c', status_code: 301 },
+          ],
+        },
+      },
+    })
+    await expect(chained.listRedirects()).rejects.toThrow(/链式跳转/)
   })
 
   it('未注入 fetch 实现时使用全局 fetch', async () => {

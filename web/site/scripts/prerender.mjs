@@ -16,9 +16,11 @@ export function combineDocument(template, { html, head, locale }) {
     )
   }
 
-  const withHead = template.replace(SEO_HEAD_MARKER, head).replace(APP_HTML_MARKER, html)
+  // 必须用函数替换：字符串替换会把标题/正文里的 $&、$'、$` 当成替换模式，
+  // 导致内容被模板片段替换而破坏 HTML。
+  const withHead = template.replace(SEO_HEAD_MARKER, () => head).replace(APP_HTML_MARKER, () => html)
   if (!locale) return withHead
-  return withHead.replace(/<html lang="[^"]*"/, `<html lang="${escapeAttribute(locale)}"`)
+  return withHead.replace(/<html lang="[^"]*"/, () => `<html lang="${escapeAttribute(locale)}"`)
 }
 
 function escapeAttribute(value) {
@@ -54,6 +56,9 @@ export async function writeSite({ template, outDir, build, log = () => {} }) {
   return { routes: written }
 }
 
+/** 只匹配 localhost 的 URL 形式；正文里提到 localhost 不应当让构建失败。 */
+const LOCALHOST_URL_PATTERN = /(?:https?:)?\/\/localhost(?::\d+)?(?:[/?#]|$)/i
+
 async function verifyArtifacts(outDir, routes) {
   const required = ['404.html', 'sitemap.xml', 'robots.txt', 'redirects.json']
   for (const route of routes) {
@@ -74,9 +79,15 @@ async function verifyArtifacts(outDir, routes) {
   if (!sitemap.includes('<urlset') || !sitemap.includes('<loc>')) {
     throw new Error('构建产物 sitemap.xml 结构不完整')
   }
+  if (LOCALHOST_URL_PATTERN.test(sitemap)) {
+    throw new Error('构建产物 sitemap.xml 含 localhost 地址')
+  }
   const robots = await readFile(path.join(outDir, 'robots.txt'), 'utf8')
   if (!robots.includes('Sitemap: https')) {
     throw new Error('构建产物 robots.txt 缺少 sitemap 绝对地址')
+  }
+  if (LOCALHOST_URL_PATTERN.test(robots)) {
+    throw new Error('构建产物 robots.txt 含 localhost 地址')
   }
   const redirects = JSON.parse(await readFile(path.join(outDir, 'redirects.json'), 'utf8'))
   if (!Array.isArray(redirects)) {
@@ -89,7 +100,7 @@ async function verifyArtifacts(outDir, routes) {
     if (!html.includes('<title>') || !html.includes('rel="canonical"')) {
       throw new Error(`页面 ${route} 缺少 title 或 canonical`)
     }
-    if (/localhost/.test(html)) {
+    if (LOCALHOST_URL_PATTERN.test(html)) {
       throw new Error(`页面 ${route} 含 localhost 硬编码地址`)
     }
   }

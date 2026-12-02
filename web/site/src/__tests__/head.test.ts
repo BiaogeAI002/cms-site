@@ -44,8 +44,10 @@ describe('HTML head 渲染', () => {
     )
 
     expect(head).toContain('<meta name="robots" content="noindex,nofollow" />')
+    expect(head).toContain('<title>页面未找到 | 澄明科技</title>')
     expect(head).not.toContain('rel="canonical"')
-    expect(head).not.toContain('og:url')
+    expect(head).not.toContain('property="og:')
+    expect(head).not.toContain('name="twitter:')
   })
 
   it('动态值做 HTML 转义，JSON-LD 不会提前闭合 script', () => {

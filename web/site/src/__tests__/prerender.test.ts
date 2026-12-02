@@ -42,16 +42,19 @@ async function createTempSite(options: { template?: string; serverModule?: strin
 function fakeServerModule(
   sitemap = '<urlset><url><loc>https://cms.example.com/</loc></url></urlset>',
   withCanonical = true,
+  canonicalBase = 'https://cms.example.com',
 ): string {
   const canonical = withCanonical
-    ? ` + '<link rel="canonical" href="https://cms.example.com' + (route === '/' ? '/' : route) + '" />'`
+    ? ` + '<link rel="canonical" href="${canonicalBase}' + (route === '/' ? '/' : route) + '" />'`
     : ''
   return `
+// 覆盖字符串替换的特殊片段：$&、$'、$ + 反引号、& 与单引号。
+const SPECIALS = '$& ' + '$' + String.fromCharCode(96) + " $' & '单引号'"
 function page(route) {
   return {
     path: route,
-    html: '<main data-route="' + route + '">正文 ' + route + '</main>',
-    head: '<title>页面 ' + route + '</title>'${canonical},
+    html: '<main data-route="' + route + '">正文 ' + route + ' ' + SPECIALS + ' localhost 只是正文词</main>',
+    head: '<title>页面 ' + route + ' ' + SPECIALS + '</title>'${canonical},
     pageData: { kind: route === '/' ? 'home' : 'page', path: route, title: '页面', blocks: [], data: {} },
     locale: 'zh-CN',
   }
@@ -92,12 +95,13 @@ describe('SSG 预渲染脚本', () => {
 
     expect(result.status, result.stderr).toBe(0)
     const home = await readFile(path.join(dir, 'index.html'), 'utf8')
-    expect(home).toContain('<title>页面 /</title>')
+    const specialText = "$& $` $' & '单引号'"
+    expect(home).toContain(`<title>页面 / ${specialText}</title>`)
     expect(home).toContain('rel="canonical" href="https://cms.example.com/"')
-    expect(home).toContain('<main data-route="/">正文 /</main>')
+    expect(home).toContain(`<main data-route="/">正文 / ${specialText} localhost 只是正文词</main>`)
 
     const about = await readFile(path.join(dir, 'about/index.html'), 'utf8')
-    expect(about).toContain('<main data-route="/about">正文 /about</main>')
+    expect(about).toContain(`<main data-route="/about">正文 /about ${specialText}`)
     const pageData = JSON.parse(await readFile(path.join(dir, 'about/page-data.json'), 'utf8'))
     expect(pageData.kind).toBe('page')
 
@@ -106,6 +110,26 @@ describe('SSG 预渲染脚本', () => {
     expect(await readFile(path.join(dir, 'robots.txt'), 'utf8')).toContain('Sitemap: https://')
     expect(JSON.parse(await readFile(path.join(dir, 'redirects.json'), 'utf8'))).toEqual([])
     await expect(stat(path.join(dir, 'server'))).rejects.toThrow()
+  })
+
+  it('页面正文提到 localhost 不会误杀构建', async () => {
+    const dir = await createTempSite({ template: TEMPLATE, serverModule: fakeServerModule() })
+
+    const result = runPrerender(dir)
+
+    expect(result.status, result.stderr).toBe(0)
+  })
+
+  it('SEO head 中出现 localhost URL 时以非 0 退出', async () => {
+    const dir = await createTempSite({
+      template: TEMPLATE,
+      serverModule: fakeServerModule(undefined, true, 'http://localhost:5174'),
+    })
+
+    const result = runPrerender(dir)
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('localhost')
   })
 
   it('模板缺失时以非 0 退出', async () => {

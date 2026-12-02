@@ -9,9 +9,17 @@ const SITEMAP_DEFAULTS = Object.freeze({
   article: { changefreq: 'weekly', priority: 0.7 },
 } as const)
 
+export class SitemapValidationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SitemapValidationError'
+  }
+}
+
 /**
  * 优先使用公开端/M3 提供的 sitemap 快照；没有时按已发布页面与文章推导。
- * 两种来源都只包含发布快照内容，草稿与下线内容不会进入构建产物。
+ * 提供的条目必须与本次构建的页面/文章路由一一对应，且使用配置的 base URL：
+ * 多一条会索引不存在的内容，少一条会让已发布页面漏出 sitemap，构建期直接失败。
  */
 export async function buildSitemapEntries(
   repository: SiteRepository,
@@ -19,7 +27,7 @@ export async function buildSitemapEntries(
   const baseUrl = resolveBaseUrl(repository.site)
   const provided = await repository.getSitemap()
   if (provided && provided.entries.length > 0) {
-    return provided.entries
+    return validateProvidedSitemap(provided.entries, baseUrl, await repository.listContentPaths())
   }
 
   const [pages, articles] = await Promise.all([
@@ -47,6 +55,47 @@ export async function buildSitemapEntries(
 
   entries.sort((left, right) => left.loc.localeCompare(right.loc))
   return entries
+}
+
+function validateProvidedSitemap(
+  entries: readonly SitemapEntryRecord[],
+  baseUrl: string,
+  contentPaths: readonly string[],
+): readonly SitemapEntryRecord[] {
+  const expectedOrigin = new URL(baseUrl).origin
+  const expectedPaths = new Set(contentPaths)
+  const seenPaths = new Set<string>()
+
+  for (const entry of entries) {
+    let url: URL
+    try {
+      url = new URL(entry.loc)
+    } catch {
+      throw new SitemapValidationError(`sitemap 条目不是合法绝对地址：${entry.loc}`)
+    }
+    if (url.origin !== expectedOrigin) {
+      throw new SitemapValidationError(
+        `sitemap 条目 ${entry.loc} 与站点 base URL ${baseUrl} 不同源，不能混用域名`,
+      )
+    }
+
+    const path = url.pathname === '/' ? '/' : url.pathname.replace(/\/+$/, '')
+    if (!expectedPaths.has(path)) {
+      throw new SitemapValidationError(`sitemap 条目 ${entry.loc} 不在本次构建的内容路由中`)
+    }
+    if (seenPaths.has(path)) {
+      throw new SitemapValidationError(`sitemap 条目 ${entry.loc} 重复登记`)
+    }
+    seenPaths.add(path)
+  }
+
+  for (const path of expectedPaths) {
+    if (!seenPaths.has(path)) {
+      throw new SitemapValidationError(`内容路由 ${path} 缺少 sitemap 条目`)
+    }
+  }
+
+  return [...entries].sort((left, right) => left.loc.localeCompare(right.loc))
 }
 
 export async function renderSitemap(repository: SiteRepository): Promise<string> {

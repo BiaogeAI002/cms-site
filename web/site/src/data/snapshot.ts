@@ -1,5 +1,6 @@
 import { isRecord, isSafeHref, type BlockNode } from '@cms/blocks'
 import demoSnapshot from '../../fixtures/demo-release.json'
+import { flattenChannels } from './channels'
 import { parseRedirects } from './redirects'
 import type {
   ChangeFreq,
@@ -18,6 +19,19 @@ import type {
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const PATH_PATTERN = /^\/[a-z0-9/_-]*$/
+const MAX_SLUG_LENGTH = 80
+/** spec 8.2 保留字不可用于 slug；与后端 RESERVED_SLUGS 保持一致。 */
+const RESERVED_SLUGS = new Set([
+  'api',
+  'public',
+  'preview',
+  'admin',
+  'assets',
+  'media',
+  'sitemap',
+  'robots',
+  'healthz',
+])
 const CHANGEFREQS = new Set(['daily', 'weekly', 'monthly', 'yearly'])
 const HTTP_URL_PATTERN = /^https?:\/\/[^\s]+$/i
 const DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?$/i
@@ -78,6 +92,7 @@ export function parseSnapshotBundle(raw: unknown): SiteSnapshotBundle {
   }
 
   assertUniquePaths(site, channels, pages, articles)
+  assertUniqueContentSlugs(pages, articles)
 
   return Object.freeze({
     releaseId: typeof raw.release_id === 'string' ? raw.release_id : undefined,
@@ -182,11 +197,12 @@ function parseChannels(value: unknown): ChannelView[] {
 function parseChannel(value: unknown, index: number): ChannelView {
   if (!isRecord(value)) throw new SnapshotValidationError(`第 ${index + 1} 个频道不是对象`)
 
-  const path = readRequiredPath(value.path, `channels[${index}].path`)
+  const slug = readRequiredSlug(value.slug, `channels[${index}].slug`)
+  const path = readContentPath(value.path, `channels[${index}].path`, slug, false)
   return Object.freeze({
     id: readRequiredString(value.id, `channels[${index}].id`),
     name: readRequiredString(value.name, `channels[${index}].name`),
-    slug: readRequiredSlug(value.slug, `channels[${index}].slug`),
+    slug,
     path,
     description: readOptionalString(value.description),
     children: Array.isArray(value.children)
@@ -196,11 +212,12 @@ function parseChannel(value: unknown, index: number): ChannelView {
 }
 
 function parsePage(value: Record<string, unknown>, index: number): SitePageRecord {
+  const slug = readRequiredSlug(value.slug, `items[${index}].slug`)
   return Object.freeze({
     kind: 'page',
     title: readRequiredString(value.title, `items[${index}].title`),
-    slug: readRequiredSlug(value.slug, `items[${index}].slug`),
-    path: readRequiredPath(value.path, `items[${index}].path`),
+    slug,
+    path: readContentPath(value.path, `items[${index}].path`, slug, true),
     blocks: Object.freeze(parseBlocks(value.blocks)),
     seo: parseSeo(value.seo),
     publishedAt: readRequiredString(value.published_at, `items[${index}].published_at`),
@@ -209,6 +226,7 @@ function parsePage(value: Record<string, unknown>, index: number): SitePageRecor
 }
 
 function parseArticle(value: Record<string, unknown>, index: number): SiteArticleRecord {
+  const slug = readRequiredSlug(value.slug, `items[${index}].slug`)
   const coverUrl = readOptionalString(value.cover_url)
   const authorName = readOptionalString(value.author_name)
   const record: {
@@ -228,8 +246,8 @@ function parseArticle(value: Record<string, unknown>, index: number): SiteArticl
   } = {
     kind: 'article',
     title: readRequiredString(value.title, `items[${index}].title`),
-    slug: readRequiredSlug(value.slug, `items[${index}].slug`),
-    path: readRequiredPath(value.path, `items[${index}].path`),
+    slug,
+    path: readContentPath(value.path, `items[${index}].path`, slug, false),
     summary: readOptionalString(value.summary) ?? '',
     bodyHtml: readOptionalString(value.body_html) ?? '',
     seo: parseSeo(value.seo),
@@ -326,16 +344,22 @@ function assertUniquePaths(
   }
 }
 
-export function flattenChannels(channels: readonly ChannelView[]): ChannelView[] {
-  const flattened: ChannelView[] = []
-  const visit = (nodes: readonly ChannelView[]): void => {
-    for (const node of nodes) {
-      flattened.push(node)
-      visit(node.children)
+/** 页面与文章共享站点内 slug 命名空间（spec 8.2），重复会让公开端按 slug 查询产生歧义。 */
+function assertUniqueContentSlugs(
+  pages: readonly SitePageRecord[],
+  articles: readonly SiteArticleRecord[],
+): void {
+  const seen = new Map<string, string>()
+  const register = (slug: string, label: string): void => {
+    const existing = seen.get(slug)
+    if (existing) {
+      throw new SnapshotValidationError(`slug ${slug} 同时被 ${existing} 与 ${label} 占用`)
     }
+    seen.set(slug, label)
   }
-  visit(channels)
-  return flattened
+
+  for (const page of pages) register(page.slug, `页面 ${page.title}`)
+  for (const article of articles) register(article.slug, `文章 ${article.title}`)
 }
 
 /**
@@ -375,12 +399,43 @@ function readRequiredSlug(value: unknown, field: string): string {
   if (typeof value !== 'string' || !SLUG_PATTERN.test(value)) {
     throw new SnapshotValidationError(`${field} 不是合法 slug：${String(value)}`)
   }
+  if (value.length > MAX_SLUG_LENGTH) {
+    throw new SnapshotValidationError(`${field} 超过 ${MAX_SLUG_LENGTH} 字符：${value}`)
+  }
+  if (RESERVED_SLUGS.has(value)) {
+    throw new SnapshotValidationError(`${field} 使用了保留字 slug：${value}`)
+  }
   return value
 }
 
-function readRequiredPath(value: unknown, field: string): string {
-  if (typeof value !== 'string' || !PATH_PATTERN.test(value)) {
+/** 折叠重复斜杠并去掉尾部斜杠，再做契约 Path 字符集校验。 */
+function normalizeSnapshotPath(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !value.trim().startsWith('/')) {
     throw new SnapshotValidationError(`${field} 不是合法站点路径：${String(value)}`)
   }
-  return value
+
+  let path = value.trim().replace(/\/{2,}/g, '/')
+  if (path.length > 1) path = path.replace(/\/+$/, '')
+  if (!PATH_PATTERN.test(path)) {
+    throw new SnapshotValidationError(`${field} 不是合法站点路径：${String(value)}`)
+  }
+  return path
+}
+
+/**
+ * 内容路径必须由频道路径 + slug 组成（首页除外），因此最后一段必须等于 slug；
+ * 文章与频道不允许落在站点根路径。路径先做归一化再校验，避免 /about/ 与 /about 产生两份产物。
+ */
+function readContentPath(value: unknown, field: string, slug: string, allowRoot: boolean): string {
+  const path = normalizeSnapshotPath(value, field)
+  if (path === '/') {
+    if (!allowRoot) throw new SnapshotValidationError(`${field} 不能是站点根路径`)
+    return path
+  }
+
+  const lastSegment = path.split('/').filter((segment) => segment.length > 0).at(-1)
+  if (lastSegment !== slug) {
+    throw new SnapshotValidationError(`${field} 的最后一段必须与 slug ${slug} 一致：${path}`)
+  }
+  return path
 }

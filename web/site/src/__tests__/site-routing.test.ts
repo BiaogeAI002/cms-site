@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeRoutePath, pageDataUrl, pageOutputPath } from '../site-routing'
+import { normalizeRoutePath, pageDataUrl, pageDataUrlForRoute, pageOutputPath } from '../site-routing'
 
 describe('路由归一化', () => {
   it.each([
@@ -24,11 +24,16 @@ describe('路由归一化', () => {
     expect(normalizeRoutePath(input)).toBeUndefined()
   })
 
-  it('按路由生成 page-data 地址', () => {
+  it('按路由生成 page-data 地址，非法路径不回退首页数据', () => {
     expect(pageDataUrl('/')).toBe('/page-data.json')
     expect(pageDataUrl('/about')).toBe('/about/page-data.json')
     expect(pageDataUrl('/articles/a/')).toBe('/articles/a/page-data.json')
-    expect(pageDataUrl('/bad path')).toBe('/page-data.json')
+    expect(pageDataUrl('/bad path')).toBeUndefined()
+    expect(pageDataUrl('/Bad')).toBeUndefined()
+    expect(pageDataUrl('/articles/%2e%2e')).toBeUndefined()
+    expect(pageDataUrl('https://evil.example.com')).toBeUndefined()
+    expect(pageDataUrlForRoute('/')).toBe('/page-data.json')
+    expect(pageDataUrlForRoute('/about')).toBe('/about/page-data.json')
   })
 
   it('按路由生成静态文件路径', () => {

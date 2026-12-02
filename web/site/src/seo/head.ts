@@ -28,28 +28,31 @@ export function renderHead(seo: ResolvedSeo, jsonLd: readonly JsonLdNode[]): str
     tags.push(`<link rel="canonical" href="${escapeHtml(seo.canonicalUrl)}" />`)
   }
 
-  tags.push(
-    `<meta property="og:type" content="${escapeHtml(seo.ogType)}" />`,
-    `<meta property="og:site_name" content="${escapeHtml(seo.siteName)}" />`,
-    `<meta property="og:title" content="${escapeHtml(seo.ogTitle)}" />`,
-    `<meta property="og:description" content="${escapeHtml(seo.ogDescription)}" />`,
-  )
-  if (seo.canonicalUrl) {
-    tags.push(`<meta property="og:url" content="${escapeHtml(seo.canonicalUrl)}" />`)
-  }
-  if (seo.ogImageUrl) {
-    tags.push(`<meta property="og:image" content="${escapeHtml(seo.ogImageUrl)}" />`)
-  }
-  tags.push(`<meta property="og:locale" content="${escapeHtml(seo.locale)}" />`)
+  // 404 不参与社交分享，省略 OG/Twitter，避免把不存在的页面当作可分享内容。
+  if (!seo.notFound) {
+    tags.push(
+      `<meta property="og:type" content="${escapeHtml(seo.ogType)}" />`,
+      `<meta property="og:site_name" content="${escapeHtml(seo.siteName)}" />`,
+      `<meta property="og:title" content="${escapeHtml(seo.ogTitle)}" />`,
+      `<meta property="og:description" content="${escapeHtml(seo.ogDescription)}" />`,
+    )
+    if (seo.canonicalUrl) {
+      tags.push(`<meta property="og:url" content="${escapeHtml(seo.canonicalUrl)}" />`)
+    }
+    if (seo.ogImageUrl) {
+      tags.push(`<meta property="og:image" content="${escapeHtml(seo.ogImageUrl)}" />`)
+    }
+    tags.push(`<meta property="og:locale" content="${escapeHtml(seo.locale)}" />`)
 
-  // 有主图时用大图卡片，否则输出基础摘要卡片，避免 og:image 空值。
-  tags.push(
-    `<meta name="twitter:card" content="${seo.ogImageUrl ? 'summary_large_image' : 'summary'}" />`,
-    `<meta name="twitter:title" content="${escapeHtml(seo.ogTitle)}" />`,
-    `<meta name="twitter:description" content="${escapeHtml(seo.ogDescription)}" />`,
-  )
-  if (seo.ogImageUrl) {
-    tags.push(`<meta name="twitter:image" content="${escapeHtml(seo.ogImageUrl)}" />`)
+    // 有主图时用大图卡片，否则输出基础摘要卡片，避免 og:image 空值。
+    tags.push(
+      `<meta name="twitter:card" content="${seo.ogImageUrl ? 'summary_large_image' : 'summary'}" />`,
+      `<meta name="twitter:title" content="${escapeHtml(seo.ogTitle)}" />`,
+      `<meta name="twitter:description" content="${escapeHtml(seo.ogDescription)}" />`,
+    )
+    if (seo.ogImageUrl) {
+      tags.push(`<meta name="twitter:image" content="${escapeHtml(seo.ogImageUrl)}" />`)
+    }
   }
 
   for (const node of jsonLd) {

@@ -29,6 +29,8 @@ export interface ResolvedSeo {
   readonly siteName: string
   readonly locale: string
   readonly robots: RobotsDirective
+  /** 404 页不输出 canonical 与 OG/Twitter，仅保留 title/description/robots。 */
+  readonly notFound: boolean
 }
 
 const TITLE_MAX_LENGTH = 70
@@ -78,9 +80,7 @@ export function resolveSeo(input: SeoInput): ResolvedSeo {
     ''
   )
   const description = truncateAtWordBoundary(rawDescription, DESCRIPTION_MAX_LENGTH)
-  const canonicalUrl = input.notFound
-    ? undefined
-    : resolveAbsoluteUrl(seo?.canonical_url, baseUrl) ?? joinSiteUrl(baseUrl, input.path)
+  const canonicalUrl = input.notFound ? undefined : resolveCanonicalUrl(seo?.canonical_url, baseUrl, input.path)
   const ogImageUrl =
     resolveAbsoluteUrl(seo?.og_image_url, baseUrl) ??
     resolveAbsoluteUrl(input.coverUrl, baseUrl) ??
@@ -97,6 +97,7 @@ export function resolveSeo(input: SeoInput): ResolvedSeo {
     siteName: string
     locale: string
     robots: RobotsDirective
+    notFound: boolean
   } = {
     title,
     description,
@@ -109,6 +110,7 @@ export function resolveSeo(input: SeoInput): ResolvedSeo {
     siteName: input.site.name,
     locale: input.site.locale.replace('-', '_'),
     robots: input.notFound ? 'noindex,nofollow' : seo?.noindex ? 'noindex,follow' : 'index,follow',
+    notFound: input.notFound === true,
   }
   if (canonicalUrl) resolved.canonicalUrl = canonicalUrl
   if (ogImageUrl) resolved.ogImageUrl = ogImageUrl
@@ -125,6 +127,22 @@ export function truncateAtWordBoundary(text: string, maxLength: number): string 
   // 空格太靠前时截断会丢掉大段内容，此时直接按字符截断。
   const cut = lastSpace > maxLength * WORD_BOUNDARY_MIN_RATIO ? candidate.slice(0, lastSpace) : candidate
   return cut.trimEnd()
+}
+
+/**
+ * canonical 始终是不带查询串与哈希的绝对地址：显式值先校验，再剥离 search/hash；
+ * 非法值回退到 base URL + path。
+ */
+function resolveCanonicalUrl(
+  value: string | null | undefined,
+  baseUrl: string,
+  path: string,
+): string {
+  const explicit = resolveAbsoluteUrl(value, baseUrl)
+  if (!explicit) return joinSiteUrl(baseUrl, path)
+
+  const url = new URL(explicit)
+  return `${url.origin}${url.pathname}`
 }
 
 /** 只接受 http(s) 绝对地址；站内相对路径按站点 base URL 补全。 */

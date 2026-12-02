@@ -182,6 +182,59 @@ describe('发布快照解析', () => {
     expect(() => parseSnapshotBundle(raw)).toThrow(SnapshotValidationError)
   })
 
+  it('拒绝保留字 slug、超长 slug 与页面/文章重复 slug', () => {
+    const reserved = cloneFixture()
+    ;(reserved.items as Record<string, unknown>[])[0]!.slug = 'admin'
+    expect(() => parseSnapshotBundle(reserved)).toThrow(/保留字/)
+
+    const reservedArticle = cloneFixture()
+    ;(reservedArticle.items as Record<string, unknown>[])[4]!.slug = 'sitemap'
+    expect(() => parseSnapshotBundle(reservedArticle)).toThrow(/保留字/)
+
+    const reservedChannel = cloneFixture()
+    ;(reservedChannel.channels as Record<string, unknown>[])[0]!.slug = 'media'
+    expect(() => parseSnapshotBundle(reservedChannel)).toThrow(/保留字/)
+
+    const tooLong = cloneFixture()
+    ;(tooLong.items as Record<string, unknown>[])[3]!.slug = 'a'.repeat(81)
+    expect(() => parseSnapshotBundle(tooLong)).toThrow(/80 字符/)
+
+    const duplicateSlug = cloneFixture()
+    const page = structuredClone((duplicateSlug.items as Record<string, unknown>[])[3]!) as Record<string, unknown>
+    page.path = '/about/blocks-practice'
+    page.slug = 'blocks-practice'
+    ;(duplicateSlug.items as Record<string, unknown>[]).push(page)
+    expect(() => parseSnapshotBundle(duplicateSlug)).toThrow(/slug blocks-practice 同时被/)
+  })
+
+  it('路径归一化：折叠重复斜杠、去尾斜杠，并要求最后一段等于 slug', () => {
+    const raw = cloneFixture()
+    const items = raw.items as Record<string, unknown>[]
+    const about = structuredClone(items[3]!) as Record<string, unknown>
+    about.title = '团队'
+    about.slug = 'team'
+    about.path = '//team//'
+    items.push(about)
+    const bundle = parseSnapshotBundle(raw)
+    expect(bundle.pages.find((page) => page.slug === 'team')?.path).toBe('/team')
+
+    const mismatched = cloneFixture()
+    ;(mismatched.items as Record<string, unknown>[])[3]!.path = '/privacy-policy'
+    expect(() => parseSnapshotBundle(mismatched)).toThrow(/最后一段必须与 slug/)
+
+    const articleRoot = cloneFixture()
+    ;(articleRoot.items as Record<string, unknown>[])[4]!.path = '/'
+    expect(() => parseSnapshotBundle(articleRoot)).toThrow(/不能是站点根路径/)
+
+    const channelRoot = cloneFixture()
+    ;(channelRoot.channels as Record<string, unknown>[])[0]!.path = '/'
+    expect(() => parseSnapshotBundle(channelRoot)).toThrow(/不能是站点根路径/)
+
+    const channelSlash = cloneFixture()
+    ;(channelSlash.channels as Record<string, unknown>[])[0]!.path = '/articles/'
+    expect(parseSnapshotBundle(channelSlash).channels[0]?.path).toBe('/articles')
+  })
+
   it('sitemap 条目校验绝对地址、变更频率与优先级', () => {
     const raw = cloneFixture()
     raw.sitemap = {

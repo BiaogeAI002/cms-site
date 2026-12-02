@@ -1,9 +1,10 @@
 import type { ApiComponents } from '@cms/api-client'
 import type { BlockNode } from '@cms/blocks'
+import { flattenChannels } from './channels'
+import { parseRedirects } from './redirects'
 import type { ArticleQuery, SiteRepository } from './repository'
 import type {
   ChannelView,
-  RedirectRecord,
   SeoMeta,
   SiteArticleRecord,
   SiteConfig,
@@ -32,13 +33,32 @@ export interface PublicApiRepositoryOptions {
   /** 公开端 API 根地址，例如 https://api.example.com；不含 `/public/v1`。 */
   readonly apiBaseUrl: string
   readonly fetchImpl?: ApiFetch
+  /** 防御性分页上限，默认 500 页；测试可注入更小值验证异常终止。 */
+  readonly maxPages?: number
+}
+
+/** 契约上限：分页 page_size 最大 100；全量读取时按页拉取，避免频道页静默截断。 */
+const API_PAGE_SIZE = 100
+/** 防御性上限，避免分页元数据异常时无限请求。 */
+const MAX_API_PAGES = 500
+
+/**
+ * 公开端契约未定义首页 slug，`/public/v1/pages/{slug}` 无法反查根路径内容。
+ * API 模式遇到首页时显式失败，避免静默产出 404 首页。
+ */
+export class PublicApiCapabilityError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'PublicApiCapabilityError'
+  }
 }
 
 const defaultFetch: ApiFetch = async (url) => fetch(url, { headers: { accept: 'application/json' } })
 
 /**
- * 公开端 API 仓储：`/public/v1/*` 就绪后通过 `CMS_PUBLIC_API_BASE_URL` 启用。
+ * 公开端 API 仓储（实验性）：`/public/v1/*` 就绪后通过 `CMS_PUBLIC_API_BASE_URL` 启用。
  * 端点只返回 active 发布快照，草稿与预览内容不会出现在这里。
+ * 已知限制：契约未提供按路径/首页 slug 查询页面的端点，首页构建会显式报错。
  */
 export async function createPublicApiSiteRepository(
   options: PublicApiRepositoryOptions,
@@ -47,12 +67,14 @@ export async function createPublicApiSiteRepository(
   const request = options.fetchImpl ?? defaultFetch
   const sitePayload = await requestJson<PublicSitePayload>(request, baseUrl, '/public/v1/site')
   const site = mapSite(sitePayload)
+  const maxPages = options.maxPages ?? MAX_API_PAGES
   let channelsPromise: Promise<readonly ChannelView[]> | undefined
   let sitemapPromise: Promise<PublicSitemapPayload> | undefined
 
+  /** 频道接口返回两级树；仓储契约要求 listChannels 含子频道，这里统一展开并缓存。 */
   const loadChannels = async (): Promise<readonly ChannelView[]> => {
     channelsPromise ??= requestJson<PublicChannelPayload[]>(request, baseUrl, '/public/v1/channels').then(
-      (payload) => Object.freeze(payload.map(mapChannel)),
+      (payload) => Object.freeze(flattenChannels(payload.map(mapChannel))),
     )
     return channelsPromise
   }
@@ -72,6 +94,11 @@ export async function createPublicApiSiteRepository(
       return channels.find((channel) => channel.path === path)
     },
     async findPageByPath(path: string) {
+      if (path === '/') {
+        throw new PublicApiCapabilityError(
+          '公开端契约只提供 /public/v1/pages/{slug}，未定义首页 slug；API 模式无法解析首页 /。请使用发布快照构建，或等契约补充首页端点。',
+        )
+      }
       const slug = slugFromPath(path)
       if (!slug) return undefined
       const payload = await requestOptional<PublicPagePayload>(
@@ -100,21 +127,41 @@ export async function createPublicApiSiteRepository(
       return []
     },
     async listArticles(query: ArticleQuery = {}) {
-      const params = new URLSearchParams()
+      const requestedLimit = query.limit
+      if (requestedLimit !== undefined && requestedLimit <= 0) return Object.freeze([])
+
+      // 子频道同样需要参与过滤：loadChannels 已包含两级树中的全部节点。
+      let channelSlug: string | undefined
       if (query.channelId) {
         const channel = (await loadChannels()).find((item) => item.id === query.channelId)
-        if (!channel) return []
-        params.set('channel', channel.slug)
+        if (!channel) return Object.freeze([])
+        channelSlug = channel.slug
       }
-      const limit = Math.min(Math.max(query.limit ?? 100, 1), 100)
-      params.set('page', '1')
-      params.set('page_size', String(limit))
-      const payload = await requestJson<PublicArticleListPayload>(
-        request,
-        baseUrl,
-        `/public/v1/articles?${params.toString()}`,
-      )
-      return Object.freeze(payload.items.map((item) => mapArticleSummary(item)))
+
+      const pageSize = requestedLimit !== undefined ? Math.min(requestedLimit, API_PAGE_SIZE) : API_PAGE_SIZE
+      const results: SiteArticleRecord[] = []
+
+      for (let page = 1; page <= maxPages; page += 1) {
+        const params = new URLSearchParams()
+        if (channelSlug) params.set('channel', channelSlug)
+        params.set('page', String(page))
+        params.set('page_size', String(pageSize))
+        const payload = await requestJson<PublicArticleListPayload>(
+          request,
+          baseUrl,
+          `/public/v1/articles?${params.toString()}`,
+        )
+        results.push(...payload.items.map(mapArticleSummary))
+
+        if (requestedLimit !== undefined && results.length >= requestedLimit) {
+          return Object.freeze(results.slice(0, requestedLimit))
+        }
+        const totalPages = readTotalPages(payload)
+        const lastPage = payload.items.length < pageSize || (totalPages !== undefined && page >= totalPages)
+        if (lastPage) return Object.freeze(results)
+      }
+
+      throw new Error(`公开 API 文章分页超过 ${maxPages} 页，拒绝继续构建`)
     },
     async listContentPaths() {
       const sitemap = await loadSitemap()
@@ -147,16 +194,8 @@ export async function createPublicApiSiteRepository(
         baseUrl,
         '/public/v1/redirects',
       )
-      return Object.freeze(
-        payload.items.map(
-          (item): RedirectRecord =>
-            Object.freeze({
-              fromPath: item.from_path,
-              toPath: item.to_path,
-              statusCode: 301 as const,
-            }),
-        ),
-      )
+      // 与快照输入共用同一套校验：重复来源、链式跳转与循环在构建期直接拒绝。
+      return Object.freeze(parseRedirects(payload))
     },
   }
 }
@@ -271,6 +310,14 @@ function mapBlock(block: ApiComponents['schemas']['Block']): BlockNode {
     config: block.config,
     slots: block.slots,
   }
+}
+
+/** 分页元数据来自外部响应，异常时返回 undefined 让调用方以“未满页”判断终止。 */
+function readTotalPages(payload: PublicArticleListPayload): number | undefined {
+  const totalPages = payload.pagination?.total_pages
+  return typeof totalPages === 'number' && Number.isInteger(totalPages) && totalPages > 0
+    ? totalPages
+    : undefined
 }
 
 function slugFromPath(path: string): string | undefined {
