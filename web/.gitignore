@@ -1,0 +1,21 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-ssr/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# 本地环境与缓存
+.env
+.env.*
+!.env.example
+.eslintcache
+*.local
+
+# 测试与编辑器产物
+test-results/
+playwright-report/
+.DS_Store
+.idea/
+.vscode/

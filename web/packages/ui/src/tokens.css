@@ -1,0 +1,41 @@
+/*
+ * CMS 设计令牌：颜色、间距、圆角、字号、阴影只在此定义。
+ * 组件通过 var(--cms-*) 引用；新增令牌时同步 packages/ui/src/tokens.ts。
+ */
+:root {
+  color-scheme: light;
+
+  --cms-color-bg: #f4f6f9;
+  --cms-color-surface: #ffffff;
+  --cms-color-text: #1f2933;
+  --cms-color-text-muted: #5f6b7a;
+  --cms-color-primary: #1d4ed8;
+  --cms-color-primary-hover: #1e40af;
+  --cms-color-primary-contrast: #ffffff;
+  --cms-color-border: #d5dde7;
+  --cms-color-danger: #b42318;
+  --cms-color-focus: #2563eb;
+
+  --cms-space-1: 0.25rem;
+  --cms-space-2: 0.5rem;
+  --cms-space-3: 0.75rem;
+  --cms-space-4: 1rem;
+  --cms-space-5: 1.5rem;
+  --cms-space-6: 2rem;
+
+  --cms-radius-sm: 6px;
+  --cms-radius-md: 10px;
+  --cms-radius-full: 999px;
+
+  --cms-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --cms-font-size-sm: 0.875rem;
+  --cms-font-size-md: 1rem;
+  --cms-font-size-lg: 1.25rem;
+  --cms-font-size-xl: 2rem;
+
+  --cms-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --cms-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+
+  --cms-line-height: 1.6;
+}

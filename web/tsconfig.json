@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "types": ["vite/client", "node"]
+  },
+  "include": [
+    "admin/src/**/*.ts",
+    "admin/src/**/*.vue",
+    "admin/vite.config.ts",
+    "site/src/**/*.ts",
+    "site/src/**/*.vue",
+    "site/vite.config.ts",
+    "packages/*/src/**/*.ts",
+    "packages/*/src/**/*.vue",
+    "vitest.config.ts"
+  ]
+}
