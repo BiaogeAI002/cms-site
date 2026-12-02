@@ -2258,9 +2258,10 @@
       "title": "区块协议校验",
       "feature": "F-005",
       "priority": "P1",
-      "verification": "单元：未知 type、未知 schema_version、slot 放入不允许类型均 422；合法保存后 revision 递增。",
+      "verification": "单元+集成：API-044/045 返回六类区块及 `data_requirement`；未知 type/schema_version、配置未知字段、重复区块 id、未知槽位、非法槽位类型、数量/深度超限、危险 URL 和缺失媒体均 422；合法保存后 revision 递增。",
       "test_status": "covered",
       "tests": [
+        "backend/tests/test_composition.py::test_block_schema_registry_matches_web_protocol",
         "backend/tests/test_composition.py::test_save_page_blocks_creates_revision_and_returns_components",
         "backend/tests/test_composition.py::test_page_blocks_reject_unknown_and_invalid_config",
         "backend/tests/test_composition.py::test_existing_deprecated_block_slot_rules_and_media_references",
@@ -2297,7 +2298,7 @@
       "title": "并发编辑乐观锁",
       "feature": "F-005",
       "priority": "P1",
-      "verification": "契约测试：所有 Update/Move 请求体 required revision 且更新端点声明 409；M1/M2 集成：site/nav/channel/tag/media/page/article 使用过期 revision 均 409，最新 revision 可保存。",
+      "verification": "契约测试：所有 Update/Move 请求体 required revision 且更新端点声明 409；M1/M2 集成：site/nav/channel/tag/media/page/article 使用过期 revision 均 409，最新 revision 可保存；两个请求同时提交相同 revision 时仅一方成功，另一方稳定返回 409。",
       "test_status": "covered",
       "tests": [
         "backend/tests/test_content.py::test_site_and_navigation_revision_updates",
@@ -2305,7 +2306,8 @@
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update",
         "backend/tests/test_media.py::test_media_upload_update_list_and_delete",
         "backend/tests/test_content.py::test_title_only_article_update_preserves_tag_order",
-        "backend/tests/test_composition.py::test_save_page_blocks_creates_revision_and_returns_components"
+        "backend/tests/test_composition.py::test_save_page_blocks_creates_revision_and_returns_components",
+        "backend/tests/test_composition.py::test_concurrent_same_revision_block_save_returns_cas_conflict"
       ]
     },
     {
@@ -2430,9 +2432,10 @@
       "title": "删除保护与引用检查",
       "feature": "F-007",
       "priority": "P1",
-      "verification": "集成：删除已发布页面/文章 409，删除被引用媒体 409，未引用媒体 204。",
+      "verification": "集成：删除已发布页面/文章 409，页面区块或文章正文引用的媒体删除返回 409，未引用媒体 204。",
       "test_status": "covered",
       "tests": [
+        "backend/tests/test_composition.py::test_existing_deprecated_block_slot_rules_and_media_references",
         "backend/tests/test_media.py::test_media_referenced_by_article_cannot_be_deleted",
         "backend/tests/test_content_errors.py::test_page_list_filters_missing_and_published_delete_protection",
         "backend/tests/test_content_errors.py::test_article_validation_filters_and_delete_protection"

@@ -72,7 +72,6 @@
 | cms_content | `tags` | 标签 | 是 |
 | cms_content | `article_revision_tags` | 文章修订与标签的不可变关联 | 是 |
 | cms_content | `content_path_registry` | 页面/文章共享 URL 命名空间和当前路径 | 是 |
-| cms_composition | `block_schemas` | 区块类型、版本、配置 JSON Schema 与槽位定义 | 是 |
 | cms_composition | `page_revisions` | 页面元数据、SEO 与区块树的不可变修订 | 是 |
 | cms_media | `media` | 媒体元数据与存储对象 | 是 |
 | cms_media | `media_references` | 修订/发布快照对媒体的引用 | 是 |
@@ -262,7 +261,7 @@
 - `FOREIGN KEY (site_id, created_by) REFERENCES site_memberships(site_id, id)`
 - `CHECK JSON_LENGTH(blocks) <= 200`
 
-`blocks` 选择 JSON 而不是一张“每个区块一行”的可变表：页面保存以一个修订为原子单位，嵌套槽位最多五级；把组件实例拆成可变父子行会引入多行删除/重建和局部提交风险。组件化通过 `block_schemas` 协议、服务端 JSON Schema 校验和稳定渲染器实现，不要求区块实例成为独立可变实体。
+`blocks` 选择 JSON 而不是一张“每个区块一行”的可变表：页面保存以一个修订为原子单位，嵌套槽位最多五级；把组件实例拆成可变父子行会引入多行删除/重建和局部提交风险。组件化通过应用内置版本化注册表、服务端 JSON Schema 校验和稳定渲染器实现，不要求区块实例成为独立可变实体。
 
 保存页面的固定顺序：
 
@@ -376,26 +375,11 @@
 
 ## 5. cms_composition
 
-### 5.1 `block_schemas`
+### 5.1 区块注册表（应用内置）
 
-M2 实现说明：首版区块定义与前端渲染器同代码发布，服务端注册表由版本化应用代码提供，因此暂不创建 `block_schemas` 表。若后续需要运行时新增区块类型或数据库驱动注册，再按本表落地；禁止租户上传任意 JSON Schema 取代随代码发布的渲染器契约。
+首版区块定义与前端渲染器同代码发布，服务端注册表由版本化应用代码提供，不创建 `block_schemas` 表。API-044/045 返回的内存定义包含 `type`、`schema_version`、展示信息、`config_schema`、槽位声明、`data_requirement` 与 `deprecated`；`page_revisions.blocks` 只保存区块实例。若后续需要运行时新增区块类型，必须先解决“数据库 schema 与服务端渲染代码同步发布”问题，再引入持久化注册表；禁止租户上传任意 JSON Schema 取代随代码发布的渲染器契约。
 
-| 字段 | 类型 | 约束/说明 |
-| --- | --- | --- |
-| `site_id`/`id` | `BINARY(16)` | 复合主键 |
-| `type` | `VARCHAR(64) ASCII` | 小写标识，如 `hero_banner` |
-| `schema_version` | `VARCHAR(16) ASCII` | `major.minor` |
-| `title` | `VARCHAR(80)` | 编辑器显示名 |
-| `description` | `VARCHAR(500)` | 组件说明 |
-| `category` | `VARCHAR(40)` | 组件分类 |
-| `config_schema` | `JSON` | Draft/兼容 JSON Schema；默认拒绝未知字段 |
-| `slots` | `JSON` | 命名槽位、说明、允许类型 |
-| `deprecated` | `TINYINT(1)` | 旧版本标记 |
-| `created_at` | `DATETIME(6)` | UTC |
-
-约束：`UNIQUE (site_id, type, schema_version)`；`CHECK deprecated IN (0,1)`。
-
-已发布 schema 版本不可原地修改；调整结构必须插入新版本。删除类型前必须完成内容迁移。
+已发布 schema 版本不可原地修改；调整结构必须新增版本。删除类型前必须完成内容迁移。
 
 ### 5.2 区块装配
 
@@ -423,7 +407,7 @@ M2 实现说明：首版区块定义与前端渲染器同代码发布，服务�
 
 存储前必须完成以下校验：
 
-1. `type + schema_version` 命中 `block_schemas`，且未弃用。
+1. `type + schema_version` 命中应用内置注册表，且未弃用。
 2. `config` 通过对应 JSON Schema；出现未知字段时按 schema 的 `additionalProperties` 规则拒绝。
 3. `slots` 名称、允许类型、单槽位 50 个、总区块 200 个、嵌套深度 5 层均符合限制。
 4. 同页区块 ID 唯一；媒体、页面等引用写入 `media_references`/内容引用校验。
@@ -798,7 +782,7 @@ CREATE TABLE content_path_registry (
 | `ArticleSummary/ArticleDetail` / API-025~034 | `articles + article_revisions + tags` | `author` 由 `author_id -> users` 组装；`tags` 来自修订关联 |
 | `Tag` / API-035~038 | `tags` | API 可不暴露 `site_id`，仓储查询仍强制过滤 |
 | `Media` / API-039-043 | `media + media_references` | `url` 派生；删除前检查引用 |
-| `BlockSchema` / API-044~045 | `block_schemas` | 已保存 schema 版本只读 |
+| `BlockSchema` / API-044~045 | 应用内置版本化区块注册表 | 不建表；schema 随服务端代码发布，保存时再次校验 |
 | `PreviewLink` / API-024、034 | `preview_tokens` | URL/token 派生；不把 token 明文入库 |
 | `Release` / API-046~049 | `releases + release_items + publish_slots` | API 字段映射资源头；`item_count` 为冻结项数 |
 | `PublicSite/PublicChannel` / API-050~051 | 当前 `release` 的 manifest | 不读取草稿表 |
@@ -827,7 +811,7 @@ CREATE TABLE content_path_registry (
 | `0001_baseline` | M0 | 空基线、Alembic 版本表 | PR #1 |
 | `0002_m1_identity_site` | M1 | `users`, `sites`, `site_memberships`, `sessions` | `0001` |
 | `0003_m1_content_structure` | M1 | `channels`, `tags`, `content_path_registry`, `site_navigation_revisions` | `0002` |
-| `0004_m1_pages_composition` | M1 | `block_schemas`, `pages`, `page_revisions` | `0003` |
+| `0004_m1_pages_composition` | M1 | `pages`, `page_revisions` | `0003` |
 | `0005_m1_media` | M1/M2 | `media`, `media_references` | `0002`, `0004` |
 | `0006_m1_articles` | M1 | `articles`, `article_revisions`, `article_revision_tags` | `0003`, `0005` |
 | `0007_m2_publishing_async` | M2/M3 | `releases`, `release_items`, `release_artifacts`, `publish_slots`, `outbox_events`, `job_runs` | `0006` |

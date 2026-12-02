@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 import nh3
 from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.cms.composition.validation import validate_page_blocks
@@ -424,6 +425,19 @@ def _validate_revision(current: int, expected: int) -> None:
         )
 
 
+def _flush_revision(db: Session) -> None:
+    """将同一资源的并发修订写入收敛为稳定的 409，而不是暴露数据库异常。"""
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            details={"reason": "REVISION_CONFLICT"},
+        ) from exc
+
+
 def _content_paths_for_channels(db: Session, site_id: uuid.UUID, channels: list[Channel]) -> None:
     channel_ids = [channel.id for channel in channels]
     if not channel_ids:
@@ -810,10 +824,36 @@ def _enforce_owner(actor: Actor, owner_id: uuid.UUID) -> None:
         )
 
 
+def _assert_content_editable(status: str) -> None:
+    """按 SM-001 阻止待审锁定与已下线内容被编辑。"""
+    if status == "pending_review":
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            details={"reason": "CONTENT_PENDING_REVIEW"},
+        )
+    if status == "offline":
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            details={"reason": "CONTENT_OFFLINE"},
+        )
+    if status not in {"draft", "approved", "published"}:
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            details={"reason": "CONTENT_STATUS_NOT_EDITABLE"},
+        )
+
+
 def _page_row(
-    db: Session, site_id: uuid.UUID, page_id: uuid.UUID
+    db: Session,
+    site_id: uuid.UUID,
+    page_id: uuid.UUID,
+    *,
+    for_update: bool = False,
 ) -> tuple[Page, PageRevision, ContentPath]:
-    row = db.execute(
+    statement = (
         select(Page, PageRevision, ContentPath)
         .join(
             PageRevision,
@@ -830,7 +870,10 @@ def _page_row(
             Page.id == page_id,
             Page.deleted_at.is_(None),
         )
-    ).one_or_none()
+    )
+    if for_update:
+        statement = statement.with_for_update()
+    row = db.execute(statement).one_or_none()
     if row is None:
         raise ApiError(404, ErrorCode.NOT_FOUND)
     return row
@@ -953,8 +996,9 @@ def update_page(
     request: PageUpdateRequest,
     request_id: str,
 ) -> PageDetail:
-    page, current, registry = _page_row(db, actor.site_id, page_id)
+    page, current, registry = _page_row(db, actor.site_id, page_id, for_update=True)
     _enforce_owner(actor, page.owner_id)
+    _assert_content_editable(page.status)
     _validate_revision(page.revision, request.revision)
     channel = (
         _channel_for_content(db, actor.site_id, _parse_uuid(request.channel_id))
@@ -984,7 +1028,7 @@ def update_page(
         created_by=actor.membership_id,
     )
     db.add(new_revision)
-    db.flush()
+    _flush_revision(db)
     page.current_revision_id = new_revision.id
     page.revision = new_revision.revision_number
     page.status = "draft"
@@ -1002,8 +1046,9 @@ def save_page_blocks(
     request: PageBlocksUpdateRequest,
     request_id: str,
 ) -> PageDetail:
-    page, current, registry_row = _page_row(db, actor.site_id, page_id)
+    page, current, registry_row = _page_row(db, actor.site_id, page_id, for_update=True)
     _enforce_owner(actor, page.owner_id)
+    _assert_content_editable(page.status)
     _validate_revision(page.revision, request.revision)
     normalized_blocks = validate_page_blocks(
         request.blocks,
@@ -1035,7 +1080,7 @@ def save_page_blocks(
         created_by=actor.membership_id,
     )
     db.add(revision)
-    db.flush()
+    _flush_revision(db)
     page.current_revision_id = revision.id
     page.revision = revision.revision_number
     page.status = "draft"
@@ -1084,9 +1129,13 @@ def _active_tags(db: Session, site_id: uuid.UUID, tag_ids: list[uuid.UUID]) -> l
 
 
 def _article_row(
-    db: Session, site_id: uuid.UUID, article_id: uuid.UUID
+    db: Session,
+    site_id: uuid.UUID,
+    article_id: uuid.UUID,
+    *,
+    for_update: bool = False,
 ) -> tuple[Article, ArticleRevision, ContentPath, User]:
-    row = db.execute(
+    statement = (
         select(Article, ArticleRevision, ContentPath, User)
         .join(
             ArticleRevision,
@@ -1112,7 +1161,10 @@ def _article_row(
             Article.id == article_id,
             Article.deleted_at.is_(None),
         )
-    ).one_or_none()
+    )
+    if for_update:
+        statement = statement.with_for_update()
+    row = db.execute(statement).one_or_none()
     if row is None:
         raise ApiError(404, ErrorCode.NOT_FOUND)
     article, revision, registry, author = row
@@ -1375,7 +1427,7 @@ def create_article(
         created_by=actor.membership_id,
     )
     db.add(revision)
-    db.flush()
+    _flush_revision(db)
     article.current_revision_id = revision.id
     _replace_tags(db, actor.site_id, revision.id, request.tag_ids)
     _replace_article_media_refs(db, actor.site_id, revision.id, cover_id, body)
@@ -1401,8 +1453,11 @@ def update_article(
     request: ArticleUpdateRequest,
     request_id: str,
 ) -> ArticleDetail:
-    article, current, registry, author = _article_row(db, actor.site_id, article_id)
+    article, current, registry, author = _article_row(
+        db, actor.site_id, article_id, for_update=True
+    )
     _enforce_owner(actor, article.author_id)
+    _assert_content_editable(article.status)
     _validate_revision(article.revision, request.revision)
     channel = (
         _channel_for_content(db, actor.site_id, _parse_uuid(request.channel_id))

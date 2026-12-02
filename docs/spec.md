@@ -704,7 +704,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | AC-005 | P0 | 上传 magic number、大小、文件名与 SVG/PDF 处理规则 | 集成测试 | 计划 M2 |
 | AC-006 | P0 | 管理端写操作 CSRF 缺失/错误返回 403；登录校验 Origin | 集成测试 | 计划 M1 |
 | AC-007 | P0 | 登录安全：会话轮换、Secure/HttpOnly/SameSite、限速与密码哈希 | 集成测试 | 计划 M1 |
-| AC-008 | P1 | 区块协议（type/version/config/slots）校验 | 单元测试 | 计划 M2 |
+| AC-008 | P1 | 区块协议（type/version/config/slots）校验 | 单元+集成测试 | 已覆盖（M2） |
 | AC-009 | P1 | 频道最多两级、无循环、移动校验 | 集成测试 | 计划 M1 |
 | AC-010 | P1 | slug 格式、保留字、全站唯一与 301 | 集成测试 | 计划 M1 |
 | AC-011 | P1 | 所有可并发修改资源使用 revision，过期返回 409 | 契约测试 + 集成测试 | 计划 M2 |
@@ -720,7 +720,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | AC-021 | P1 | Organization/Article JSON-LD 结构合法 | JSON Schema 校验 | 计划 M3 |
 | AC-022 | P1 | 统一错误格式、request_id、details 白名单、500 不泄露 | pytest | 已覆盖（JUnit 对账） |
 | AC-023 | P0 | 契约锁、契约覆盖与追踪链完整 | CI 脚本 | CI 门禁（脚本） |
-| AC-024 | P1 | 已发布内容与引用媒体删除保护 | 集成测试 | 计划 M2 |
+| AC-024 | P1 | 已发布内容与引用媒体删除保护 | 集成测试 | 已覆盖（M1/M2） |
 | AC-025 | P1 | 健康探针可用且不依赖数据库 | pytest | 已覆盖（JUnit 对账） |
 | AC-026 | P1 | 分页边界与统一列表结构 | 集成测试 | 计划 M1 |
 | AC-027 | P0 | CI 覆盖率硬门禁：行/分支各 ≥ 80% | coverage.json + CI 脚本 | CI 门禁（脚本） |
