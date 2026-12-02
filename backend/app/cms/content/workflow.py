@@ -65,7 +65,7 @@ def _assert_four_eyes(
         raise ApiError(
             403,
             ErrorCode.FORBIDDEN,
-            details={"reason": "REVIEW_SELF"},
+            details={"reason": "SELF_REVIEW_FORBIDDEN"},
         )
 
 

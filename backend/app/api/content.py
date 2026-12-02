@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
+from app.audit import client_ip
 from app.cms.content import service, workflow
 from app.cms.publishing import service as publishing_service
 from app.config import Settings, get_settings
@@ -40,6 +41,7 @@ from app.schemas import (
 )
 from app.security.dependencies import require_permission
 from app.security.service import Actor
+from app.shared_runtime import consume_rate_limit
 
 router = APIRouter(tags=["content"])
 Db = Annotated[Session, Depends(get_db)]
@@ -50,6 +52,22 @@ PageSize = Annotated[int, Query(ge=1, le=100)]
 
 def _request_id(request: Request) -> str:
     return str(getattr(request.state, "request_id", ""))
+
+
+def _consume_preview_create_limit(
+    db: Session,
+    settings: Settings,
+    request: Request,
+    actor: Actor,
+) -> None:
+    consume_rate_limit(
+        db,
+        settings.site_id,
+        "preview-create",
+        f"{actor.membership_id}:{client_ip(settings, request)}",
+        limit=settings.action_rate_limit,
+        window_seconds=settings.action_rate_window_seconds,
+    )
 
 
 @router.get(
@@ -335,9 +353,11 @@ def create_page_preview(
     settings: Config,
     request: Request,
 ) -> PreviewLink:
+    actor: Actor = request.state.actor
+    _consume_preview_create_limit(db, settings, request, actor)
     return publishing_service.create_page_preview(
         db,
-        request.state.actor,
+        actor,
         page_id,
         settings,
     )
@@ -537,9 +557,11 @@ def create_article_preview(
     settings: Config,
     request: Request,
 ) -> PreviewLink:
+    actor: Actor = request.state.actor
+    _consume_preview_create_limit(db, settings, request, actor)
     return publishing_service.create_article_preview(
         db,
-        request.state.actor,
+        actor,
         article_id,
         settings,
     )

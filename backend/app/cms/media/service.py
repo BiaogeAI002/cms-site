@@ -14,9 +14,10 @@ from PIL import Image, UnidentifiedImageError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.audit import add_audit_event
 from app.config import Settings
 from app.errors import ApiError, ErrorCode
-from app.models import AuditLog, Media, MediaReference
+from app.models import Media, MediaReference
 from app.schemas import MediaList, MediaMime, MediaUpdateRequest, MediaView, Pagination
 from app.security.service import Actor
 
@@ -117,16 +118,15 @@ def _audit(
     action: str,
     media_id: uuid.UUID,
 ) -> None:
-    db.add(
-        AuditLog(
-            site_id=actor.site_id,
-            actor_membership_id=actor.membership_id,
-            action=action,
-            resource_type="media",
-            resource_id=media_id,
-            redacted_diff={},
-            request_id=request_id,
-        )
+    add_audit_event(
+        db,
+        site_id=actor.site_id,
+        actor_membership_id=actor.membership_id,
+        actor_role=actor.role,
+        action=action,
+        resource_type="media",
+        resource_id=media_id,
+        request_id=request_id,
     )
 
 

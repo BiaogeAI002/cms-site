@@ -22,6 +22,7 @@ def test_production_accepts_explicit_secret_key(monkeypatch: pytest.MonkeyPatch)
         env="prod",
         secret_key="x" * 48,
         cookie_secure=True,
+        database_url="mysql+pymysql://cms_app:strong@db.internal/cms",
         media_base_url="https://media.example.test",
         preview_base_url="https://preview.example.test",
         _env_file=None,  # type: ignore[call-arg]
@@ -56,6 +57,7 @@ def test_production_rejects_insecure_cookie(monkeypatch: pytest.MonkeyPatch) -> 
             env="prod",
             secret_key="x" * 48,
             cookie_secure=False,
+            database_url="mysql+pymysql://cms_app:strong@db.internal/cms",
             _env_file=None,
         )
 
@@ -69,6 +71,7 @@ def test_production_rejects_non_httponly_cookie(monkeypatch: pytest.MonkeyPatch)
             secret_key="x" * 48,
             cookie_secure=True,
             cookie_httponly=False,
+            database_url="mysql+pymysql://cms_app:strong@db.internal/cms",
             _env_file=None,
         )
 

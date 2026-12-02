@@ -21,7 +21,17 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.cms.content.service import _upsert_redirect
 from app.cms.publishing import worker
 from app.config import Settings, get_settings
-from app.models import ContentPath, PublishSlot, Redirect, Release, ReleaseItem, SharedRateLimit
+from app.models import (
+    AuditLog,
+    ContentPath,
+    PublishSlot,
+    Redirect,
+    Release,
+    ReleaseArtifact,
+    ReleaseItem,
+    SharedRateLimit,
+    Site,
+)
 from app.schemas import RedirectView
 from app.shared_runtime import clear_shared_runtime
 from tests.conftest import SeedData
@@ -245,10 +255,26 @@ def test_public_reads_only_active_release_and_sets_security_headers(
     assert content_bundle["release_id"] == content["release"]["id"]
     assert content_bundle["channels"][0]["slug"] == "news"
     assert len(content_bundle["items"]) == 2
-    home_items = [
-        item for item in content_bundle["items"] if item["resource_id"] == content["page"]["id"]
-    ]
+    assert all("resource_id" not in item for item in content_bundle["items"])
+    assert all("revision_id" not in item for item in content_bundle["items"])
+    assert all("cover_media_id" not in item for item in content_bundle["items"])
+    home_items = [item for item in content_bundle["items"] if item["path"] == "/"]
     assert home_items and home_items[0]["path"] == "/"
+    manifest = json.loads((release_root / "current" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["release_id"] == content["release"]["id"]
+    assert all(set(item) == {"resource_type", "path"} for item in manifest["items"])
+    with session_factory() as db:
+        artifact_types = set(
+            db.scalars(
+                select(ReleaseArtifact.artifact_type).where(
+                    ReleaseArtifact.site_id == settings.site_id,
+                    ReleaseArtifact.release_id == uuid.UUID(content["release"]["id"]),
+                )
+            ).all()
+        )
+    assert "page-data" in artifact_types
+    assert (release_root / "current" / "page-data.json").is_file()
+    assert (release_root / "current" / "news" / "public-article" / "page-data.json").is_file()
     sitemap_xml = (release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
     assert "<changefreq>weekly</changefreq>" in sitemap_xml
     assert "<priority>0.7</priority>" in sitemap_xml
@@ -310,6 +336,16 @@ def test_setting_published_page_as_home_refreshes_next_release_path(
     )
     assert selected.status_code == 200, selected.text
     assert selected.json()["home_page_id"] == page["id"]
+    with session_factory() as db:
+        change_audit = db.scalar(
+            select(AuditLog).where(
+                AuditLog.site_id == settings.site_id,
+                AuditLog.action == "site.updated",
+            )
+        )
+        assert change_audit is not None
+        assert change_audit.redacted_diff["home_page_id"] is None
+        assert change_audit.redacted_diff["new_home_page_id"] == page["id"]
     _publish_current(
         admin,
         session_factory,
@@ -366,7 +402,8 @@ def test_deleting_home_then_selecting_replacement_clears_stale_pointer(
     with session_factory() as db:
         assert worker.process_claimed_release(db, removal, worker_settings) is True
     assert author.delete(f"/api/v1/pages/{original['id']}").status_code == 204
-    assert admin.get("/api/v1/site").json()["home_page_id"] is None
+    cleared_site = admin.get("/api/v1/site").json()
+    assert cleared_site["home_page_id"] is None
     with session_factory() as db:
         reserved = db.scalar(
             select(ContentPath).where(
@@ -377,6 +414,17 @@ def test_deleting_home_then_selecting_replacement_clears_stale_pointer(
         )
         assert reserved is not None
         assert reserved.path == "/replacement/original-home"
+        site_row = db.get(Site, settings.site_id)
+        clear_audit = db.scalar(
+            select(AuditLog).where(
+                AuditLog.site_id == settings.site_id,
+                AuditLog.action == "site.home_page_cleared",
+            )
+        )
+        assert site_row is not None
+        assert site_row.revision == site.json()["revision"] + 1
+        assert clear_audit is not None
+        assert clear_audit.redacted_diff["home_page_id"] == original["id"]
     assert (
         author.post(
             "/api/v1/pages",
@@ -394,7 +442,7 @@ def test_deleting_home_then_selecting_replacement_clears_stale_pointer(
     replacement = create_page("替代首页", "replacement-home")
     selected = admin.patch(
         "/api/v1/site",
-        json={"home_page_id": replacement["id"], "revision": site.json()["revision"]},
+        json={"home_page_id": replacement["id"], "revision": cleared_site["revision"]},
     )
     assert selected.status_code == 200, selected.text
     _publish_current(
@@ -599,6 +647,46 @@ def test_path_change_is_frozen_as_301_in_next_release(
     )
     assert client.get("/public/v1/redirects").json() == {"items": []}
     assert client.get("/public/v1/pages/old-path").status_code == 200
+
+
+def test_public_article_sanitizes_tampered_snapshot_html(
+    authenticated: Callable[[str], TestClient],
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    content = _create_published_content(
+        authenticated("editor"),
+        authenticated("author"),
+        authenticated("reviewer"),
+        authenticated("admin"),
+        session_factory,
+        settings,
+        tmp_path,
+    )
+    with session_factory() as db:
+        item = db.scalar(
+            select(ReleaseItem).where(
+                ReleaseItem.site_id == settings.site_id,
+                ReleaseItem.resource_id == uuid.UUID(content["article"]["id"]),
+            )
+        )
+        assert item is not None
+        snapshot = dict(item.snapshot)
+        snapshot["body_html"] = (
+            "<p>安全正文</p><script>alert(1)</script>"
+            '<img src="https://cms.example.test/a.png" onerror="alert(2)">'
+        )
+        item.snapshot = snapshot
+        db.commit()
+
+    article = client.get("/public/v1/articles/public-article")
+    assert article.status_code == 200
+    body = article.json()["body_html"]
+    assert "<p>安全正文</p>" in body
+    assert "<script" not in body
+    assert "onerror" not in body
 
 
 def test_preview_route_headers_binding_rate_limit_and_no_token_logging(

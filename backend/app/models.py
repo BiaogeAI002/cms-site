@@ -631,6 +631,7 @@ class AuditLog(Base):
     site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     actor_membership_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    actor_role: Mapped[str | None] = mapped_column(String(32))
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     resource_type: Mapped[str] = mapped_column(String(32), nullable=False)
     resource_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
@@ -638,6 +639,8 @@ class AuditLog(Base):
     to_state: Mapped[str | None] = mapped_column(String(32))
     redacted_diff: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     request_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    client_ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(512))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     __table_args__ = (

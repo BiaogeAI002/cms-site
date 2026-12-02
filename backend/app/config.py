@@ -44,11 +44,14 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
     preview_token_ttl_seconds: int = 30 * 60
+    audit_retention_days: int = Field(default=180, ge=180)
     preview_rate_limit: int = 60
     preview_rate_window_seconds: int = 60
     public_rate_limit: int = 120
     public_rate_window_seconds: int = 60
     public_cache_ttl_seconds: int = 5
+    action_rate_limit: int = 30
+    action_rate_window_seconds: int = 60
     trust_proxy_headers: bool = False
     upload_max_bytes: int = 10 * 1024 * 1024
     json_max_bytes: int = 1024 * 1024
@@ -93,6 +96,8 @@ class Settings(BaseSettings):
         """允许凭证的 CORS 配置禁止通配来源，否则等价于放开任意站点携带 Cookie。"""
         if "*" in self.allowed_origins:
             raise ValueError("CMS_ALLOWED_ORIGINS 不允许 *：allow_credentials 与通配源不能同时使用")
+        if self.is_production and "cms:cms@" in self.database_url:
+            raise ValueError("生产环境禁止使用 CMS_DATABASE_URL 的开发默认凭据")
         if self.is_production and not self.media_base_url.startswith("https://"):
             raise ValueError("生产环境 CMS_MEDIA_BASE_URL 必须使用 https://")
         if self.is_production and not self.preview_base_url.startswith("https://"):

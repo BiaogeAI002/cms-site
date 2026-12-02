@@ -30,6 +30,45 @@ def _artifact_url_path(path: str) -> str:
     return "index.html" if not trimmed else f"{trimmed}/index.html"
 
 
+def _page_data_url_path(path: str) -> str:
+    trimmed = path.strip("/")
+    return "page-data.json" if not trimmed else f"{trimmed}/page-data.json"
+
+
+def _public_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    internal_fields = {"resource_id", "revision_id", "revision_number", "cover_media_id"}
+    return {key: value for key, value in snapshot.items() if key not in internal_fields}
+
+
+def _page_data(snapshot: dict[str, Any]) -> dict[str, Any]:
+    if snapshot["resource_type"] == "page":
+        return {
+            "kind": "home" if snapshot["path"] == "/" else "page",
+            "path": snapshot["path"],
+            "title": snapshot["title"],
+            "blocks": snapshot.get("blocks", []),
+            "data": {},
+        }
+    return {
+        "kind": "article",
+        "path": snapshot["path"],
+        "title": snapshot["title"],
+        "blocks": [],
+        "data": {},
+        "article": {
+            "title": snapshot["title"],
+            "path": snapshot["path"],
+            "summary": snapshot.get("summary", ""),
+            "publishedAt": snapshot.get("published_at"),
+            "tags": snapshot.get("tags", []),
+            "bodyHtml": snapshot.get("body_html", ""),
+            "updatedAt": snapshot.get("updated_at"),
+            "coverUrl": snapshot.get("cover_url"),
+            "authorName": snapshot.get("author_name"),
+        },
+    }
+
+
 def _text(value: Any) -> str:
     return html.escape(str(value)) if value is not None else ""
 
@@ -194,6 +233,17 @@ class SimpleTemplateRenderer:
                     content=content,
                 )
             )
+            artifacts.append(
+                RenderArtifact(
+                    url_path=_page_data_url_path(path),
+                    artifact_type="page-data",
+                    content=json.dumps(
+                        _page_data(snapshot),
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ).encode("utf-8"),
+                )
+            )
             if snapshot.get("seo", {}).get("noindex") is True:
                 continue
             changefreq = "weekly" if resource_type == "article" or path == "/" else "monthly"
@@ -249,7 +299,7 @@ class SimpleTemplateRenderer:
             "release_id": release_id,
             "site": site,
             "channels": site.get("channels", []),
-            "items": [item["snapshot"] for item in items],
+            "items": [_public_snapshot(item["snapshot"]) for item in items],
             "redirects": redirects,
             "sitemap": {
                 "site_url": base_url,
@@ -272,8 +322,6 @@ class SimpleTemplateRenderer:
             "items": [
                 {
                     "resource_type": item["resource_type"],
-                    "resource_id": item["resource_id"],
-                    "revision_id": item["revision_id"],
                     "path": item["path"],
                 }
                 for item in items

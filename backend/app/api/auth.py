@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
+from app.audit import client_ip
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.errors import ApiError, ErrorCode
@@ -58,7 +59,7 @@ def login_endpoint(
         settings=settings,
         email=payload.email,
         password=payload.password,
-        request_ip=request.client.host if request.client else "unknown",
+        request_ip=client_ip(settings, request),
         request_id=str(getattr(request.state, "request_id", "")),
         existing_session_token=request.cookies.get(settings.session_cookie_name),
     )

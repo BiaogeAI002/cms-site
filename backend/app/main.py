@@ -18,6 +18,7 @@ from app.api import health, public
 from app.api.auth import login_router
 from app.api.body_limit import RequestBodyLimitMiddleware
 from app.api.router import management_router
+from app.audit import AuditContextMiddleware
 from app.config import Settings, get_settings
 from app.errors import RequestIDMiddleware, register_exception_handlers
 
@@ -45,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # 请求追踪中间件必须早于业务处理，异常响应才能带上同一个 request_id。
     app.add_middleware(RequestIDMiddleware)
+    app.add_middleware(AuditContextMiddleware, settings=resolved)
     app.add_middleware(
         RequestBodyLimitMiddleware,
         json_max_bytes=resolved.json_max_bytes,
@@ -78,6 +80,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Content-Type-Options"] = "nosniff"
+        elif request.url.path.startswith("/api/v1"):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     app.include_router(health.router)

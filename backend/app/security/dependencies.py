@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
+from app.audit import add_audit_event, current_request_id
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.errors import ApiError, ErrorCode
@@ -91,22 +92,58 @@ def require_session(
 def require_csrf(
     request: Request,
     actor: Annotated[Actor, Depends(require_session)],
+    db: Annotated[Session, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> None:
     """对管理端非安全方法统一校验与会话绑定的 CSRF 令牌。"""
     if request.method in {"GET", "HEAD", "OPTIONS"}:
         return
-    verify_csrf(actor, request.headers.get("X-CSRF-Token"), settings)
+    try:
+        verify_csrf(actor, request.headers.get("X-CSRF-Token"), settings)
+    except ApiError:
+        add_audit_event(
+            db,
+            site_id=actor.site_id,
+            actor_membership_id=actor.membership_id,
+            actor_role=actor.role,
+            action="auth.csrf_denied",
+            resource_type="session",
+            resource_id=actor.session_id,
+            request_id=current_request_id(),
+            diff={"path": request.url.path, "method": request.method},
+        )
+        db.commit()
+        raise
 
 
 def require_permission(permission: str) -> Callable[..., Actor]:
     """构造端点级权限依赖；路由默认拒绝，不依赖前端隐藏按钮。"""
 
-    def dependency(actor: Annotated[Actor, Depends(require_session)]) -> Actor:
+    def dependency(
+        request: Request,
+        actor: Annotated[Actor, Depends(require_session)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> Actor:
         if permission == "authenticated" or permission in ROLE_PERMISSIONS.get(
             actor.role, frozenset()
         ):
             return actor
+        add_audit_event(
+            db,
+            site_id=actor.site_id,
+            actor_membership_id=actor.membership_id,
+            actor_role=actor.role,
+            action="auth.permission_denied",
+            resource_type="session",
+            resource_id=actor.session_id,
+            request_id=current_request_id(),
+            diff={
+                "required_permission": permission,
+                "path": request.url.path,
+                "method": request.method,
+            },
+        )
+        db.commit()
         raise ApiError(
             403,
             ErrorCode.FORBIDDEN,

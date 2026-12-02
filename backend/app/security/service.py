@@ -15,9 +15,10 @@ from threading import Lock
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.audit import add_audit_event
 from app.config import Settings
 from app.errors import ApiError, ErrorCode
-from app.models import AuditLog, LoginThrottle, SiteMembership, User, UserSession
+from app.models import LoginThrottle, SiteMembership, User, UserSession
 from app.security.passwords import hash_password, needs_rehash, verify_password
 
 _rate_limit_lock = Lock()
@@ -173,22 +174,23 @@ def _write_audit(
     *,
     site_id: uuid.UUID,
     actor_membership_id: uuid.UUID | None,
+    actor_role: str | None,
     action: str,
     resource_type: str,
     resource_id: uuid.UUID | None,
     request_id: str,
     diff: dict[str, object],
 ) -> None:
-    db.add(
-        AuditLog(
-            site_id=site_id,
-            actor_membership_id=actor_membership_id,
-            action=action,
-            resource_type=resource_type,
-            resource_id=resource_id,
-            redacted_diff=diff,
-            request_id=request_id,
-        )
+    add_audit_event(
+        db,
+        site_id=site_id,
+        actor_membership_id=actor_membership_id,
+        actor_role=actor_role,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        diff=diff,
+        request_id=request_id,
     )
 
 
@@ -269,6 +271,7 @@ def login(
             db,
             site_id=settings.site_id,
             actor_membership_id=None,
+            actor_role=None,
             action="auth.login_failed",
             resource_type="session",
             resource_id=None,
@@ -314,6 +317,7 @@ def login(
         db,
         site_id=settings.site_id,
         actor_membership_id=membership.id,
+        actor_role=membership.role,
         action="auth.login_succeeded",
         resource_type="session",
         resource_id=session.id,
@@ -345,6 +349,7 @@ def logout(db: Session, actor: Actor, request_id: str) -> None:
         db,
         site_id=actor.site_id,
         actor_membership_id=actor.membership_id,
+        actor_role=actor.role,
         action="auth.logout",
         resource_type="session",
         resource_id=actor.session_id,

@@ -470,7 +470,7 @@ def test_real_mysql_shared_rate_limit_and_cache_are_cross_session(
 ) -> None:
     sessions, _, _, site_id = mysql_context
     now = datetime(2026, 12, 2, 8, 0, tzinfo=UTC)
-    barrier = threading.Barrier(11)
+    barrier = threading.Barrier(12)
 
     def attempt() -> bool:
         with sessions() as db:

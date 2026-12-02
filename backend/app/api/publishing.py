@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, Query, Request
 from sqlalchemy.orm import Session
 
+from app.audit import client_ip
 from app.cms.publishing import service
 from app.config import Settings, get_settings
 from app.db import get_db
@@ -19,6 +20,7 @@ from app.schemas import (
 )
 from app.security.dependencies import require_permission
 from app.security.service import Actor
+from app.shared_runtime import consume_rate_limit
 
 router = APIRouter(prefix="/publishing", tags=["publishing"])
 Db = Annotated[Session, Depends(get_db)]
@@ -33,6 +35,22 @@ IdempotencyKey = Annotated[
 
 def _request_id(request: Request) -> str:
     return str(getattr(request.state, "request_id", ""))
+
+
+def _consume_publish_limit(
+    db: Session,
+    settings: Settings,
+    request: Request,
+    actor: Actor,
+) -> None:
+    consume_rate_limit(
+        db,
+        settings.site_id,
+        "publish",
+        f"{actor.membership_id}:{client_ip(settings, request)}",
+        limit=settings.action_rate_limit,
+        window_seconds=settings.action_rate_window_seconds,
+    )
 
 
 @router.get(
@@ -70,6 +88,7 @@ def create_release(
     payload: ReleaseCreateRequest | None = None,
 ) -> ReleaseView:
     actor: Actor = request.state.actor
+    _consume_publish_limit(db, settings, request, actor)
     return service.create_release(
         db,
         actor,
@@ -95,10 +114,17 @@ def get_release(release_id: uuid.UUID, db: Db, request: Request) -> ReleaseView:
     status_code=202,
     dependencies=[Depends(require_permission("publish.manage"))],
 )
-def retry_release(release_id: uuid.UUID, db: Db, request: Request) -> ReleaseView:
+def retry_release(
+    release_id: uuid.UUID,
+    db: Db,
+    settings: Config,
+    request: Request,
+) -> ReleaseView:
+    actor: Actor = request.state.actor
+    _consume_publish_limit(db, settings, request, actor)
     return service.retry_release(
         db,
-        request.state.actor,
+        actor,
         release_id,
         _request_id(request),
     )
@@ -117,9 +143,11 @@ def rollback_release(
     payload: RollbackRequest,
     idempotency_key: IdempotencyKey,
 ) -> ReleaseView:
+    actor: Actor = request.state.actor
+    _consume_publish_limit(db, settings, request, actor)
     return service.rollback_release(
         db,
-        request.state.actor,
+        actor,
         payload,
         idempotency_key,
         _request_id(request),

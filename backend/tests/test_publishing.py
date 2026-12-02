@@ -411,6 +411,95 @@ def test_active_commit_failure_reconciles_after_pointer_switch(
         assert page is not None and page.status == "published"
 
 
+def test_unrecoverable_unknown_activation_restores_previous_slot(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    editor = authenticated("editor")
+    first_page_id = _create_approved_page(
+        editor,
+        session_factory,
+        seeded,
+        slug="reconcile-slot-first",
+    )
+    first = _create_release(editor, key="reconcile-slot-first")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        first_claim = worker.claim_next_release_job(
+            db,
+            worker_settings,
+            worker_id="worker-first",
+        )
+        assert first_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, first_claim, worker_settings) is True
+
+    _create_approved_page(
+        editor,
+        session_factory,
+        seeded,
+        slug="reconcile-slot-unknown",
+    )
+    _create_release(editor, key="reconcile-slot-unknown")
+    with session_factory() as db:
+        unknown_claim = worker.claim_next_release_job(
+            db,
+            worker_settings,
+            worker_id="worker-unknown",
+        )
+        assert unknown_claim is not None
+
+    original_verify = worker._verify_files
+    verify_calls = 0
+
+    def fail_confirmation(
+        root: Path,
+        artifacts: list[tuple[str, bytes, int]],
+    ) -> None:
+        nonlocal verify_calls
+        verify_calls += 1
+        if verify_calls == 2:
+            raise ValueError("confirm verification failed")
+        original_verify(root, artifacts)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "_verify_files", fail_confirmation)
+        with session_factory() as db:
+            assert worker.process_claimed_release(db, unknown_claim, worker_settings) is False
+
+    with session_factory() as db:
+        release = db.get(Release, (seeded.site_id, unknown_claim.release_id))
+        assert release is not None and release.activation_state == "unknown"
+        assert release.artifact_root is not None
+        artifact = db.scalar(
+            select(ReleaseArtifact).where(
+                ReleaseArtifact.site_id == seeded.site_id,
+                ReleaseArtifact.release_id == release.id,
+            )
+        )
+        assert artifact is not None
+        (worker_settings.release_root / release.artifact_root / artifact.url_path).unlink()
+
+    with session_factory() as db:
+        worker.reconcile_unknown_activations(db, worker_settings)
+    with session_factory() as db:
+        release = db.get(Release, (seeded.site_id, unknown_claim.release_id))
+        slot = db.scalar(
+            select(PublishSlot).where(
+                PublishSlot.site_id == seeded.site_id,
+                PublishSlot.slot_key == "default",
+            )
+        )
+        first_page = db.get(Page, (seeded.site_id, uuid.UUID(first_page_id)))
+        assert release is not None and release.activation_state == "failed"
+        assert slot is not None and slot.current_release_id == uuid.UUID(str(first["id"]))
+        assert first_page is not None and first_page.status == "published"
+
+
 def test_article_release_freezes_tags_body_and_renders_artifact(
     authenticated: Callable[[str], TestClient],
     session_factory: sessionmaker[Session],

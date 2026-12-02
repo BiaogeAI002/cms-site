@@ -711,9 +711,29 @@ def reconcile_unknown_activations(
             )
             _switch_current_pointer(settings.release_root, final_dir)
         except (OSError, ValueError) as exc:
-            release.activation_state = "unknown"
+            # 产物无法校验或指针无法落位时，该批次不可能再完成；回退 slot 并终止未知状态。
+            release.status = "failed"
+            release.activation_state = "failed"
             release.error = f"RECONCILE_FAILED: {exc}"[:2000]
+            release.finished_at = _now()
+            _repair_slot_after_failed_activation(db, release)
+            if job is not None:
+                job.status = "failed"
+                job.last_error = release.error
+                job.lease_until = None
+                job.finished_at = _now()
+            for event in db.scalars(
+                select(OutboxEvent).where(
+                    OutboxEvent.site_id == release.site_id,
+                    OutboxEvent.aggregate_type == "release",
+                    OutboxEvent.aggregate_id == release.id,
+                    OutboxEvent.status == "claimed",
+                )
+            ).all():
+                event.status = "failed"
+                event.last_error = release.error
             db.commit()
+            repaired += 1
             continue
         finished = _now()
         release.status = "succeeded"

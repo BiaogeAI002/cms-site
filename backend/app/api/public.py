@@ -12,10 +12,12 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
+from app.audit import add_audit_event, client_ip, current_request_id
 from app.cms.public import service
 from app.cms.publishing import service as publishing_service
 from app.config import Settings, get_settings
 from app.db import get_db
+from app.errors import ApiError
 from app.schemas import (
     PublicArticleList,
     PublicArticleView,
@@ -44,7 +46,7 @@ def _consume_public_limit(db: Session, settings: Settings, request: Request) -> 
         db,
         settings.site_id,
         "public",
-        _client_ip(settings, request),
+        client_ip(settings, request),
         limit=settings.public_rate_limit,
         window_seconds=settings.public_rate_window_seconds,
     )
@@ -78,23 +80,65 @@ def _public_headers(response: Response) -> None:
     response.headers["X-Content-Type-Options"] = "nosniff"
 
 
-def _client_ip(settings: Settings, request: Request) -> str:
-    if settings.trust_proxy_headers:
-        forwarded = request.headers.get("x-forwarded-for", "")
-        if forwarded:
-            return forwarded.split(",", 1)[0].strip()
-    return request.client.host if request.client else "unknown"
-
-
 def _consume_preview_limit(db: Session, settings: Settings, request: Request) -> None:
     consume_rate_limit(
         db,
         settings.site_id,
         "preview",
-        _client_ip(settings, request),
+        client_ip(settings, request),
         limit=settings.preview_rate_limit,
         window_seconds=settings.preview_rate_window_seconds,
     )
+
+
+def _serve_public(
+    db: Session,
+    settings: Settings,
+    request: Request,
+    *,
+    resource_type: str,
+    resource_id: uuid.UUID | None,
+    cache_key: str,
+    loader: Callable[[], T],
+) -> T:
+    try:
+        _consume_public_limit(db, settings, request)
+        result = _cached(db, cache_key, settings, loader)
+    except ApiError as exc:
+        db.rollback()
+        add_audit_event(
+            db,
+            site_id=settings.site_id,
+            actor_membership_id=None,
+            action="public.read",
+            resource_type=resource_type,
+            resource_id=resource_id,
+            request_id=current_request_id(),
+            diff={
+                "path": request.url.path,
+                "method": request.method,
+                "status_code": exc.status_code,
+                "reason": exc.code.value,
+            },
+        )
+        db.commit()
+        raise
+    add_audit_event(
+        db,
+        site_id=settings.site_id,
+        actor_membership_id=None,
+        action="public.read",
+        resource_type=resource_type,
+        resource_id=resource_id,
+        request_id=current_request_id(),
+        diff={
+            "path": request.url.path,
+            "method": request.method,
+            "status_code": 200,
+        },
+    )
+    db.commit()
+    return result
 
 
 @router.get("/site", response_model=PublicSiteView)
@@ -105,12 +149,14 @@ def get_public_site(
     request: Request,
 ) -> PublicSiteView:
     _public_headers(response)
-    _consume_public_limit(db, settings, request)
-    return _cached(
+    return _serve_public(
         db,
-        f"site:{settings.site_id}",
         settings,
-        lambda: service.get_public_site(db, settings.site_id),
+        request,
+        resource_type="site",
+        resource_id=None,
+        cache_key=f"site:{settings.site_id}",
+        loader=lambda: service.get_public_site(db, settings.site_id),
     )
 
 
@@ -122,12 +168,14 @@ def get_public_channels(
     request: Request,
 ) -> list[PublicChannelView]:
     _public_headers(response)
-    _consume_public_limit(db, settings, request)
-    return _cached(
+    return _serve_public(
         db,
-        f"channels:{settings.site_id}",
         settings,
-        lambda: service.get_public_channels(db, settings.site_id),
+        request,
+        resource_type="channel",
+        resource_id=None,
+        cache_key=f"channels:{settings.site_id}",
+        loader=lambda: service.get_public_channels(db, settings.site_id),
     )
 
 
@@ -140,12 +188,14 @@ def get_public_page(
     request: Request,
 ) -> PublicPageView:
     _public_headers(response)
-    _consume_public_limit(db, settings, request)
-    return _cached(
+    return _serve_public(
         db,
-        f"page:{settings.site_id}:{slug}",
         settings,
-        lambda: service.get_public_page(db, settings.site_id, slug),
+        request,
+        resource_type="page",
+        resource_id=None,
+        cache_key=f"page:{settings.site_id}:{slug}",
+        loader=lambda: service.get_public_page(db, settings.site_id, slug),
     )
 
 
@@ -157,12 +207,14 @@ def get_public_home_page(
     request: Request,
 ) -> PublicPageView:
     _public_headers(response)
-    _consume_public_limit(db, settings, request)
-    return _cached(
+    return _serve_public(
         db,
-        f"home:{settings.site_id}",
         settings,
-        lambda: service.get_public_home_page(db, settings.site_id),
+        request,
+        resource_type="page",
+        resource_id=None,
+        cache_key=f"home:{settings.site_id}",
+        loader=lambda: service.get_public_home_page(db, settings.site_id),
     )
 
 
@@ -179,12 +231,14 @@ def list_public_articles(
     page_size: PageSize = 20,
 ) -> PublicArticleList:
     _public_headers(response)
-    _consume_public_limit(db, settings, request)
-    return _cached(
+    return _serve_public(
         db,
-        (f"articles:{settings.site_id}:{channel}:{tag}:{q}:{page}:{page_size}"),
         settings,
-        lambda: service.list_public_articles(
+        request,
+        resource_type="article",
+        resource_id=None,
+        cache_key=f"articles:{settings.site_id}:{channel}:{tag}:{q}:{page}:{page_size}",
+        loader=lambda: service.list_public_articles(
             db,
             settings.site_id,
             channel=channel,
@@ -205,12 +259,14 @@ def get_public_article(
     request: Request,
 ) -> PublicArticleView:
     _public_headers(response)
-    _consume_public_limit(db, settings, request)
-    return _cached(
+    return _serve_public(
         db,
-        f"article:{settings.site_id}:{slug}",
         settings,
-        lambda: service.get_public_article(db, settings.site_id, slug),
+        request,
+        resource_type="article",
+        resource_id=None,
+        cache_key=f"article:{settings.site_id}:{slug}",
+        loader=lambda: service.get_public_article(db, settings.site_id, slug),
     )
 
 
@@ -222,12 +278,14 @@ def get_sitemap(
     request: Request,
 ) -> SitemapResponse:
     _public_headers(response)
-    _consume_public_limit(db, settings, request)
-    return _cached(
+    return _serve_public(
         db,
-        f"sitemap:{settings.site_id}",
         settings,
-        lambda: service.get_sitemap(db, settings.site_id),
+        request,
+        resource_type="sitemap",
+        resource_id=None,
+        cache_key=f"sitemap:{settings.site_id}",
+        loader=lambda: service.get_sitemap(db, settings.site_id),
     )
 
 
@@ -239,12 +297,14 @@ def get_robots(
     request: Request,
 ) -> PlainTextResponse:
     _public_headers(response)
-    _consume_public_limit(db, settings, request)
-    body = _cached(
+    body = _serve_public(
         db,
-        f"robots:{settings.site_id}",
         settings,
-        lambda: service.get_robots(db, settings.site_id),
+        request,
+        resource_type="robots",
+        resource_id=None,
+        cache_key=f"robots:{settings.site_id}",
+        loader=lambda: service.get_robots(db, settings.site_id),
     )
     return PlainTextResponse(body)
 
@@ -257,12 +317,14 @@ def list_redirects(
     request: Request,
 ) -> RedirectList:
     _public_headers(response)
-    _consume_public_limit(db, settings, request)
-    return _cached(
+    return _serve_public(
         db,
-        f"redirects:{settings.site_id}",
         settings,
-        lambda: service.get_redirects(db, settings.site_id),
+        request,
+        resource_type="redirects",
+        resource_id=None,
+        cache_key=f"redirects:{settings.site_id}",
+        loader=lambda: service.get_redirects(db, settings.site_id),
     )
 
 
@@ -278,14 +340,29 @@ def get_preview(
     settings: Config,
     request: Request,
 ) -> Response:
-    _consume_preview_limit(db, settings, request)
-    html = publishing_service.resolve_preview_html(
-        db,
-        settings,
-        token,
-        expected_resource_type=resource_type,
-        expected_resource_id=resource_id,
-    )
+    try:
+        _consume_preview_limit(db, settings, request)
+        html = publishing_service.resolve_preview_html(
+            db,
+            settings,
+            token,
+            expected_resource_type=resource_type,
+            expected_resource_id=resource_id,
+        )
+    except ApiError as exc:
+        db.rollback()
+        add_audit_event(
+            db,
+            site_id=settings.site_id,
+            actor_membership_id=None,
+            action="preview.accessed",
+            resource_type=resource_type,
+            resource_id=resource_id,
+            request_id=current_request_id(),
+            diff={"status_code": exc.status_code, "reason": exc.code.value},
+        )
+        db.commit()
+        raise
     logger.info(
         "preview served resource_type=%s request_id=%s",
         resource_type,

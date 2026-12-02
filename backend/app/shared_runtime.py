@@ -44,28 +44,33 @@ def _upsert_rate_limit(
     }
     dialect = db.get_bind().dialect.name
     if dialect == "mysql":
-        statement = mysql_insert(SharedRateLimit).values(**values)
-        statement = statement.on_duplicate_key_update(
-            count=SharedRateLimit.count + count_delta,
-            updated_at=now,
+        db.execute(
+            mysql_insert(SharedRateLimit)
+            .values(**values)
+            .on_duplicate_key_update(
+                count=SharedRateLimit.count + count_delta,
+                updated_at=now,
+            )
         )
     elif dialect == "sqlite":
-        statement = sqlite_insert(SharedRateLimit).values(**values)
-        statement = statement.on_conflict_do_update(
-            index_elements=[
-                SharedRateLimit.site_id,
-                SharedRateLimit.scope,
-                SharedRateLimit.bucket_key,
-                SharedRateLimit.window_started_at,
-            ],
-            set_={
-                "count": SharedRateLimit.count + count_delta,
-                "updated_at": now,
-            },
+        db.execute(
+            sqlite_insert(SharedRateLimit)
+            .values(**values)
+            .on_conflict_do_update(
+                index_elements=[
+                    SharedRateLimit.site_id,
+                    SharedRateLimit.scope,
+                    SharedRateLimit.bucket_key,
+                    SharedRateLimit.window_started_at,
+                ],
+                set_={
+                    "count": SharedRateLimit.count + count_delta,
+                    "updated_at": now,
+                },
+            )
         )
     else:
         raise RuntimeError(f"不支持的共享限流数据库：{dialect}")
-    db.execute(statement)
 
 
 def consume_rate_limit(
@@ -162,25 +167,30 @@ def write_public_cache(
     }
     dialect = db.get_bind().dialect.name
     if dialect == "mysql":
-        statement = mysql_insert(SharedPublicCache).values(**values)
-        statement = statement.on_duplicate_key_update(
-            payload=payload,
-            expires_at=expires_at,
-            updated_at=current,
+        db.execute(
+            mysql_insert(SharedPublicCache)
+            .values(**values)
+            .on_duplicate_key_update(
+                payload=payload,
+                expires_at=expires_at,
+                updated_at=current,
+            )
         )
     elif dialect == "sqlite":
-        statement = sqlite_insert(SharedPublicCache).values(**values)
-        statement = statement.on_conflict_do_update(
-            index_elements=[SharedPublicCache.site_id, SharedPublicCache.cache_key],
-            set_={
-                "payload": payload,
-                "expires_at": expires_at,
-                "updated_at": current,
-            },
+        db.execute(
+            sqlite_insert(SharedPublicCache)
+            .values(**values)
+            .on_conflict_do_update(
+                index_elements=[SharedPublicCache.site_id, SharedPublicCache.cache_key],
+                set_={
+                    "payload": payload,
+                    "expires_at": expires_at,
+                    "updated_at": current,
+                },
+            )
         )
     else:
         raise RuntimeError(f"不支持的共享缓存数据库：{dialect}")
-    db.execute(statement)
     db.execute(delete(SharedPublicCache).where(SharedPublicCache.expires_at <= current))
     db.commit()
 

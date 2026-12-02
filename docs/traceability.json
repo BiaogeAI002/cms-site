@@ -2240,7 +2240,8 @@
       "tests": [
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update",
         "backend/tests/test_content.py::test_image_src_filter_uses_parsed_attributes",
-        "backend/tests/test_content.py::test_richtext_whitelist_payload_matrix"
+        "backend/tests/test_content.py::test_richtext_whitelist_payload_matrix",
+        "backend/tests/test_public.py::test_public_article_sanitizes_tampered_snapshot_html"
       ]
     },
     {
@@ -2359,7 +2360,8 @@
         "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-submit-review-draft-pending_review-article.submitted_review]",
         "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-approve-pending_review-approved-article.approved]",
         "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-reject-pending_review-draft-article.rejected]",
-        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-withdraw-pending_review-draft-article.withdrawn]"
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-withdraw-pending_review-draft-article.withdrawn]",
+        "backend/tests/test_audit.py::test_audit_context_covers_denial_public_read_and_preview"
       ]
     },
     {
@@ -2400,7 +2402,9 @@
         "backend/tests/test_publishing.py::test_release_worker_failure_preserves_online_release",
         "backend/tests/test_publishing.py::test_concurrent_release_loses_slot_cas_without_replacing_current",
         "backend/tests/test_publishing.py::test_expired_worker_lease_is_recovered_for_a_new_generation",
-        "backend/tests/test_publishing.py::test_failed_release_can_be_retried_with_a_new_job_generation"
+        "backend/tests/test_publishing.py::test_failed_release_can_be_retried_with_a_new_job_generation",
+        "backend/tests/test_publishing.py::test_unrecoverable_unknown_activation_restores_previous_slot",
+        "backend/tests/test_mysql_concurrency.py::test_real_mysql_shared_rate_limit_and_cache_are_cross_session"
       ]
     },
     {
@@ -2488,7 +2492,10 @@
         "backend/tests/test_errors.py::test_validation_error_hides_raw_input",
         "backend/tests/test_errors.py::test_unexpected_error_returns_internal_error_without_leak",
         "backend/tests/test_errors.py::test_error_details_are_filtered_by_allowlist",
-        "backend/tests/test_auth.py::test_long_request_id_is_persisted_in_audit"
+        "backend/tests/test_auth.py::test_long_request_id_is_persisted_in_audit",
+        "backend/tests/test_audit.py::test_audit_context_covers_denial_public_read_and_preview",
+        "backend/tests/test_audit.py::test_audit_retention_enforces_180_day_floor_and_removes_older_rows",
+        "backend/tests/test_security_hardening.py::test_management_responses_are_not_cacheable"
       ]
     },
     {
@@ -2639,7 +2646,8 @@
         "backend/tests/test_config.py::test_samesite_none_requires_secure_cookie",
         "backend/tests/test_config.py::test_wildcard_cors_origin_is_rejected",
         "backend/tests/test_main.py::test_dev_settings_emit_explicit_warning",
-        "backend/tests/test_main.py::test_production_requires_https_media_base_url"
+        "backend/tests/test_main.py::test_production_requires_https_media_base_url",
+        "backend/tests/test_security_hardening.py::test_production_disables_docs_and_rejects_default_database_credentials"
       ]
     },
     {

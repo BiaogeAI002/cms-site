@@ -162,7 +162,7 @@ def test_review_four_eyes_reject_and_withdraw(
     assert editor.post(f"/api/v1/pages/{own_page['id']}/submit-review").status_code == 200
     self_review = editor.post(f"/api/v1/pages/{own_page['id']}/approve")
     assert self_review.status_code == 403
-    assert self_review.json()["error"]["details"]["reason"] == "REVIEW_SELF"
+    assert self_review.json()["error"]["details"]["reason"] == "SELF_REVIEW_FORBIDDEN"
 
     with session_factory() as db:
         rejected_audit = db.scalars(
@@ -273,7 +273,7 @@ def test_last_editor_cannot_approve_page_or_article(
     assert author.post(f"/api/v1/pages/{page['id']}/submit-review").status_code == 200
     page_self_review = editor.post(f"/api/v1/pages/{page['id']}/approve")
     assert page_self_review.status_code == 403
-    assert page_self_review.json()["error"]["details"]["reason"] == "REVIEW_SELF"
+    assert page_self_review.json()["error"]["details"]["reason"] == "SELF_REVIEW_FORBIDDEN"
 
     article = _article(editor, author, slug="review-last-editor-article")
     edited_article = editor.patch(
@@ -284,7 +284,7 @@ def test_last_editor_cannot_approve_page_or_article(
     assert author.post(f"/api/v1/articles/{article['id']}/submit-review").status_code == 200
     article_self_review = editor.post(f"/api/v1/articles/{article['id']}/approve")
     assert article_self_review.status_code == 403
-    assert article_self_review.json()["error"]["details"]["reason"] == "REVIEW_SELF"
+    assert article_self_review.json()["error"]["details"]["reason"] == "SELF_REVIEW_FORBIDDEN"
 
 
 @pytest.mark.parametrize(
