@@ -1,0 +1,2724 @@
+openapi: 3.0.3
+info:
+  title: CMS Site API
+  version: 0.1.0
+  description: |
+    单站点企业官网 CMS 的接口契约，覆盖管理端（`/api/v1`）、公开端（`/public/v1`）
+    与系统探针（`/healthz`）。
+
+    约定：
+    - 所有管理端接口使用 HttpOnly 会话 Cookie 认证；写操作必须携带 `X-CSRF-Token`。
+    - 所有错误返回统一 `ErrorResponse`；前端以 `error.code` 做分支，不解析 message。
+    - 列表接口统一返回 `{items, pagination}`，分页从 1 开始，`page_size` 最大 100。
+    - 时间为 UTC RFC 3339 字符串；资源标识为 UUID。
+    - 每个操作通过 `x-trace-id` 关联 `docs/traceability.json`，通过
+      `x-required-permission` 声明所需权限；`public` 表示无需登录。
+    - M0 仅落地健康检查，其余端点按本契约在 M1-M3 实现；CI 校验运行时代码暴露的
+      路径必须已被本契约覆盖。
+  license:
+    name: Proprietary
+servers:
+  - url: http://localhost:8000
+    description: 本地开发
+  - url: https://cms.example.com
+    description: 生产环境（示例）
+tags:
+  - name: auth
+    description: 登录会话与当前用户
+  - name: site
+    description: 站点配置与导航
+  - name: channels
+    description: 两级频道树
+  - name: pages
+    description: 页面与区块装配
+  - name: articles
+    description: 文章与标签关联
+  - name: tags
+    description: 标签
+  - name: media
+    description: 媒体库
+  - name: blocks
+    description: 区块 schema 注册表
+  - name: publishing
+    description: 发布批次、下线与回滚
+  - name: public
+    description: 公开站点读取（供 SSG 构建与预览）
+  - name: system
+    description: 运行探针
+security: []
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: cms_session
+      description: |
+        登录成功后写入的 HttpOnly 会话 Cookie。生产环境同时设置 Secure 与 SameSite=Lax；
+        会话默认 8 小时过期，登出或改密后立即失效。
+
+  parameters:
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: 登录响应返回的 CSRF 令牌；所有管理端写请求必须回传，缺失或不匹配返回 403。
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 256
+    Page:
+      name: page
+      in: query
+      required: false
+      description: 页码，从 1 开始。
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      description: 每页条数。
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    SearchQuery:
+      name: q
+      in: query
+      required: false
+      description: 标题/名称关键词，最长 200 字符。
+      schema:
+        type: string
+        maxLength: 200
+    ContentStatusFilter:
+      name: status
+      in: query
+      required: false
+      description: 按内容状态过滤。
+      schema:
+        $ref: '#/components/schemas/ContentStatus'
+    ChannelIdFilter:
+      name: channel_id
+      in: query
+      required: false
+      description: 按频道过滤。
+      schema:
+        $ref: '#/components/schemas/Id'
+    TagIdFilter:
+      name: tag_id
+      in: query
+      required: false
+      description: 按标签过滤。
+      schema:
+        $ref: '#/components/schemas/Id'
+    PathChannelId:
+      name: channel_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    PathPageId:
+      name: page_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    PathArticleId:
+      name: article_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    PathTagId:
+      name: tag_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    PathMediaId:
+      name: media_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    PathReleaseId:
+      name: release_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    PathBlockType:
+      name: block_type
+      in: path
+      required: true
+      description: 区块类型标识，小写字母、数字与下划线。
+      schema:
+        type: string
+        pattern: '^[a-z][a-z0-9_]{1,63}$'
+    PathSlug:
+      name: slug
+      in: path
+      required: true
+      description: 站点内全局唯一的内容 slug。
+      schema:
+        $ref: '#/components/schemas/Slug'
+
+  responses:
+    Error:
+      description: 统一错误响应，错误码见 `Error.code`。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NoContent:
+      description: 操作成功，无响应体。
+
+  schemas:
+    Id:
+      type: string
+      format: uuid
+      description: 资源标识（UUID），由服务端生成。
+    Timestamp:
+      type: string
+      format: date-time
+      description: UTC 时间，RFC 3339 格式。
+    Slug:
+      type: string
+      pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+      minLength: 1
+      maxLength: 80
+      description: 小写字母、数字与连字符；站点内全局唯一，保留字（api、public、preview 等）不可用。
+    Path:
+      type: string
+      pattern: '^/[a-z0-9/_-]*$'
+      maxLength: 255
+      description: 由频道路径与 slug 计算出的站点内路径，以 `/` 开头。
+    Pagination:
+      type: object
+      required: [page, page_size, total, total_pages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        total_pages:
+          type: integer
+          minimum: 0
+    ErrorCode:
+      type: string
+      enum:
+        - BAD_REQUEST
+        - UNAUTHENTICATED
+        - FORBIDDEN
+        - NOT_FOUND
+        - METHOD_NOT_ALLOWED
+        - CONFLICT
+        - PRECONDITION_FAILED
+        - VALIDATION_ERROR
+        - UNSUPPORTED_MEDIA_TYPE
+        - PAYLOAD_TOO_LARGE
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      description: |
+        稳定错误码：
+        - `UNAUTHENTICATED`：未登录或会话过期（401）。
+        - `FORBIDDEN`：已登录但权限不足（403）；`details.required_permission` 给出所需权限，
+          `details.reason` 说明原因（如 `OWNERSHIP_REQUIRED`、`CSRF_INVALID`）。
+        - `NOT_FOUND`：资源不存在或不属于当前站点（404）；跨站点访问不泄露资源存在性。
+        - `CONFLICT`：slug 重复、版本冲突、非法状态迁移、被引用不可删除（409）。
+        - `VALIDATION_ERROR`：参数或区块协议校验失败（422）。
+        - `UNSUPPORTED_MEDIA_TYPE`：上传文件 magic number 与声明类型不符（415）。
+        - `PAYLOAD_TOO_LARGE`：上传或请求体超限（413）。
+    Error:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          description: 面向用户的可读信息，不包含堆栈或内部实现细节。
+        details:
+          type: object
+          additionalProperties: true
+          description: 可选的机器可读细节，如字段错误列表、required_permission。
+        request_id:
+          type: string
+          description: 与服务端日志、响应头 `X-Request-ID` 一致的追踪标识。
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    Role:
+      type: string
+      enum: [admin, editor, author, reviewer]
+      description: 管理员 / 编辑 / 作者 / 审核员。
+    UserRef:
+      type: object
+      required: [id, display_name]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        display_name:
+          type: string
+          maxLength: 100
+    User:
+      allOf:
+        - $ref: '#/components/schemas/UserRef'
+        - type: object
+          required: [email, role, is_active, created_at]
+          properties:
+            email:
+              type: string
+              format: email
+            role:
+              $ref: '#/components/schemas/Role'
+            is_active:
+              type: boolean
+            created_at:
+              $ref: '#/components/schemas/Timestamp'
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          format: password
+    SessionResponse:
+      type: object
+      required: [user, csrf_token, expires_at]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        csrf_token:
+          type: string
+          description: 后续写请求放入 `X-CSRF-Token` 的令牌。
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+    SeoDefaults:
+      type: object
+      properties:
+        title_suffix:
+          type: string
+          maxLength: 60
+          example: ' | 示例科技'
+        default_description:
+          type: string
+          maxLength: 300
+        default_og_image_url:
+          type: string
+          format: uri
+          nullable: true
+    OrganizationJsonLd:
+      type: object
+      required: [name, url]
+      description: Organization 结构化数据源，输出到所有公开页面。
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        url:
+          type: string
+          format: uri
+        logo_url:
+          type: string
+          format: uri
+          nullable: true
+        same_as:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: uri
+    Site:
+      type: object
+      required: [id, name, domain, locale, seo_defaults, organization, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          maxLength: 120
+        domain:
+          type: string
+          maxLength: 255
+          description: 站点主域名，用于生成 canonical 与 sitemap 绝对地址。
+        locale:
+          type: string
+          maxLength: 20
+          example: zh-CN
+        seo_defaults:
+          $ref: '#/components/schemas/SeoDefaults'
+        organization:
+          $ref: '#/components/schemas/OrganizationJsonLd'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+    SiteUpdateRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        domain:
+          type: string
+          maxLength: 255
+        locale:
+          type: string
+          maxLength: 20
+        seo_defaults:
+          $ref: '#/components/schemas/SeoDefaults'
+        organization:
+          $ref: '#/components/schemas/OrganizationJsonLd'
+    NavItem:
+      type: object
+      required: [id, label, url]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        label:
+          type: string
+          maxLength: 60
+        url:
+          type: string
+          maxLength: 255
+          description: 站内相对路径或 https 绝对地址；首版最多两级。
+        page_id:
+          type: string
+          format: uuid
+          nullable: true
+        children:
+          type: array
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/NavItem'
+    Navigation:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/NavItem'
+    NavigationUpdateRequest:
+      $ref: '#/components/schemas/Navigation'
+    ChannelStatus:
+      type: string
+      enum: [enabled, disabled]
+    Channel:
+      type: object
+      required:
+        [id, site_id, parent_id, name, slug, path, sort_order, status, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        site_id:
+          $ref: '#/components/schemas/Id'
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: 为空表示一级频道；首版最多两级。
+        name:
+          type: string
+          maxLength: 80
+        slug:
+          $ref: '#/components/schemas/Slug'
+        path:
+          $ref: '#/components/schemas/Path'
+        description:
+          type: string
+          maxLength: 500
+          nullable: true
+        sort_order:
+          type: integer
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/ChannelStatus'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+    ChannelCreateRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+          maxLength: 80
+        slug:
+          $ref: '#/components/schemas/Slug'
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        description:
+          type: string
+          maxLength: 500
+          nullable: true
+        sort_order:
+          type: integer
+          minimum: 0
+          default: 0
+        status:
+          $ref: '#/components/schemas/ChannelStatus'
+    ChannelUpdateRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          maxLength: 80
+        slug:
+          $ref: '#/components/schemas/Slug'
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        description:
+          type: string
+          maxLength: 500
+          nullable: true
+        sort_order:
+          type: integer
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/ChannelStatus'
+    ChannelMoveRequest:
+      type: object
+      required: [parent_id, sort_order]
+      properties:
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        sort_order:
+          type: integer
+          minimum: 0
+    ChannelList:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Channel'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    ContentStatus:
+      type: string
+      enum: [draft, pending_review, approved, published, offline]
+      description: |
+        内容状态：草稿 → 待审 → 已批准 → 已发布 → 已下线。
+        非法迁移返回 409；已发布内容修改后进入新的草稿修订，线上版本保持不变直至下次发布。
+    SeoMeta:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 70
+          nullable: true
+        description:
+          type: string
+          maxLength: 300
+          nullable: true
+        canonical_url:
+          type: string
+          format: uri
+          nullable: true
+        og_title:
+          type: string
+          maxLength: 70
+          nullable: true
+        og_description:
+          type: string
+          maxLength: 300
+          nullable: true
+        og_image_url:
+          type: string
+          format: uri
+          nullable: true
+        noindex:
+          type: boolean
+          default: false
+    Block:
+      type: object
+      required: [id, type, schema_version, config, slots]
+      description: |
+        区块协议。`type` 必须在区块注册表中存在，`schema_version` 必须与注册版本兼容；
+        `config` 由该版本的 JSON Schema 校验；`slots` 只能承载槽位声明允许的区块类型。
+        首版不提供自定义 HTML/JS 区块。
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        type:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{1,63}$'
+          maxLength: 64
+        schema_version:
+          type: string
+          pattern: '^[0-9]+\.[0-9]+$'
+          maxLength: 16
+          example: '1.0'
+        config:
+          type: object
+          additionalProperties: true
+          description: 组件配置，结构由对应 schema_version 的 JSON Schema 约束。
+        slots:
+          type: object
+          additionalProperties:
+            type: array
+            maxItems: 50
+            items:
+              $ref: '#/components/schemas/Block'
+          description: 命名插槽到子区块列表的映射。
+    PageBlocksUpdateRequest:
+      type: object
+      required: [blocks, revision]
+      properties:
+        blocks:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/Block'
+        revision:
+          type: integer
+          minimum: 1
+          description: 客户端持有的页面修订号；过期返回 409 CONFLICT。
+    PageSummary:
+      type: object
+      required:
+        [id, site_id, channel_id, title, slug, path, status, revision, published_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        site_id:
+          $ref: '#/components/schemas/Id'
+        channel_id:
+          $ref: '#/components/schemas/Id'
+        title:
+          type: string
+          maxLength: 200
+        slug:
+          $ref: '#/components/schemas/Slug'
+        path:
+          $ref: '#/components/schemas/Path'
+        status:
+          $ref: '#/components/schemas/ContentStatus'
+        revision:
+          type: integer
+          minimum: 1
+        published_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+    PageDetail:
+      allOf:
+        - $ref: '#/components/schemas/PageSummary'
+        - type: object
+          required: [blocks, seo, created_at]
+          properties:
+            blocks:
+              type: array
+              maxItems: 200
+              items:
+                $ref: '#/components/schemas/Block'
+            seo:
+              $ref: '#/components/schemas/SeoMeta'
+            created_at:
+              $ref: '#/components/schemas/Timestamp'
+    PageCreateRequest:
+      type: object
+      required: [channel_id, title, slug]
+      properties:
+        channel_id:
+          $ref: '#/components/schemas/Id'
+        title:
+          type: string
+          maxLength: 200
+        slug:
+          $ref: '#/components/schemas/Slug'
+        seo:
+          $ref: '#/components/schemas/SeoMeta'
+    PageUpdateRequest:
+      type: object
+      minProperties: 1
+      properties:
+        channel_id:
+          $ref: '#/components/schemas/Id'
+        title:
+          type: string
+          maxLength: 200
+        slug:
+          $ref: '#/components/schemas/Slug'
+        seo:
+          $ref: '#/components/schemas/SeoMeta'
+    PageList:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PageSummary'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    WorkflowActionRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+          maxLength: 2000
+          nullable: true
+          description: 审核意见或下线原因，写入审计日志。
+    TagRef:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          maxLength: 50
+        slug:
+          $ref: '#/components/schemas/Slug'
+    ArticleSummary:
+      type: object
+      required:
+        - id
+        - site_id
+        - channel_id
+        - title
+        - slug
+        - path
+        - summary
+        - status
+        - cover_media_id
+        - revision
+        - author
+        - tags
+        - published_at
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        site_id:
+          $ref: '#/components/schemas/Id'
+        channel_id:
+          $ref: '#/components/schemas/Id'
+        title:
+          type: string
+          maxLength: 200
+        slug:
+          $ref: '#/components/schemas/Slug'
+        path:
+          $ref: '#/components/schemas/Path'
+        summary:
+          type: string
+          maxLength: 500
+        status:
+          $ref: '#/components/schemas/ContentStatus'
+        cover_media_id:
+          type: string
+          format: uuid
+          nullable: true
+        revision:
+          type: integer
+          minimum: 1
+        author:
+          $ref: '#/components/schemas/UserRef'
+        tags:
+          type: array
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/TagRef'
+        published_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+    ArticleDetail:
+      allOf:
+        - $ref: '#/components/schemas/ArticleSummary'
+        - type: object
+          required: [body_html, seo, created_at]
+          properties:
+            body_html:
+              type: string
+              maxLength: 200000
+              description: 服务端按白名单清洗后的富文本 HTML；写入时再次清洗并拒绝危险内容。
+            seo:
+              $ref: '#/components/schemas/SeoMeta'
+            created_at:
+              $ref: '#/components/schemas/Timestamp'
+    ArticleCreateRequest:
+      type: object
+      required: [channel_id, title, slug, body_html]
+      properties:
+        channel_id:
+          $ref: '#/components/schemas/Id'
+        title:
+          type: string
+          maxLength: 200
+        slug:
+          $ref: '#/components/schemas/Slug'
+        summary:
+          type: string
+          maxLength: 500
+          default: ''
+        body_html:
+          type: string
+          maxLength: 200000
+        cover_media_id:
+          type: string
+          format: uuid
+          nullable: true
+        tag_ids:
+          type: array
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/Id'
+        seo:
+          $ref: '#/components/schemas/SeoMeta'
+    ArticleUpdateRequest:
+      type: object
+      minProperties: 1
+      properties:
+        channel_id:
+          $ref: '#/components/schemas/Id'
+        title:
+          type: string
+          maxLength: 200
+        slug:
+          $ref: '#/components/schemas/Slug'
+        summary:
+          type: string
+          maxLength: 500
+        body_html:
+          type: string
+          maxLength: 200000
+        cover_media_id:
+          type: string
+          format: uuid
+          nullable: true
+        tag_ids:
+          type: array
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/Id'
+        seo:
+          $ref: '#/components/schemas/SeoMeta'
+    ArticleList:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArticleSummary'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    Tag:
+      type: object
+      required: [id, name, slug, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          maxLength: 50
+        slug:
+          $ref: '#/components/schemas/Slug'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+    TagCreateRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+          maxLength: 50
+        slug:
+          $ref: '#/components/schemas/Slug'
+    TagUpdateRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          maxLength: 50
+        slug:
+          $ref: '#/components/schemas/Slug'
+    TagList:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tag'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    Media:
+      type: object
+      required:
+        [id, site_id, filename, mime_type, size_bytes, width, height, url, alt_text, sha256, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        site_id:
+          $ref: '#/components/schemas/Id'
+        filename:
+          type: string
+          maxLength: 255
+          description: 原始文件名，仅用于展示；存储键与访问路径由服务端随机生成。
+        mime_type:
+          type: string
+          enum: [image/jpeg, image/png, image/webp, image/gif, application/pdf]
+          description: 服务端依据 magic number 判定的真实类型。
+        size_bytes:
+          type: integer
+          minimum: 1
+        width:
+          type: integer
+          nullable: true
+          description: 图片宽度（像素）；非图片为 null。
+        height:
+          type: integer
+          nullable: true
+        url:
+          type: string
+          format: uri
+          description: 媒体访问地址，由配置的媒体域名拼接生成。
+        alt_text:
+          type: string
+          maxLength: 200
+          nullable: true
+        sha256:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+    MediaUpdateRequest:
+      type: object
+      required: [alt_text]
+      properties:
+        alt_text:
+          type: string
+          maxLength: 200
+          nullable: true
+    MediaList:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Media'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    BlockSlotSchema:
+      type: object
+      required: [name, description]
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,31}$'
+        description:
+          type: string
+          maxLength: 300
+        allowed_types:
+          type: array
+          nullable: true
+          description: 允许放入该槽位的区块类型；null 表示不限制。
+          items:
+            type: string
+    BlockSchema:
+      type: object
+      required:
+        [type, schema_version, title, description, category, config_schema, slots, deprecated]
+      properties:
+        type:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{1,63}$'
+        schema_version:
+          type: string
+          pattern: '^[0-9]+\.[0-9]+$'
+        title:
+          type: string
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 500
+        category:
+          type: string
+          maxLength: 40
+        config_schema:
+          type: object
+          additionalProperties: true
+          description: 用于编辑器表单与保存校验的 JSON Schema。
+        slots:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/BlockSlotSchema'
+        deprecated:
+          type: boolean
+    BlockSchemaList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlockSchema'
+    PreviewLink:
+      type: object
+      required: [url, token, expires_at, resource_type, resource_id]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: 带签名令牌的预览地址，渲染草稿内容并输出 noindex。
+        token:
+          type: string
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        resource_type:
+          type: string
+          enum: [page, article]
+        resource_id:
+          $ref: '#/components/schemas/Id'
+    ReleaseStatus:
+      type: string
+      enum: [queued, running, succeeded, failed]
+      description: 发布批次状态；非终态可被租约 Worker 接管，终态不可再变更。
+    ReleaseTrigger:
+      type: string
+      enum: [manual, rollback, unpublish]
+    Release:
+      type: object
+      required:
+        - id
+        - site_id
+        - status
+        - trigger
+        - target_release_id
+        - note
+        - item_count
+        - created_by
+        - created_at
+        - started_at
+        - finished_at
+        - error
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        site_id:
+          $ref: '#/components/schemas/Id'
+        status:
+          $ref: '#/components/schemas/ReleaseStatus'
+        trigger:
+          $ref: '#/components/schemas/ReleaseTrigger'
+        target_release_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: 回滚发布所指向的历史成功批次。
+        note:
+          type: string
+          maxLength: 500
+          nullable: true
+        item_count:
+          type: integer
+          minimum: 0
+        created_by:
+          $ref: '#/components/schemas/UserRef'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        error:
+          type: string
+          maxLength: 2000
+          nullable: true
+          description: 失败原因摘要，不含堆栈。
+    ReleaseCreateRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          maxLength: 500
+          nullable: true
+    RollbackRequest:
+      type: object
+      required: [target_release_id]
+      properties:
+        target_release_id:
+          $ref: '#/components/schemas/Id'
+        note:
+          type: string
+          maxLength: 500
+          nullable: true
+    ReleaseList:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Release'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    PublicSite:
+      type: object
+      required: [id, name, domain, locale, navigation, seo_defaults, organization, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        domain:
+          type: string
+        locale:
+          type: string
+        navigation:
+          $ref: '#/components/schemas/Navigation'
+        seo_defaults:
+          $ref: '#/components/schemas/SeoDefaults'
+        organization:
+          $ref: '#/components/schemas/OrganizationJsonLd'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+    PublicChannel:
+      type: object
+      required: [id, name, slug, path, description, children]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        slug:
+          $ref: '#/components/schemas/Slug'
+        path:
+          $ref: '#/components/schemas/Path'
+        description:
+          type: string
+          nullable: true
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicChannel'
+    PublicPage:
+      type: object
+      required: [title, slug, path, blocks, seo, published_at, updated_at]
+      properties:
+        title:
+          type: string
+        slug:
+          $ref: '#/components/schemas/Slug'
+        path:
+          $ref: '#/components/schemas/Path'
+        blocks:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/Block'
+        seo:
+          $ref: '#/components/schemas/SeoMeta'
+        published_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+    PublicArticleSummary:
+      type: object
+      required: [title, slug, path, summary, cover_url, tags, published_at]
+      properties:
+        title:
+          type: string
+        slug:
+          $ref: '#/components/schemas/Slug'
+        path:
+          $ref: '#/components/schemas/Path'
+        summary:
+          type: string
+        cover_url:
+          type: string
+          format: uri
+          nullable: true
+        tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/TagRef'
+        published_at:
+          $ref: '#/components/schemas/Timestamp'
+    PublicArticle:
+      allOf:
+        - $ref: '#/components/schemas/PublicArticleSummary'
+        - type: object
+          required: [body_html, seo, updated_at, author_name]
+          properties:
+            body_html:
+              type: string
+              description: 服务端清洗后的富文本 HTML。
+            seo:
+              $ref: '#/components/schemas/SeoMeta'
+            updated_at:
+              $ref: '#/components/schemas/Timestamp'
+            author_name:
+              type: string
+    PublicArticleList:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicArticleSummary'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    SitemapEntry:
+      type: object
+      required: [loc, lastmod, changefreq, priority]
+      properties:
+        loc:
+          type: string
+          format: uri
+        lastmod:
+          $ref: '#/components/schemas/Timestamp'
+        changefreq:
+          type: string
+          enum: [daily, weekly, monthly, yearly]
+        priority:
+          type: number
+          minimum: 0
+          maximum: 1
+    SitemapResponse:
+      type: object
+      required: [site_url, entries]
+      properties:
+        site_url:
+          type: string
+          format: uri
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SitemapEntry'
+    Redirect:
+      type: object
+      required: [from_path, to_path, status_code]
+      properties:
+        from_path:
+          $ref: '#/components/schemas/Path'
+        to_path:
+          $ref: '#/components/schemas/Path'
+        status_code:
+          type: integer
+          enum: [301]
+    RedirectList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Redirect'
+    HealthResponse:
+      type: object
+      required: [status, service, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        service:
+          type: string
+        version:
+          type: string
+
+paths:
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: 登录并创建会话
+      description: |
+        校验邮箱与密码，成功后写入 HttpOnly 会话 Cookie 并返回 CSRF 令牌。
+        登录失败统一返回 401 UNAUTHENTICATED，不区分邮箱是否存在；同一 IP/账号连续失败触发限速（429）。
+      x-trace-id: API-001
+      x-required-permission: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: 退出登录
+      description: 使当前会话立即失效并清除 Cookie；重复调用保持幂等。
+      x-trace-id: API-002
+      x-required-permission: authenticated
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/auth/me:
+    get:
+      tags: [auth]
+      operationId: getCurrentUser
+      summary: 获取当前登录用户
+      description: 返回会话对应的用户、角色与 CSRF 令牌；会话过期返回 401。
+      x-trace-id: API-003
+      x-required-permission: authenticated
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 当前会话信息。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/site:
+    get:
+      tags: [site]
+      operationId: getSite
+      summary: 获取站点配置
+      x-trace-id: API-004
+      x-required-permission: site.read
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 当前站点配置。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [site]
+      operationId: updateSite
+      summary: 更新站点配置
+      description: |
+        仅管理员可操作。域名变更后需重新生成 canonical、sitemap 与 301 规则，
+        变更本身不会立即触发发布。
+      x-trace-id: API-005
+      x-required-permission: site.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SiteUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的站点配置。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/navigation:
+    get:
+      tags: [site]
+      operationId: getNavigation
+      summary: 获取主导航
+      x-trace-id: API-006
+      x-required-permission: site.read
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 主导航配置。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Navigation'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [site]
+      operationId: updateNavigation
+      summary: 全量替换主导航
+      description: 仅管理员可操作；最多两级，重复或循环引用返回 422。
+      x-trace-id: API-007
+      x-required-permission: site.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NavigationUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的主导航。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Navigation'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/channels:
+    get:
+      tags: [channels]
+      operationId: listChannels
+      summary: 频道列表
+      description: 按 `sort_order` 稳定排序；可按父频道过滤，管理端返回扁平结构。
+      x-trace-id: API-008
+      x-required-permission: channel.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: parent_id
+          in: query
+          required: false
+          description: 按父频道过滤；不传返回全部。
+          schema:
+            $ref: '#/components/schemas/Id'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 频道分页列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelList'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [channels]
+      operationId: createChannel
+      summary: 创建频道
+      description: |
+        最多两级：`parent_id` 指向的父频道必须是一级频道，否则返回 422。
+        同级 slug 唯一，冲突返回 409。
+      x-trace-id: API-009
+      x-required-permission: channel.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelCreateRequest'
+      responses:
+        '201':
+          description: 创建成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/channels/{channel_id}:
+    get:
+      tags: [channels]
+      operationId: getChannel
+      summary: 获取频道详情
+      x-trace-id: API-010
+      x-required-permission: channel.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathChannelId'
+      responses:
+        '200':
+          description: 频道详情。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [channels]
+      operationId: updateChannel
+      summary: 更新频道
+      description: |
+        修改 slug 会改变该频道下内容的路径，服务端自动登记旧路径到新路径的 301 重定向；
+        将频道移动到二级频道下会形成三级结构，返回 422。
+      x-trace-id: API-011
+      x-required-permission: channel.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathChannelId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的频道。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [channels]
+      operationId: deleteChannel
+      summary: 删除频道
+      description: 仅空频道（无子频道、无页面/文章）可删除，否则返回 409。
+      x-trace-id: API-012
+      x-required-permission: channel.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathChannelId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/channels/{channel_id}/move:
+    post:
+      tags: [channels]
+      operationId: moveChannel
+      summary: 移动/排序频道
+      description: 更新父频道与排序值；不允许把频道移动到自己的后代之下（409）。
+      x-trace-id: API-013
+      x-required-permission: channel.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathChannelId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelMoveRequest'
+      responses:
+        '200':
+          description: 移动后的频道。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/pages:
+    get:
+      tags: [pages]
+      operationId: listPages
+      summary: 页面列表
+      description: 作者只能看到自己的草稿；编辑与管理员可看到全部内容。
+      x-trace-id: API-014
+      x-required-permission: content.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ChannelIdFilter'
+        - $ref: '#/components/parameters/ContentStatusFilter'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 页面分页列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageList'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [pages]
+      operationId: createPage
+      summary: 创建页面
+      description: 新页面初始状态为草稿；slug 站点内全局唯一，冲突返回 409。
+      x-trace-id: API-015
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PageCreateRequest'
+      responses:
+        '201':
+          description: 创建成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/pages/{page_id}:
+    get:
+      tags: [pages]
+      operationId: getPage
+      summary: 获取页面详情
+      x-trace-id: API-016
+      x-required-permission: content.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+      responses:
+        '200':
+          description: 页面详情，含区块与 SEO 配置。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDetail'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [pages]
+      operationId: updatePage
+      summary: 更新页面元数据
+      description: |
+        更新标题、slug、频道或 SEO；不接收 blocks，区块通过 `PUT /pages/{page_id}/blocks` 全量保存。
+        已发布页面修改后进入新的草稿修订，线上版本保持不变。
+      x-trace-id: API-017
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PageUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的页面。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDetail'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [pages]
+      operationId: deletePage
+      summary: 删除页面
+      description: 草稿可直接删除；已发布页面必须先下线，否则返回 409。
+      x-trace-id: API-018
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/pages/{page_id}/blocks:
+    put:
+      tags: [pages]
+      operationId: updatePageBlocks
+      summary: 全量保存页面区块
+      description: |
+        按区块协议校验 `type`、`schema_version`、`config` 与 `slots`，未知类型或版本不兼容返回 422。
+        使用 `revision` 做乐观锁，过期返回 409；保存成功后 revision + 1。
+      x-trace-id: API-019
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PageBlocksUpdateRequest'
+      responses:
+        '200':
+          description: 保存后的页面。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/pages/{page_id}/submit-review:
+    post:
+      tags: [pages]
+      operationId: submitPageReview
+      summary: 提交页面审核
+      description: 草稿 → 待审；作者只能提交自己的内容，编辑/管理员可提交任意内容。
+      x-trace-id: API-020
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/pages/{page_id}/approve:
+    post:
+      tags: [pages]
+      operationId: approvePage
+      summary: 审核通过页面
+      description: 待审 → 已批准；作者不能审核自己提交的内容（403）。
+      x-trace-id: API-021
+      x-required-permission: content.review
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/pages/{page_id}/reject:
+    post:
+      tags: [pages]
+      operationId: rejectPage
+      summary: 驳回页面
+      description: 待审 → 草稿；审核意见写入审计日志并展示给作者。
+      x-trace-id: API-022
+      x-required-permission: content.review
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/pages/{page_id}/unpublish:
+    post:
+      tags: [pages]
+      operationId: unpublishPage
+      summary: 下线页面
+      description: |
+        已发布 → 已下线，并在同一事务写入下线发布任务；Worker 从线上产物移除该页面。
+        已发布快照保留，可回滚恢复。仅编辑与管理员可操作。
+      x-trace-id: API-023
+      x-required-permission: content.publish
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新，下线任务已入队。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/pages/{page_id}/preview:
+    post:
+      tags: [pages]
+      operationId: createPagePreview
+      summary: 创建页面预览链接
+      description: |
+        为当前草稿生成带签名的一次性预览链接，默认 30 分钟过期；令牌仅能访问对应资源，
+        预览响应输出 `noindex`，且不会被 sitemap 收录。
+      x-trace-id: API-024
+      x-required-permission: content.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathPageId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '201':
+          description: 预览链接已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewLink'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/articles:
+    get:
+      tags: [articles]
+      operationId: listArticles
+      summary: 文章列表
+      description: 支持频道、标签、状态与关键词过滤；作者只能看到自己的草稿。
+      x-trace-id: API-025
+      x-required-permission: content.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ChannelIdFilter'
+        - $ref: '#/components/parameters/TagIdFilter'
+        - $ref: '#/components/parameters/ContentStatusFilter'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 文章分页列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleList'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [articles]
+      operationId: createArticle
+      summary: 创建文章
+      description: |
+        富文本 `body_html` 在服务端按白名单清洗后才入库，危险标签/属性被剥离；
+        slug 站点内全局唯一，冲突返回 409。新文章初始状态为草稿。
+      x-trace-id: API-026
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArticleCreateRequest'
+      responses:
+        '201':
+          description: 创建成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/articles/{article_id}:
+    get:
+      tags: [articles]
+      operationId: getArticle
+      summary: 获取文章详情
+      x-trace-id: API-027
+      x-required-permission: content.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathArticleId'
+      responses:
+        '200':
+          description: 文章详情。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [articles]
+      operationId: updateArticle
+      summary: 更新文章
+      description: |
+        更新正文时重新执行白名单清洗；已发布文章修改后进入新的草稿修订，线上版本保持不变。
+      x-trace-id: API-028
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathArticleId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArticleUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的文章。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [articles]
+      operationId: deleteArticle
+      summary: 删除文章
+      description: 草稿可直接删除；已发布文章必须先下线，否则返回 409。
+      x-trace-id: API-029
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathArticleId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/articles/{article_id}/submit-review:
+    post:
+      tags: [articles]
+      operationId: submitArticleReview
+      summary: 提交文章审核
+      description: 草稿 → 待审；作者只能提交自己的文章，编辑/管理员可提交任意文章。
+      x-trace-id: API-030
+      x-required-permission: content.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathArticleId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/articles/{article_id}/approve:
+    post:
+      tags: [articles]
+      operationId: approveArticle
+      summary: 审核通过文章
+      description: 待审 → 已批准；作者不能审核自己提交的内容（403）。
+      x-trace-id: API-031
+      x-required-permission: content.review
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathArticleId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/articles/{article_id}/reject:
+    post:
+      tags: [articles]
+      operationId: rejectArticle
+      summary: 驳回文章
+      description: 待审 → 草稿；审核意见写入审计日志并展示给作者。
+      x-trace-id: API-032
+      x-required-permission: content.review
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathArticleId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/articles/{article_id}/unpublish:
+    post:
+      tags: [articles]
+      operationId: unpublishArticle
+      summary: 下线文章
+      description: |
+        已发布 → 已下线，并写入下线发布任务；Worker 从线上产物移除该文章。
+        已发布快照保留，可回滚恢复。仅编辑与管理员可操作。
+      x-trace-id: API-033
+      x-required-permission: content.publish
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathArticleId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowActionRequest'
+      responses:
+        '200':
+          description: 状态已更新，下线任务已入队。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/articles/{article_id}/preview:
+    post:
+      tags: [articles]
+      operationId: createArticlePreview
+      summary: 创建文章预览链接
+      description: |
+        为当前草稿生成带签名的一次性预览链接，默认 30 分钟过期；令牌仅能访问对应资源，
+        预览响应输出 `noindex`，且不会被 sitemap 收录。
+      x-trace-id: API-034
+      x-required-permission: content.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathArticleId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '201':
+          description: 预览链接已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewLink'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/tags:
+    get:
+      tags: [tags]
+      operationId: listTags
+      summary: 标签列表
+      x-trace-id: API-035
+      x-required-permission: content.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 标签分页列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TagList'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [tags]
+      operationId: createTag
+      summary: 创建标签
+      description: 标签名与 slug 唯一，冲突返回 409。
+      x-trace-id: API-036
+      x-required-permission: tag.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TagCreateRequest'
+      responses:
+        '201':
+          description: 创建成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tag'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/tags/{tag_id}:
+    patch:
+      tags: [tags]
+      operationId: updateTag
+      summary: 更新标签
+      description: 修改 slug 后旧标签路径登记 301 重定向。
+      x-trace-id: API-037
+      x-required-permission: tag.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathTagId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TagUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的标签。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tag'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [tags]
+      operationId: deleteTag
+      summary: 删除标签
+      description: 删除后自动解除与文章的关联；不影响文章本身。
+      x-trace-id: API-038
+      x-required-permission: tag.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathTagId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/media:
+    get:
+      tags: [media]
+      operationId: listMedia
+      summary: 媒体列表
+      description: 按创建时间倒序，可按类型与文件名关键词过滤。
+      x-trace-id: API-039
+      x-required-permission: media.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: 按媒体大类过滤。
+          schema:
+            type: string
+            enum: [image, document]
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 媒体分页列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaList'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [media]
+      operationId: uploadMedia
+      summary: 上传媒体
+      description: |
+        服务端按文件头（magic number）判定真实类型，不信任扩展名与 Content-Type：
+        与声明类型不符返回 415；超过大小上限返回 413；文件名为路径穿越形式直接拒绝。
+        允许类型：image/jpeg、image/png、image/webp、image/gif、application/pdf。
+      x-trace-id: API-040
+      x-required-permission: media.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                alt_text:
+                  type: string
+                  maxLength: 200
+      responses:
+        '201':
+          description: 上传成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Media'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/media/{media_id}:
+    get:
+      tags: [media]
+      operationId: getMedia
+      summary: 获取媒体详情
+      x-trace-id: API-041
+      x-required-permission: media.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathMediaId'
+      responses:
+        '200':
+          description: 媒体元数据。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Media'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [media]
+      operationId: updateMedia
+      summary: 更新媒体元数据
+      description: 当前仅支持修改替代文本（alt）。
+      x-trace-id: API-042
+      x-required-permission: media.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathMediaId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MediaUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的媒体元数据。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Media'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [media]
+      operationId: deleteMedia
+      summary: 删除媒体
+      description: 被页面/文章引用时返回 409；删除后物理文件由清理任务回收。
+      x-trace-id: API-043
+      x-required-permission: media.write
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathMediaId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/blocks/schemas:
+    get:
+      tags: [blocks]
+      operationId: listBlockSchemas
+      summary: 获取区块 schema 列表
+      description: 编辑器据此渲染配置表单；已废弃版本仍在列表中并标记 `deprecated=true`。
+      x-trace-id: API-044
+      x-required-permission: block.read
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 区块 schema 列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockSchemaList'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/blocks/schemas/{block_type}:
+    get:
+      tags: [blocks]
+      operationId: getBlockSchema
+      summary: 获取指定区块 schema
+      description: 返回该类型所有可用版本；保存区块时按 `schema_version` 选择对应 schema。
+      x-trace-id: API-045
+      x-required-permission: block.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathBlockType'
+      responses:
+        '200':
+          description: 指定类型的区块 schema 列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockSchemaList'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/publishing/releases:
+    get:
+      tags: [publishing]
+      operationId: listReleases
+      summary: 发布批次列表
+      description: 按创建时间倒序；用于查看历史、失败原因与回滚目标。
+      x-trace-id: API-046
+      x-required-permission: publish.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: 按发布状态过滤。
+          schema:
+            $ref: '#/components/schemas/ReleaseStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 发布批次分页列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseList'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [publishing]
+      operationId: createRelease
+      summary: 创建发布批次
+      description: |
+        将当前所有“已批准”内容打包发布：事务内写入 queued 批次与 outbox 任务，返回 202。
+        Worker 持租约构建不可变快照并原子切换线上指针；失败不破坏当前线上版本。
+        重复提交同一幂等键不会产生重复批次（见 `Idempotency-Key` 请求头约定）。
+      x-trace-id: API-047
+      x-required-permission: publish.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: 可选幂等键，24 小时内重复提交返回同一批次。
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleaseCreateRequest'
+      responses:
+        '202':
+          description: 发布任务已入队。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Release'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/publishing/releases/{release_id}:
+    get:
+      tags: [publishing]
+      operationId: getRelease
+      summary: 获取发布批次详情
+      description: 包含状态、起止时间、失败原因与回滚来源；用于前端轮询发布进度。
+      x-trace-id: API-048
+      x-required-permission: publish.read
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PathReleaseId'
+      responses:
+        '200':
+          description: 发布批次详情。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Release'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/publishing/rollback:
+    post:
+      tags: [publishing]
+      operationId: rollbackRelease
+      summary: 回滚到历史发布快照
+      description: |
+        目标批次必须为 succeeded。服务端创建一个 trigger=rollback 的新批次，
+        其产物直接复用目标快照并原子切换线上指针；回滚本身也留下完整批次记录。
+      x-trace-id: API-049
+      x-required-permission: publish.manage
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RollbackRequest'
+      responses:
+        '202':
+          description: 回滚任务已入队。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Release'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /public/v1/site:
+    get:
+      tags: [public]
+      operationId: getPublicSite
+      summary: 获取公开站点配置
+      description: 供 SSG 构建读取站点名称、域名、导航、SEO 默认值与 Organization 结构化数据。
+      x-trace-id: API-050
+      x-required-permission: public
+      security: []
+      responses:
+        '200':
+          description: 公开站点配置。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicSite'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /public/v1/channels:
+    get:
+      tags: [public]
+      operationId: getPublicChannelTree
+      summary: 获取公开频道树
+      description: 仅返回 enabled 频道，最多两级，供 SSG 生成导航与列表页。
+      x-trace-id: API-051
+      x-required-permission: public
+      security: []
+      responses:
+        '200':
+          description: 频道树。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PublicChannel'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /public/v1/pages/{slug}:
+    get:
+      tags: [public]
+      operationId: getPublicPage
+      summary: 按 slug 获取公开页面
+      description: |
+        仅返回当前线上发布快照中状态为 published 的页面；未发布、已下线或不存在均返回 404。
+        区块已解析为可直接渲染的数据，媒体地址为最终 URL。
+      x-trace-id: API-052
+      x-required-permission: public
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PathSlug'
+      responses:
+        '200':
+          description: 公开页面。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicPage'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /public/v1/articles:
+    get:
+      tags: [public]
+      operationId: listPublicArticles
+      summary: 公开文章列表
+      description: 仅返回已发布文章，按发布时间倒序；供 SSG 生成列表页与归档。
+      x-trace-id: API-053
+      x-required-permission: public
+      security: []
+      parameters:
+        - name: channel
+          in: query
+          required: false
+          description: 频道 slug。
+          schema:
+            $ref: '#/components/schemas/Slug'
+        - name: tag
+          in: query
+          required: false
+          description: 标签 slug。
+          schema:
+            $ref: '#/components/schemas/Slug'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 公开文章分页列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicArticleList'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /public/v1/articles/{slug}:
+    get:
+      tags: [public]
+      operationId: getPublicArticle
+      summary: 按 slug 获取公开文章
+      description: |
+        仅返回已发布文章；正文为发布快照中的清洗后 HTML。
+        未发布、已下线或不存在均返回 404。
+      x-trace-id: API-054
+      x-required-permission: public
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PathSlug'
+      responses:
+        '200':
+          description: 公开文章。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicArticle'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /public/v1/sitemap:
+    get:
+      tags: [public]
+      operationId: getSitemap
+      summary: 获取 sitemap 数据
+      description: |
+        仅包含当前发布快照中已发布的页面与文章；SSG 据此生成 `/sitemap.xml`。
+        下线内容立即从结果中移除。
+      x-trace-id: API-055
+      x-required-permission: public
+      security: []
+      responses:
+        '200':
+          description: sitemap 条目。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SitemapResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /public/v1/robots:
+    get:
+      tags: [public]
+      operationId: getRobots
+      summary: 获取 robots.txt 内容
+      description: 包含 sitemap 地址；预览与后台路径统一 Disallow。
+      x-trace-id: API-056
+      x-required-permission: public
+      security: []
+      responses:
+        '200':
+          description: robots.txt 文本。
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: |
+                  User-agent: *
+                  Disallow: /api/
+                  Disallow: /preview/
+                  Sitemap: https://cms.example.com/sitemap.xml
+        default:
+          $ref: '#/components/responses/Error'
+
+  /public/v1/redirects:
+    get:
+      tags: [public]
+      operationId: listRedirects
+      summary: 获取 301 重定向表
+      description: slug 或频道路径变更后自动登记，SSG 据此生成静态跳转规则；不包含链式跳转。
+      x-trace-id: API-057
+      x-required-permission: public
+      security: []
+      responses:
+        '200':
+          description: 重定向列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedirectList'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /healthz:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: 存活探针
+      description: 不访问数据库，用于容器与网关探活。
+      x-trace-id: API-058
+      x-required-permission: public
+      security: []
+      responses:
+        '200':
+          description: 服务存活。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        default:
+          $ref: '#/components/responses/Error'

@@ -1,0 +1,2248 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-02",
+  "documentation": "docs/spec.md",
+  "description": "F → WF → SM → CMP → API → AC → 测试 追踪链初版；缺失链路由 scripts/check_traceability.py 校验。",
+  "features": [
+    {
+      "id": "F-001",
+      "title": "认证与会话",
+      "milestone": "M1",
+      "workflows": [
+        "WF-001"
+      ],
+      "acceptance": [
+        "AC-001",
+        "AC-006",
+        "AC-007"
+      ]
+    },
+    {
+      "id": "F-002",
+      "title": "角色与权限控制",
+      "milestone": "M1",
+      "workflows": [
+        "WF-002"
+      ],
+      "acceptance": [
+        "AC-001",
+        "AC-002",
+        "AC-003"
+      ]
+    },
+    {
+      "id": "F-003",
+      "title": "站点配置与导航",
+      "milestone": "M1",
+      "workflows": [
+        "WF-003"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-018"
+      ]
+    },
+    {
+      "id": "F-004",
+      "title": "两级频道树",
+      "milestone": "M1",
+      "workflows": [
+        "WF-004"
+      ],
+      "acceptance": [
+        "AC-009",
+        "AC-020"
+      ]
+    },
+    {
+      "id": "F-005",
+      "title": "页面与区块装配",
+      "milestone": "M2",
+      "workflows": [
+        "WF-005",
+        "WF-014"
+      ],
+      "acceptance": [
+        "AC-008",
+        "AC-010",
+        "AC-011"
+      ]
+    },
+    {
+      "id": "F-006",
+      "title": "文章与标签",
+      "milestone": "M2",
+      "workflows": [
+        "WF-006"
+      ],
+      "acceptance": [
+        "AC-004",
+        "AC-010",
+        "AC-011",
+        "AC-024"
+      ]
+    },
+    {
+      "id": "F-007",
+      "title": "媒体库",
+      "milestone": "M2",
+      "workflows": [
+        "WF-007"
+      ],
+      "acceptance": [
+        "AC-005",
+        "AC-024"
+      ]
+    },
+    {
+      "id": "F-008",
+      "title": "内容审核流转",
+      "milestone": "M2",
+      "workflows": [
+        "WF-008"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-012"
+      ]
+    },
+    {
+      "id": "F-009",
+      "title": "内容预览",
+      "milestone": "M3",
+      "workflows": [
+        "WF-009"
+      ],
+      "acceptance": [
+        "AC-013"
+      ]
+    },
+    {
+      "id": "F-010",
+      "title": "发布、下线与回滚",
+      "milestone": "M3",
+      "workflows": [
+        "WF-010",
+        "WF-011",
+        "WF-012"
+      ],
+      "acceptance": [
+        "AC-014",
+        "AC-015",
+        "AC-016",
+        "AC-017"
+      ]
+    },
+    {
+      "id": "F-011",
+      "title": "SEO、sitemap 与重定向",
+      "milestone": "M3",
+      "workflows": [
+        "WF-016",
+        "WF-017"
+      ],
+      "acceptance": [
+        "AC-018",
+        "AC-019",
+        "AC-020",
+        "AC-021"
+      ]
+    },
+    {
+      "id": "F-012",
+      "title": "公开内容读取（SSG）",
+      "milestone": "M3",
+      "workflows": [
+        "WF-013"
+      ],
+      "acceptance": [
+        "AC-016",
+        "AC-018",
+        "AC-021"
+      ]
+    },
+    {
+      "id": "F-013",
+      "title": "契约、追踪链与运行探针",
+      "milestone": "M0",
+      "workflows": [
+        "WF-015"
+      ],
+      "acceptance": [
+        "AC-022",
+        "AC-023",
+        "AC-025",
+        "AC-026"
+      ]
+    }
+  ],
+  "workflows": [
+    {
+      "id": "WF-001",
+      "feature": "F-001",
+      "title": "登录、登出与会话校验",
+      "state_machines": [
+        "SM-004"
+      ],
+      "components": [
+        "CMP-001",
+        "CMP-002"
+      ],
+      "apis": [
+        "API-001",
+        "API-002",
+        "API-003"
+      ],
+      "acceptance": [
+        "AC-001",
+        "AC-006",
+        "AC-007"
+      ]
+    },
+    {
+      "id": "WF-002",
+      "feature": "F-002",
+      "title": "管理操作权限校验（横切）",
+      "state_machines": [],
+      "components": [
+        "CMP-002"
+      ],
+      "apis": [
+        "API-004",
+        "API-005",
+        "API-006",
+        "API-007",
+        "API-008",
+        "API-009",
+        "API-010",
+        "API-011",
+        "API-012",
+        "API-013",
+        "API-014",
+        "API-015",
+        "API-016",
+        "API-017",
+        "API-018",
+        "API-019",
+        "API-020",
+        "API-021",
+        "API-022",
+        "API-023",
+        "API-024",
+        "API-025",
+        "API-026",
+        "API-027",
+        "API-028",
+        "API-029",
+        "API-030",
+        "API-031",
+        "API-032",
+        "API-033",
+        "API-034",
+        "API-035",
+        "API-036",
+        "API-037",
+        "API-038",
+        "API-039",
+        "API-040",
+        "API-041",
+        "API-042",
+        "API-043",
+        "API-044",
+        "API-045",
+        "API-046",
+        "API-047",
+        "API-048",
+        "API-049"
+      ],
+      "acceptance": [
+        "AC-001",
+        "AC-002",
+        "AC-003"
+      ]
+    },
+    {
+      "id": "WF-003",
+      "feature": "F-003",
+      "title": "站点配置与导航维护",
+      "state_machines": [],
+      "components": [
+        "CMP-003",
+        "CMP-004",
+        "CMP-002"
+      ],
+      "apis": [
+        "API-004",
+        "API-005",
+        "API-006",
+        "API-007"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-018"
+      ]
+    },
+    {
+      "id": "WF-004",
+      "feature": "F-004",
+      "title": "频道树维护",
+      "state_machines": [],
+      "components": [
+        "CMP-005",
+        "CMP-018",
+        "CMP-002"
+      ],
+      "apis": [
+        "API-008",
+        "API-009",
+        "API-010",
+        "API-011",
+        "API-012",
+        "API-013"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-009",
+        "AC-020"
+      ]
+    },
+    {
+      "id": "WF-005",
+      "feature": "F-005",
+      "title": "页面区块编辑与保存",
+      "state_machines": [
+        "SM-001"
+      ],
+      "components": [
+        "CMP-006",
+        "CMP-007",
+        "CMP-002"
+      ],
+      "apis": [
+        "API-014",
+        "API-015",
+        "API-016",
+        "API-017",
+        "API-018",
+        "API-019"
+      ],
+      "acceptance": [
+        "AC-003",
+        "AC-008",
+        "AC-010",
+        "AC-011",
+        "AC-024"
+      ]
+    },
+    {
+      "id": "WF-006",
+      "feature": "F-006",
+      "title": "文章创作与标签管理",
+      "state_machines": [
+        "SM-001"
+      ],
+      "components": [
+        "CMP-009",
+        "CMP-008",
+        "CMP-010",
+        "CMP-002"
+      ],
+      "apis": [
+        "API-025",
+        "API-026",
+        "API-027",
+        "API-028",
+        "API-029",
+        "API-035",
+        "API-036",
+        "API-037",
+        "API-038"
+      ],
+      "acceptance": [
+        "AC-003",
+        "AC-004",
+        "AC-010",
+        "AC-011",
+        "AC-024"
+      ]
+    },
+    {
+      "id": "WF-007",
+      "feature": "F-007",
+      "title": "媒体上传与校验",
+      "state_machines": [
+        "SM-005"
+      ],
+      "components": [
+        "CMP-011",
+        "CMP-012",
+        "CMP-002"
+      ],
+      "apis": [
+        "API-039",
+        "API-040",
+        "API-041",
+        "API-042",
+        "API-043"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-005",
+        "AC-024"
+      ]
+    },
+    {
+      "id": "WF-008",
+      "feature": "F-008",
+      "title": "内容提交审核与审批",
+      "state_machines": [
+        "SM-001"
+      ],
+      "components": [
+        "CMP-013",
+        "CMP-002"
+      ],
+      "apis": [
+        "API-020",
+        "API-021",
+        "API-022",
+        "API-030",
+        "API-031",
+        "API-032"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-012"
+      ]
+    },
+    {
+      "id": "WF-009",
+      "feature": "F-009",
+      "title": "预览链接生成与访问",
+      "state_machines": [
+        "SM-003"
+      ],
+      "components": [
+        "CMP-014",
+        "CMP-002"
+      ],
+      "apis": [
+        "API-024",
+        "API-034"
+      ],
+      "acceptance": [
+        "AC-013"
+      ]
+    },
+    {
+      "id": "WF-010",
+      "feature": "F-010",
+      "title": "发布批次执行",
+      "state_machines": [
+        "SM-001",
+        "SM-002"
+      ],
+      "components": [
+        "CMP-015",
+        "CMP-016",
+        "CMP-013"
+      ],
+      "apis": [
+        "API-046",
+        "API-047",
+        "API-048"
+      ],
+      "acceptance": [
+        "AC-014",
+        "AC-015",
+        "AC-017"
+      ]
+    },
+    {
+      "id": "WF-011",
+      "feature": "F-010",
+      "title": "内容下线",
+      "state_machines": [
+        "SM-001",
+        "SM-002"
+      ],
+      "components": [
+        "CMP-013",
+        "CMP-015",
+        "CMP-016"
+      ],
+      "apis": [
+        "API-023",
+        "API-033"
+      ],
+      "acceptance": [
+        "AC-016"
+      ]
+    },
+    {
+      "id": "WF-012",
+      "feature": "F-010",
+      "title": "发布回滚",
+      "state_machines": [
+        "SM-002"
+      ],
+      "components": [
+        "CMP-015",
+        "CMP-016"
+      ],
+      "apis": [
+        "API-049"
+      ],
+      "acceptance": [
+        "AC-017"
+      ]
+    },
+    {
+      "id": "WF-013",
+      "feature": "F-012",
+      "title": "公开站点内容读取",
+      "state_machines": [],
+      "components": [
+        "CMP-019"
+      ],
+      "apis": [
+        "API-050",
+        "API-051",
+        "API-052",
+        "API-053",
+        "API-054"
+      ],
+      "acceptance": [
+        "AC-016",
+        "AC-018",
+        "AC-021"
+      ]
+    },
+    {
+      "id": "WF-014",
+      "feature": "F-005",
+      "title": "区块 schema 读取与保存校验",
+      "state_machines": [],
+      "components": [
+        "CMP-007"
+      ],
+      "apis": [
+        "API-019",
+        "API-044",
+        "API-045"
+      ],
+      "acceptance": [
+        "AC-008"
+      ]
+    },
+    {
+      "id": "WF-015",
+      "feature": "F-013",
+      "title": "系统健康检查",
+      "state_machines": [],
+      "components": [
+        "CMP-020"
+      ],
+      "apis": [
+        "API-058"
+      ],
+      "acceptance": [
+        "AC-025"
+      ]
+    },
+    {
+      "id": "WF-016",
+      "feature": "F-011",
+      "title": "SEO 元数据与结构化数据生成",
+      "state_machines": [],
+      "components": [
+        "CMP-017"
+      ],
+      "apis": [
+        "API-050",
+        "API-052",
+        "API-054"
+      ],
+      "acceptance": [
+        "AC-018",
+        "AC-021"
+      ]
+    },
+    {
+      "id": "WF-017",
+      "feature": "F-011",
+      "title": "sitemap、robots 与 301 重定向",
+      "state_machines": [],
+      "components": [
+        "CMP-018"
+      ],
+      "apis": [
+        "API-055",
+        "API-056",
+        "API-057"
+      ],
+      "acceptance": [
+        "AC-019",
+        "AC-020"
+      ]
+    }
+  ],
+  "state_machines": [
+    {
+      "id": "SM-001",
+      "title": "内容状态机（页面/文章）",
+      "workflows": [
+        "WF-005",
+        "WF-006",
+        "WF-008",
+        "WF-010",
+        "WF-011"
+      ],
+      "states": [
+        "draft",
+        "pending_review",
+        "approved",
+        "published",
+        "offline"
+      ],
+      "transitions": [
+        {
+          "from": "draft",
+          "to": "pending_review",
+          "action": "submit_review",
+          "permission": "content.write"
+        },
+        {
+          "from": "pending_review",
+          "to": "draft",
+          "action": "withdraw",
+          "permission": "content.write"
+        },
+        {
+          "from": "pending_review",
+          "to": "draft",
+          "action": "reject",
+          "permission": "content.review"
+        },
+        {
+          "from": "pending_review",
+          "to": "approved",
+          "action": "approve",
+          "permission": "content.review"
+        },
+        {
+          "from": "approved",
+          "to": "draft",
+          "action": "edit",
+          "permission": "content.write"
+        },
+        {
+          "from": "approved",
+          "to": "published",
+          "action": "release_succeeded",
+          "permission": "system"
+        },
+        {
+          "from": "published",
+          "to": "draft",
+          "action": "edit",
+          "permission": "content.write"
+        },
+        {
+          "from": "published",
+          "to": "offline",
+          "action": "unpublish",
+          "permission": "content.publish"
+        },
+        {
+          "from": "draft",
+          "to": "offline",
+          "action": "unpublish_live_version",
+          "permission": "content.publish"
+        },
+        {
+          "from": "offline",
+          "to": "pending_review",
+          "action": "submit_review",
+          "permission": "content.write"
+        }
+      ]
+    },
+    {
+      "id": "SM-002",
+      "title": "发布批次状态机",
+      "workflows": [
+        "WF-010",
+        "WF-011",
+        "WF-012"
+      ],
+      "states": [
+        "queued",
+        "running",
+        "succeeded",
+        "failed"
+      ],
+      "transitions": [
+        {
+          "from": "queued",
+          "to": "running",
+          "action": "worker_claimed",
+          "permission": "system"
+        },
+        {
+          "from": "running",
+          "to": "succeeded",
+          "action": "worker_completed",
+          "permission": "system"
+        },
+        {
+          "from": "running",
+          "to": "failed",
+          "action": "worker_failed",
+          "permission": "system"
+        },
+        {
+          "from": "running",
+          "to": "queued",
+          "action": "lease_expired",
+          "permission": "system"
+        },
+        {
+          "from": "failed",
+          "to": "queued",
+          "action": "retry",
+          "permission": "publish.manage"
+        }
+      ]
+    },
+    {
+      "id": "SM-003",
+      "title": "预览令牌状态机",
+      "workflows": [
+        "WF-009"
+      ],
+      "states": [
+        "active",
+        "expired",
+        "revoked"
+      ],
+      "transitions": [
+        {
+          "from": "active",
+          "to": "expired",
+          "action": "ttl_elapsed",
+          "permission": "system"
+        },
+        {
+          "from": "active",
+          "to": "revoked",
+          "action": "content_unpublished",
+          "permission": "content.publish"
+        },
+        {
+          "from": "active",
+          "to": "revoked",
+          "action": "content_deleted",
+          "permission": "content.write"
+        }
+      ]
+    },
+    {
+      "id": "SM-004",
+      "title": "会话状态机",
+      "workflows": [
+        "WF-001"
+      ],
+      "states": [
+        "anonymous",
+        "authenticated",
+        "expired",
+        "revoked"
+      ],
+      "transitions": [
+        {
+          "from": "anonymous",
+          "to": "authenticated",
+          "action": "login",
+          "permission": "public"
+        },
+        {
+          "from": "authenticated",
+          "to": "expired",
+          "action": "ttl_elapsed",
+          "permission": "system"
+        },
+        {
+          "from": "authenticated",
+          "to": "revoked",
+          "action": "logout",
+          "permission": "authenticated"
+        },
+        {
+          "from": "expired",
+          "to": "authenticated",
+          "action": "login",
+          "permission": "public"
+        },
+        {
+          "from": "revoked",
+          "to": "authenticated",
+          "action": "login",
+          "permission": "public"
+        }
+      ]
+    },
+    {
+      "id": "SM-005",
+      "title": "媒体处理状态机",
+      "workflows": [
+        "WF-007"
+      ],
+      "states": [
+        "received",
+        "validated",
+        "ready",
+        "rejected"
+      ],
+      "transitions": [
+        {
+          "from": "received",
+          "to": "validated",
+          "action": "magic_number_passed",
+          "permission": "system"
+        },
+        {
+          "from": "received",
+          "to": "rejected",
+          "action": "magic_number_failed",
+          "permission": "system"
+        },
+        {
+          "from": "received",
+          "to": "rejected",
+          "action": "size_exceeded",
+          "permission": "system"
+        },
+        {
+          "from": "validated",
+          "to": "ready",
+          "action": "metadata_stored",
+          "permission": "system"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "CMP-001",
+      "title": "认证会话与密码校验",
+      "module": "backend/app/security/",
+      "workflows": [
+        "WF-001"
+      ],
+      "apis": [
+        "API-001",
+        "API-002",
+        "API-003"
+      ]
+    },
+    {
+      "id": "CMP-002",
+      "title": "RBAC 权限守卫与站点隔离",
+      "module": "backend/app/security/",
+      "workflows": [
+        "WF-001",
+        "WF-002",
+        "WF-003",
+        "WF-004",
+        "WF-005",
+        "WF-006",
+        "WF-007",
+        "WF-008",
+        "WF-009"
+      ],
+      "apis": [
+        "API-003",
+        "API-004",
+        "API-005",
+        "API-006",
+        "API-007",
+        "API-008",
+        "API-009",
+        "API-010",
+        "API-011",
+        "API-012",
+        "API-013",
+        "API-014",
+        "API-015",
+        "API-016",
+        "API-017",
+        "API-018",
+        "API-019",
+        "API-020",
+        "API-021",
+        "API-022",
+        "API-023",
+        "API-024",
+        "API-025",
+        "API-026",
+        "API-027",
+        "API-028",
+        "API-029",
+        "API-030",
+        "API-031",
+        "API-032",
+        "API-033",
+        "API-034",
+        "API-035",
+        "API-036",
+        "API-037",
+        "API-038",
+        "API-039",
+        "API-040",
+        "API-041",
+        "API-042",
+        "API-043",
+        "API-044",
+        "API-045",
+        "API-046",
+        "API-047",
+        "API-048",
+        "API-049"
+      ]
+    },
+    {
+      "id": "CMP-003",
+      "title": "站点配置",
+      "module": "backend/app/cms/content/",
+      "workflows": [
+        "WF-003"
+      ],
+      "apis": [
+        "API-004",
+        "API-005"
+      ]
+    },
+    {
+      "id": "CMP-004",
+      "title": "主导航",
+      "module": "backend/app/cms/content/",
+      "workflows": [
+        "WF-003"
+      ],
+      "apis": [
+        "API-006",
+        "API-007"
+      ]
+    },
+    {
+      "id": "CMP-005",
+      "title": "两级频道树",
+      "module": "backend/app/cms/content/",
+      "workflows": [
+        "WF-004"
+      ],
+      "apis": [
+        "API-008",
+        "API-009",
+        "API-010",
+        "API-011",
+        "API-012",
+        "API-013"
+      ]
+    },
+    {
+      "id": "CMP-006",
+      "title": "页面聚合与区块装配",
+      "module": "backend/app/cms/content/",
+      "workflows": [
+        "WF-005"
+      ],
+      "apis": [
+        "API-014",
+        "API-015",
+        "API-016",
+        "API-017",
+        "API-018",
+        "API-019"
+      ]
+    },
+    {
+      "id": "CMP-007",
+      "title": "区块注册表与 schema 校验",
+      "module": "backend/app/cms/composition/",
+      "workflows": [
+        "WF-005",
+        "WF-014"
+      ],
+      "apis": [
+        "API-019",
+        "API-044",
+        "API-045"
+      ]
+    },
+    {
+      "id": "CMP-008",
+      "title": "富文本白名单清洗",
+      "module": "backend/app/cms/content/",
+      "workflows": [
+        "WF-006"
+      ],
+      "apis": [
+        "API-026",
+        "API-028"
+      ]
+    },
+    {
+      "id": "CMP-009",
+      "title": "文章编辑与修订",
+      "module": "backend/app/cms/content/",
+      "workflows": [
+        "WF-006"
+      ],
+      "apis": [
+        "API-025",
+        "API-026",
+        "API-027",
+        "API-028",
+        "API-029"
+      ]
+    },
+    {
+      "id": "CMP-010",
+      "title": "标签管理",
+      "module": "backend/app/cms/content/",
+      "workflows": [
+        "WF-006"
+      ],
+      "apis": [
+        "API-035",
+        "API-036",
+        "API-037",
+        "API-038"
+      ]
+    },
+    {
+      "id": "CMP-011",
+      "title": "媒体元数据与引用",
+      "module": "backend/app/cms/media/",
+      "workflows": [
+        "WF-007"
+      ],
+      "apis": [
+        "API-039",
+        "API-040",
+        "API-041",
+        "API-042",
+        "API-043"
+      ]
+    },
+    {
+      "id": "CMP-012",
+      "title": "媒体 magic number 校验",
+      "module": "backend/app/cms/media/",
+      "workflows": [
+        "WF-007"
+      ],
+      "apis": [
+        "API-040"
+      ]
+    },
+    {
+      "id": "CMP-013",
+      "title": "内容状态流转引擎",
+      "module": "backend/app/cms/publishing/",
+      "workflows": [
+        "WF-008",
+        "WF-010",
+        "WF-011"
+      ],
+      "apis": [
+        "API-020",
+        "API-021",
+        "API-022",
+        "API-023",
+        "API-030",
+        "API-031",
+        "API-032",
+        "API-033"
+      ]
+    },
+    {
+      "id": "CMP-014",
+      "title": "预览令牌签发",
+      "module": "backend/app/cms/publishing/",
+      "workflows": [
+        "WF-009"
+      ],
+      "apis": [
+        "API-024",
+        "API-034"
+      ]
+    },
+    {
+      "id": "CMP-015",
+      "title": "发布快照构建",
+      "module": "backend/app/cms/publishing/",
+      "workflows": [
+        "WF-010",
+        "WF-011",
+        "WF-012"
+      ],
+      "apis": [
+        "API-023",
+        "API-033",
+        "API-046",
+        "API-047",
+        "API-048",
+        "API-049"
+      ]
+    },
+    {
+      "id": "CMP-016",
+      "title": "outbox/job_runs 租约 Worker",
+      "module": "backend/app/cms/publishing/",
+      "workflows": [
+        "WF-010",
+        "WF-011",
+        "WF-012"
+      ],
+      "apis": [
+        "API-047",
+        "API-049"
+      ]
+    },
+    {
+      "id": "CMP-017",
+      "title": "SEO 与 JSON-LD 生成",
+      "module": "backend/app/cms/publishing/",
+      "workflows": [
+        "WF-016"
+      ],
+      "apis": [
+        "API-050",
+        "API-052",
+        "API-054"
+      ]
+    },
+    {
+      "id": "CMP-018",
+      "title": "sitemap/robots/301 生成",
+      "module": "backend/app/cms/publishing/",
+      "workflows": [
+        "WF-004",
+        "WF-017"
+      ],
+      "apis": [
+        "API-011",
+        "API-055",
+        "API-056",
+        "API-057"
+      ]
+    },
+    {
+      "id": "CMP-019",
+      "title": "公开读取模型",
+      "module": "backend/app/cms/publishing/",
+      "workflows": [
+        "WF-013"
+      ],
+      "apis": [
+        "API-050",
+        "API-051",
+        "API-052",
+        "API-053",
+        "API-054"
+      ]
+    },
+    {
+      "id": "CMP-020",
+      "title": "健康探针",
+      "module": "backend/app/api/",
+      "workflows": [
+        "WF-015"
+      ],
+      "apis": [
+        "API-058"
+      ]
+    }
+  ],
+  "apis": [
+    {
+      "id": "API-001",
+      "operation_id": "login",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "permission": "public",
+      "components": [
+        "CMP-001"
+      ],
+      "acceptance": [
+        "AC-001",
+        "AC-007"
+      ]
+    },
+    {
+      "id": "API-002",
+      "operation_id": "logout",
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "permission": "authenticated",
+      "components": [
+        "CMP-001"
+      ],
+      "acceptance": [
+        "AC-006",
+        "AC-007"
+      ]
+    },
+    {
+      "id": "API-003",
+      "operation_id": "getCurrentUser",
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "permission": "authenticated",
+      "components": [
+        "CMP-001",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-001"
+      ]
+    },
+    {
+      "id": "API-004",
+      "operation_id": "getSite",
+      "method": "GET",
+      "path": "/api/v1/site",
+      "permission": "site.read",
+      "components": [
+        "CMP-003",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-018"
+      ]
+    },
+    {
+      "id": "API-005",
+      "operation_id": "updateSite",
+      "method": "PATCH",
+      "path": "/api/v1/site",
+      "permission": "site.manage",
+      "components": [
+        "CMP-003",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-006",
+      "operation_id": "getNavigation",
+      "method": "GET",
+      "path": "/api/v1/navigation",
+      "permission": "site.read",
+      "components": [
+        "CMP-004",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-018"
+      ]
+    },
+    {
+      "id": "API-007",
+      "operation_id": "updateNavigation",
+      "method": "PUT",
+      "path": "/api/v1/navigation",
+      "permission": "site.manage",
+      "components": [
+        "CMP-004",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-018"
+      ]
+    },
+    {
+      "id": "API-008",
+      "operation_id": "listChannels",
+      "method": "GET",
+      "path": "/api/v1/channels",
+      "permission": "channel.read",
+      "components": [
+        "CMP-005",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-009",
+      "operation_id": "createChannel",
+      "method": "POST",
+      "path": "/api/v1/channels",
+      "permission": "channel.manage",
+      "components": [
+        "CMP-005",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-009"
+      ]
+    },
+    {
+      "id": "API-010",
+      "operation_id": "getChannel",
+      "method": "GET",
+      "path": "/api/v1/channels/{channel_id}",
+      "permission": "channel.read",
+      "components": [
+        "CMP-005",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-011",
+      "operation_id": "updateChannel",
+      "method": "PATCH",
+      "path": "/api/v1/channels/{channel_id}",
+      "permission": "channel.manage",
+      "components": [
+        "CMP-005",
+        "CMP-018",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-009",
+        "AC-020"
+      ]
+    },
+    {
+      "id": "API-012",
+      "operation_id": "deleteChannel",
+      "method": "DELETE",
+      "path": "/api/v1/channels/{channel_id}",
+      "permission": "channel.manage",
+      "components": [
+        "CMP-005",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-024"
+      ]
+    },
+    {
+      "id": "API-013",
+      "operation_id": "moveChannel",
+      "method": "POST",
+      "path": "/api/v1/channels/{channel_id}/move",
+      "permission": "channel.manage",
+      "components": [
+        "CMP-005",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-009"
+      ]
+    },
+    {
+      "id": "API-014",
+      "operation_id": "listPages",
+      "method": "GET",
+      "path": "/api/v1/pages",
+      "permission": "content.read",
+      "components": [
+        "CMP-006",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-015",
+      "operation_id": "createPage",
+      "method": "POST",
+      "path": "/api/v1/pages",
+      "permission": "content.write",
+      "components": [
+        "CMP-006",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-008",
+        "AC-010"
+      ]
+    },
+    {
+      "id": "API-016",
+      "operation_id": "getPage",
+      "method": "GET",
+      "path": "/api/v1/pages/{page_id}",
+      "permission": "content.read",
+      "components": [
+        "CMP-006",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-017",
+      "operation_id": "updatePage",
+      "method": "PATCH",
+      "path": "/api/v1/pages/{page_id}",
+      "permission": "content.write",
+      "components": [
+        "CMP-006",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-010",
+        "AC-011"
+      ]
+    },
+    {
+      "id": "API-018",
+      "operation_id": "deletePage",
+      "method": "DELETE",
+      "path": "/api/v1/pages/{page_id}",
+      "permission": "content.write",
+      "components": [
+        "CMP-006",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-024"
+      ]
+    },
+    {
+      "id": "API-019",
+      "operation_id": "updatePageBlocks",
+      "method": "PUT",
+      "path": "/api/v1/pages/{page_id}/blocks",
+      "permission": "content.write",
+      "components": [
+        "CMP-006",
+        "CMP-007",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-008",
+        "AC-011"
+      ]
+    },
+    {
+      "id": "API-020",
+      "operation_id": "submitPageReview",
+      "method": "POST",
+      "path": "/api/v1/pages/{page_id}/submit-review",
+      "permission": "content.write",
+      "components": [
+        "CMP-013",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-012"
+      ]
+    },
+    {
+      "id": "API-021",
+      "operation_id": "approvePage",
+      "method": "POST",
+      "path": "/api/v1/pages/{page_id}/approve",
+      "permission": "content.review",
+      "components": [
+        "CMP-013",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-012"
+      ]
+    },
+    {
+      "id": "API-022",
+      "operation_id": "rejectPage",
+      "method": "POST",
+      "path": "/api/v1/pages/{page_id}/reject",
+      "permission": "content.review",
+      "components": [
+        "CMP-013",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-012"
+      ]
+    },
+    {
+      "id": "API-023",
+      "operation_id": "unpublishPage",
+      "method": "POST",
+      "path": "/api/v1/pages/{page_id}/unpublish",
+      "permission": "content.publish",
+      "components": [
+        "CMP-013",
+        "CMP-015",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-016"
+      ]
+    },
+    {
+      "id": "API-024",
+      "operation_id": "createPagePreview",
+      "method": "POST",
+      "path": "/api/v1/pages/{page_id}/preview",
+      "permission": "content.read",
+      "components": [
+        "CMP-014",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-013"
+      ]
+    },
+    {
+      "id": "API-025",
+      "operation_id": "listArticles",
+      "method": "GET",
+      "path": "/api/v1/articles",
+      "permission": "content.read",
+      "components": [
+        "CMP-009",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-026",
+      "operation_id": "createArticle",
+      "method": "POST",
+      "path": "/api/v1/articles",
+      "permission": "content.write",
+      "components": [
+        "CMP-009",
+        "CMP-008",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-004",
+        "AC-010"
+      ]
+    },
+    {
+      "id": "API-027",
+      "operation_id": "getArticle",
+      "method": "GET",
+      "path": "/api/v1/articles/{article_id}",
+      "permission": "content.read",
+      "components": [
+        "CMP-009",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-028",
+      "operation_id": "updateArticle",
+      "method": "PATCH",
+      "path": "/api/v1/articles/{article_id}",
+      "permission": "content.write",
+      "components": [
+        "CMP-009",
+        "CMP-008",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-004",
+        "AC-011"
+      ]
+    },
+    {
+      "id": "API-029",
+      "operation_id": "deleteArticle",
+      "method": "DELETE",
+      "path": "/api/v1/articles/{article_id}",
+      "permission": "content.write",
+      "components": [
+        "CMP-009",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-024"
+      ]
+    },
+    {
+      "id": "API-030",
+      "operation_id": "submitArticleReview",
+      "method": "POST",
+      "path": "/api/v1/articles/{article_id}/submit-review",
+      "permission": "content.write",
+      "components": [
+        "CMP-013",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-012"
+      ]
+    },
+    {
+      "id": "API-031",
+      "operation_id": "approveArticle",
+      "method": "POST",
+      "path": "/api/v1/articles/{article_id}/approve",
+      "permission": "content.review",
+      "components": [
+        "CMP-013",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-012"
+      ]
+    },
+    {
+      "id": "API-032",
+      "operation_id": "rejectArticle",
+      "method": "POST",
+      "path": "/api/v1/articles/{article_id}/reject",
+      "permission": "content.review",
+      "components": [
+        "CMP-013",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-012"
+      ]
+    },
+    {
+      "id": "API-033",
+      "operation_id": "unpublishArticle",
+      "method": "POST",
+      "path": "/api/v1/articles/{article_id}/unpublish",
+      "permission": "content.publish",
+      "components": [
+        "CMP-013",
+        "CMP-015",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-016"
+      ]
+    },
+    {
+      "id": "API-034",
+      "operation_id": "createArticlePreview",
+      "method": "POST",
+      "path": "/api/v1/articles/{article_id}/preview",
+      "permission": "content.read",
+      "components": [
+        "CMP-014",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-013"
+      ]
+    },
+    {
+      "id": "API-035",
+      "operation_id": "listTags",
+      "method": "GET",
+      "path": "/api/v1/tags",
+      "permission": "content.read",
+      "components": [
+        "CMP-010",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-036",
+      "operation_id": "createTag",
+      "method": "POST",
+      "path": "/api/v1/tags",
+      "permission": "tag.manage",
+      "components": [
+        "CMP-010",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-002",
+        "AC-010"
+      ]
+    },
+    {
+      "id": "API-037",
+      "operation_id": "updateTag",
+      "method": "PATCH",
+      "path": "/api/v1/tags/{tag_id}",
+      "permission": "tag.manage",
+      "components": [
+        "CMP-010",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-010"
+      ]
+    },
+    {
+      "id": "API-038",
+      "operation_id": "deleteTag",
+      "method": "DELETE",
+      "path": "/api/v1/tags/{tag_id}",
+      "permission": "tag.manage",
+      "components": [
+        "CMP-010",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-024"
+      ]
+    },
+    {
+      "id": "API-039",
+      "operation_id": "listMedia",
+      "method": "GET",
+      "path": "/api/v1/media",
+      "permission": "media.read",
+      "components": [
+        "CMP-011",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-040",
+      "operation_id": "uploadMedia",
+      "method": "POST",
+      "path": "/api/v1/media",
+      "permission": "media.write",
+      "components": [
+        "CMP-011",
+        "CMP-012",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-005"
+      ]
+    },
+    {
+      "id": "API-041",
+      "operation_id": "getMedia",
+      "method": "GET",
+      "path": "/api/v1/media/{media_id}",
+      "permission": "media.read",
+      "components": [
+        "CMP-011",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-003"
+      ]
+    },
+    {
+      "id": "API-042",
+      "operation_id": "updateMedia",
+      "method": "PATCH",
+      "path": "/api/v1/media/{media_id}",
+      "permission": "media.write",
+      "components": [
+        "CMP-011",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-002"
+      ]
+    },
+    {
+      "id": "API-043",
+      "operation_id": "deleteMedia",
+      "method": "DELETE",
+      "path": "/api/v1/media/{media_id}",
+      "permission": "media.write",
+      "components": [
+        "CMP-011",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-024"
+      ]
+    },
+    {
+      "id": "API-044",
+      "operation_id": "listBlockSchemas",
+      "method": "GET",
+      "path": "/api/v1/blocks/schemas",
+      "permission": "block.read",
+      "components": [
+        "CMP-007",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-008"
+      ]
+    },
+    {
+      "id": "API-045",
+      "operation_id": "getBlockSchema",
+      "method": "GET",
+      "path": "/api/v1/blocks/schemas/{block_type}",
+      "permission": "block.read",
+      "components": [
+        "CMP-007",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-008"
+      ]
+    },
+    {
+      "id": "API-046",
+      "operation_id": "listReleases",
+      "method": "GET",
+      "path": "/api/v1/publishing/releases",
+      "permission": "publish.read",
+      "components": [
+        "CMP-015",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-014"
+      ]
+    },
+    {
+      "id": "API-047",
+      "operation_id": "createRelease",
+      "method": "POST",
+      "path": "/api/v1/publishing/releases",
+      "permission": "publish.manage",
+      "components": [
+        "CMP-015",
+        "CMP-016",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-014",
+        "AC-015"
+      ]
+    },
+    {
+      "id": "API-048",
+      "operation_id": "getRelease",
+      "method": "GET",
+      "path": "/api/v1/publishing/releases/{release_id}",
+      "permission": "publish.read",
+      "components": [
+        "CMP-015",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-015"
+      ]
+    },
+    {
+      "id": "API-049",
+      "operation_id": "rollbackRelease",
+      "method": "POST",
+      "path": "/api/v1/publishing/rollback",
+      "permission": "publish.manage",
+      "components": [
+        "CMP-015",
+        "CMP-016",
+        "CMP-002"
+      ],
+      "acceptance": [
+        "AC-017"
+      ]
+    },
+    {
+      "id": "API-050",
+      "operation_id": "getPublicSite",
+      "method": "GET",
+      "path": "/public/v1/site",
+      "permission": "public",
+      "components": [
+        "CMP-019",
+        "CMP-017"
+      ],
+      "acceptance": [
+        "AC-018",
+        "AC-021"
+      ]
+    },
+    {
+      "id": "API-051",
+      "operation_id": "getPublicChannelTree",
+      "method": "GET",
+      "path": "/public/v1/channels",
+      "permission": "public",
+      "components": [
+        "CMP-019"
+      ],
+      "acceptance": [
+        "AC-009"
+      ]
+    },
+    {
+      "id": "API-052",
+      "operation_id": "getPublicPage",
+      "method": "GET",
+      "path": "/public/v1/pages/{slug}",
+      "permission": "public",
+      "components": [
+        "CMP-019",
+        "CMP-017"
+      ],
+      "acceptance": [
+        "AC-016",
+        "AC-018"
+      ]
+    },
+    {
+      "id": "API-053",
+      "operation_id": "listPublicArticles",
+      "method": "GET",
+      "path": "/public/v1/articles",
+      "permission": "public",
+      "components": [
+        "CMP-019"
+      ],
+      "acceptance": [
+        "AC-016"
+      ]
+    },
+    {
+      "id": "API-054",
+      "operation_id": "getPublicArticle",
+      "method": "GET",
+      "path": "/public/v1/articles/{slug}",
+      "permission": "public",
+      "components": [
+        "CMP-019",
+        "CMP-017"
+      ],
+      "acceptance": [
+        "AC-018",
+        "AC-021"
+      ]
+    },
+    {
+      "id": "API-055",
+      "operation_id": "getSitemap",
+      "method": "GET",
+      "path": "/public/v1/sitemap",
+      "permission": "public",
+      "components": [
+        "CMP-018"
+      ],
+      "acceptance": [
+        "AC-019"
+      ]
+    },
+    {
+      "id": "API-056",
+      "operation_id": "getRobots",
+      "method": "GET",
+      "path": "/public/v1/robots",
+      "permission": "public",
+      "components": [
+        "CMP-018"
+      ],
+      "acceptance": [
+        "AC-019"
+      ]
+    },
+    {
+      "id": "API-057",
+      "operation_id": "listRedirects",
+      "method": "GET",
+      "path": "/public/v1/redirects",
+      "permission": "public",
+      "components": [
+        "CMP-018"
+      ],
+      "acceptance": [
+        "AC-020"
+      ]
+    },
+    {
+      "id": "API-058",
+      "operation_id": "getHealth",
+      "method": "GET",
+      "path": "/healthz",
+      "permission": "public",
+      "components": [
+        "CMP-020"
+      ],
+      "acceptance": [
+        "AC-025"
+      ]
+    }
+  ],
+  "acceptance_criteria": [
+    {
+      "id": "AC-001",
+      "title": "未认证访问管理端统一返回 401 且不泄露资源存在性",
+      "feature": "F-001",
+      "priority": "P0",
+      "verification": "集成测试：未登录请求各管理端点，断言 401 且 error.code=UNAUTHENTICATED；错误信息不区分资源是否存在。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-002",
+      "title": "四角色权限矩阵生效且越权返回 403",
+      "feature": "F-002",
+      "priority": "P0",
+      "verification": "参数化测试：四角色 × 端点断言允许/403，403 details.required_permission 正确；作者审批自己的内容被拒。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-003",
+      "title": "站点（tenant）隔离：跨 site_id 不可读写",
+      "feature": "F-002",
+      "priority": "P0",
+      "verification": "集成测试：以 A 站点会话访问 B 站点资源 ID，读写均 404；仓储层断言所有查询包含 site_id 条件。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-004",
+      "title": "富文本 XSS 白名单清洗",
+      "feature": "F-006",
+      "priority": "P0",
+      "verification": "单元+集成：注入 script/iframe/onerror/javascript: 载荷，断言仅保留白名单标签属性，事件属性被剥离。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-005",
+      "title": "媒体上传 magic number、大小与文件名安全",
+      "feature": "F-007",
+      "priority": "P0",
+      "verification": "集成：伪装扩展名/Content-Type 返回 415，超限 413，路径穿越文件名被拒，真实类型识别正确。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-006",
+      "title": "管理端写操作 CSRF 保护",
+      "feature": "F-001",
+      "priority": "P0",
+      "verification": "集成：缺失或错误 X-CSRF-Token 的写请求返回 403，正确令牌通过；登录接口不要求 CSRF。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-007",
+      "title": "登录与会话安全",
+      "feature": "F-001",
+      "priority": "P0",
+      "verification": "集成：错误密码与不存在账号返回同一错误；连续失败触发 429；Cookie 含 HttpOnly/SameSite；密码非明文存储。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-008",
+      "title": "区块协议校验",
+      "feature": "F-005",
+      "priority": "P1",
+      "verification": "单元：未知 type、未知 schema_version、slot 放入不允许类型均 422；合法保存后 revision 递增。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-009",
+      "title": "频道树最多两级且无循环",
+      "feature": "F-004",
+      "priority": "P1",
+      "verification": "集成：创建三级频道 422；父节点指向自身后代 409；移动后路径与同级 slug 唯一性正确。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-010",
+      "title": "slug 格式、保留字与全站唯一",
+      "feature": "F-006",
+      "priority": "P1",
+      "verification": "集成：非法格式 422、重复 409、保留字被拒；slug 变更后旧路径进入 301 表。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-011",
+      "title": "并发编辑乐观锁",
+      "feature": "F-005",
+      "priority": "P1",
+      "verification": "集成：使用过期 revision 保存页面区块或更新内容返回 409，最新 revision 保存成功。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-012",
+      "title": "内容状态流转合法性与审核隔离",
+      "feature": "F-008",
+      "priority": "P1",
+      "verification": "状态机参数化测试：遍历合法/非法迁移；作者审批自己的内容 403；审核意见写入审计记录。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-013",
+      "title": "预览链接授权、过期与 noindex",
+      "feature": "F-009",
+      "priority": "P1",
+      "verification": "集成：有效令牌仅访问对应资源；过期/篡改令牌 401/403；预览响应 noindex 且 sitemap 不包含。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-014",
+      "title": "发布批次事务与幂等键",
+      "feature": "F-010",
+      "priority": "P0",
+      "verification": "集成：创建发布返回 202 且同事务存在 outbox 任务；相同 Idempotency-Key 重复提交返回同一 release id。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-015",
+      "title": "发布失败隔离与 Worker 租约幂等",
+      "feature": "F-010",
+      "priority": "P0",
+      "verification": "故障注入：构建失败后线上版本与产物校验和不变；租约过期后另一 Worker 接管且产物只生成一次。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-016",
+      "title": "下线后公开不可见且快照保留",
+      "feature": "F-010",
+      "priority": "P1",
+      "verification": "集成：下线后公开页面/文章 404、sitemap 不含；历史快照仍存在且可回滚恢复。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-017",
+      "title": "回滚到目标发布快照",
+      "feature": "F-010",
+      "priority": "P1",
+      "verification": "集成：回滚生成 trigger=rollback 的新批次，线上产物校验和与目标快照一致。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-018",
+      "title": "SEO meta/canonical/OG 输出规则",
+      "feature": "F-011",
+      "priority": "P1",
+      "verification": "快照测试：页面/文章 title、description、canonical、OG 按回退规则输出；canonical 为绝对地址。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-019",
+      "title": "sitemap 与 robots 正确性",
+      "feature": "F-011",
+      "priority": "P1",
+      "verification": "集成：sitemap 仅含 published 内容；robots 含 Sitemap 且 Disallow /api/ 与 /preview/。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-020",
+      "title": "slug/频道变更生成 301 且无链式跳转",
+      "feature": "F-011",
+      "priority": "P1",
+      "verification": "集成：修改 slug 或频道后 redirects 出现 301，无链式/循环，旧路径一次跳转到新路径。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-021",
+      "title": "JSON-LD Organization 与 Article",
+      "feature": "F-011",
+      "priority": "P1",
+      "verification": "JSON Schema 校验：公开页面含 Organization，文章页含 Article，字段满足 schema.org 必填项。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-022",
+      "title": "统一错误格式、请求追踪与不泄露内部细节",
+      "feature": "F-013",
+      "priority": "P1",
+      "verification": "pytest：错误响应含 code/message/request_id 且与 X-Request-ID 一致；500 响应不包含异常文本。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_errors.py::test_not_found_uses_unified_error_envelope",
+        "backend/tests/test_errors.py::test_validation_error_hides_raw_input",
+        "backend/tests/test_errors.py::test_unexpected_error_returns_internal_error_without_leak"
+      ]
+    },
+    {
+      "id": "AC-023",
+      "title": "契约锁、运行时覆盖与追踪链完整",
+      "feature": "F-013",
+      "priority": "P0",
+      "verification": "CI：openapi.lock.json 与源契约一致；每操作有唯一 x-trace-id/权限；运行时路径被契约覆盖；追踪链无断链。",
+      "test_status": "covered",
+      "tests": [
+        "scripts/check_contract.py",
+        "scripts/check_traceability.py"
+      ]
+    },
+    {
+      "id": "AC-024",
+      "title": "删除保护与引用检查",
+      "feature": "F-007",
+      "priority": "P1",
+      "verification": "集成：删除已发布页面/文章 409，删除被引用媒体 409，未引用媒体 204。",
+      "test_status": "planned",
+      "tests": []
+    },
+    {
+      "id": "AC-025",
+      "title": "健康探针可用且不依赖数据库",
+      "feature": "F-013",
+      "priority": "P1",
+      "verification": "pytest：GET /healthz 返回 200、service/version 正确、不建立数据库连接，响应始终带 X-Request-ID。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_health.py::test_healthz_returns_service_status",
+        "backend/tests/test_health.py::test_healthz_always_returns_request_id_header"
+      ]
+    },
+    {
+      "id": "AC-026",
+      "title": "分页边界与统一列表结构",
+      "feature": "F-013",
+      "priority": "P1",
+      "verification": "集成：列表统一返回 items+pagination；page<1 或 page_size>100 返回 422；total_pages 计算正确。",
+      "test_status": "planned",
+      "tests": []
+    }
+  ]
+}

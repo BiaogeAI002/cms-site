@@ -1,0 +1,53 @@
+"""FastAPI 应用入口。
+
+启动命令（本地）：`make dev`，等价于
+`uvicorn app.main:app --reload --app-dir backend`。
+"""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app import __version__
+from app.api import health
+from app.config import Settings, get_settings
+from app.errors import RequestIDMiddleware, register_exception_handlers
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """构建应用实例；测试可传入独立配置，避免共享全局状态。"""
+    resolved = settings or get_settings()
+    logging.basicConfig(level=resolved.log_level.upper())
+
+    # 生产环境不暴露交互式文档，减少管理面暴露；契约仍由 /openapi.json 提供给构建流水线。
+    docs_enabled = not resolved.is_production
+    app = FastAPI(
+        title="CMS Site API",
+        version=__version__,
+        description="单站点企业官网 CMS 的管理端与公开端接口。",
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url=None,
+        openapi_url="/openapi.json",
+    )
+
+    # 请求追踪中间件必须早于业务处理，异常响应才能带上同一个 request_id。
+    app.add_middleware(RequestIDMiddleware)
+    if resolved.allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=resolved.allowed_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+            expose_headers=["X-Request-ID"],
+        )
+
+    register_exception_handlers(app)
+    app.include_router(health.router)
+    return app
+
+
+app = create_app()
