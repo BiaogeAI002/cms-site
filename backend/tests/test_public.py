@@ -22,7 +22,7 @@ from app.api.public import reset_preview_rate_limits
 from app.cms.content.service import _upsert_redirect
 from app.cms.publishing import worker
 from app.config import Settings, get_settings
-from app.models import PublishSlot, Redirect, Release, ReleaseItem
+from app.models import ContentPath, PublishSlot, Redirect, Release, ReleaseItem
 from app.schemas import RedirectView
 from tests.conftest import SeedData
 
@@ -366,6 +366,27 @@ def test_deleting_home_then_selecting_replacement_clears_stale_pointer(
         assert worker.process_claimed_release(db, removal, worker_settings) is True
     assert author.delete(f"/api/v1/pages/{original['id']}").status_code == 204
     assert admin.get("/api/v1/site").json()["home_page_id"] is None
+    with session_factory() as db:
+        reserved = db.scalar(
+            select(ContentPath).where(
+                ContentPath.site_id == settings.site_id,
+                ContentPath.resource_type == "page",
+                ContentPath.resource_id == uuid.UUID(original["id"]),
+            )
+        )
+        assert reserved is not None
+        assert reserved.path == "/replacement/original-home"
+    assert (
+        author.post(
+            "/api/v1/pages",
+            json={
+                "channel_id": channel["id"],
+                "title": "不可复用原首页",
+                "slug": "original-home",
+            },
+        ).status_code
+        == 409
+    )
     _publish_current(admin, session_factory, settings, tmp_path, key="m4-home-deleted")
     assert client.get("/public/v1/home").status_code == 404
 
@@ -385,6 +406,83 @@ def test_deleting_home_then_selecting_replacement_clears_stale_pointer(
     home = client.get("/public/v1/home")
     assert home.status_code == 200
     assert home.json()["title"] == "替代首页"
+
+
+def test_deleting_ordinary_page_preserves_reserved_path_and_redirects(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    editor = authenticated("editor")
+    author = authenticated("author")
+    reviewer = authenticated("reviewer")
+    admin = authenticated("admin")
+    channel = editor.post(
+        "/api/v1/channels",
+        json={"name": "保留路径", "slug": "reserved"},
+    ).json()
+    page = author.post(
+        "/api/v1/pages",
+        json={
+            "channel_id": channel["id"],
+            "title": "普通页面",
+            "slug": "before-rename",
+        },
+    ).json()
+    assert author.post(f"/api/v1/pages/{page['id']}/submit-review").status_code == 200
+    assert reviewer.post(f"/api/v1/pages/{page['id']}/approve").status_code == 200
+    _publish_current(admin, session_factory, settings, tmp_path, key="m4-delete-initial")
+
+    renamed = author.patch(
+        f"/api/v1/pages/{page['id']}",
+        json={"slug": "after-rename", "revision": 1},
+    )
+    assert renamed.status_code == 200
+    assert author.post(f"/api/v1/pages/{page['id']}/submit-review").status_code == 200
+    assert reviewer.post(f"/api/v1/pages/{page['id']}/approve").status_code == 200
+    _publish_current(admin, session_factory, settings, tmp_path, key="m4-delete-renamed")
+    assert editor.post(f"/api/v1/pages/{page['id']}/unpublish").status_code == 200
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        removal = worker.claim_next_release_job(db, worker_settings, worker_id="page-delete")
+        assert removal is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, removal, worker_settings) is True
+    assert author.delete(f"/api/v1/pages/{page['id']}").status_code == 204
+
+    with session_factory() as db:
+        registry = db.scalar(
+            select(ContentPath).where(
+                ContentPath.site_id == settings.site_id,
+                ContentPath.resource_type == "page",
+                ContentPath.resource_id == uuid.UUID(page["id"]),
+            )
+        )
+        redirect = db.scalar(
+            select(Redirect).where(
+                Redirect.site_id == settings.site_id,
+                Redirect.source_type == "page",
+                Redirect.source_id == uuid.UUID(page["id"]),
+            )
+        )
+        assert registry is not None
+        assert registry.path == "/reserved/after-rename"
+        assert redirect is not None
+        assert (redirect.from_path, redirect.to_path) == (
+            "/reserved/before-rename",
+            "/reserved/after-rename",
+        )
+
+    duplicate = author.post(
+        "/api/v1/pages",
+        json={
+            "channel_id": channel["id"],
+            "title": "复用已删除 slug",
+            "slug": "after-rename",
+        },
+    )
+    assert duplicate.status_code == 409
 
 
 def test_clearing_home_explicitly_restores_page_channel_path(

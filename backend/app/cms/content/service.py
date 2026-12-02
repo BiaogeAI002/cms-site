@@ -1386,29 +1386,36 @@ def save_page_blocks(
 
 def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) -> None:
     page, revision, registry = _page_row(db, actor.site_id, page_id)
-    del revision
     _enforce_owner(actor, page.owner_id)
     if page.published_revision_id is not None and page.status != "offline":
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
     site = db.scalar(select(Site).where(Site.id == actor.site_id).with_for_update())
     if site is not None and site.home_page_id == page.id:
         site.home_page_id = None
-    db.execute(
-        delete(ContentPath).where(
-            ContentPath.site_id == actor.site_id,
-            ContentPath.resource_type == "page",
-            ContentPath.resource_id == page.id,
-        )
-    )
-    db.execute(
-        delete(Redirect).where(
-            Redirect.site_id == actor.site_id,
-            or_(
-                (Redirect.source_type == "page") & (Redirect.source_id == page.id),
-                Redirect.to_path == registry.path,
-            ),
-        )
-    )
+        # 首页删除只释放根路径；原频道路径继续占用，软删除页面不可被同 slug 静默复用。
+        if registry.path == "/":
+            channel = db.scalar(
+                select(Channel).where(
+                    Channel.site_id == actor.site_id,
+                    Channel.id == revision.channel_id,
+                )
+            )
+            if channel is None:
+                raise ApiError(
+                    409,
+                    ErrorCode.CONFLICT,
+                    details={"reason": "PAGE_CHANNEL_MISSING"},
+                )
+            registry.path = f"{channel.path}/{revision.slug}"
+            registry.revision += 1
+            registry.updated_at = _now()
+            db.execute(
+                delete(Redirect).where(
+                    Redirect.site_id == actor.site_id,
+                    Redirect.source_type == "page",
+                    Redirect.source_id == page.id,
+                )
+            )
     page.deleted_at = _now()
     page.updated_at = _now()
     _revoke_preview_tokens(db, actor.site_id, "page", page.id)
