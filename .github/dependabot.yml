@@ -1,0 +1,30 @@
+# 依赖更新配置：由 Dependabot 按生态每周检查
+# 依赖 PR 必须通过 ci-gate 与安全扫描（secret_scan）后才能合并
+version: 2
+updates:
+  # Python 后端依赖声明在仓库根目录 pyproject.toml
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  # 前端 pnpm 工作区
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
+
+  # GitHub Actions 工作流
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
