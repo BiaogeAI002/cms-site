@@ -9,6 +9,8 @@
 #     scripts/check_nginx_templates.sh --docker
 #
 # 该脚本不在 .github/workflows/ci.yml 中执行，属于本地或发布前手工校验。
+# 管理端 CSP 契约用 python3 解析 web/admin/src/security-headers.ts 的常量/函数；
+# 解析失败会显式报错，不会在 set -euo pipefail 下静默退出。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -136,29 +138,184 @@ ok "媒体域模板包含 PDF 下载头与二进制默认类型"
 
 # 7. 管理端模板：共享 CSP 契约 = web/admin 构建期 meta + img-src 显式媒体域。
 #    管理端媒体库需要 data:/blob: 本地预览、已发布缩略图/封面来自媒体域，且不发起
-#    支付，不能复用公开站点片段。浏览器取 meta 与响应头两份 CSP 的交集，少一处媒体域
-#    就会拦截管理端图片；前端 handoff 落地前 meta 还没有该域，这里先把预期媒体域补进
-#    meta 再逐字比对，既让跨 PR 窗口可验证，也能发现两侧媒体域不一致。
+#    支付，不能复用公开站点片段。浏览器取 meta 与响应头两份 CSP 的交集，两份必须逐字
+#    一致；脚本直接解析 web/admin 的 DEFAULT_ADMIN_MEDIA_ORIGIN 与
+#    buildAdminContentSecurityPolicy 返回数组（兼容旧版 ADMIN_CONTENT_SECURITY_POLICY
+#    数组），不再用 sed 拼旧数组。合并顺序必须 #47 → #44：meta 缺少媒体域时显式失败，
+#    不能再用“自动补媒体域”掩盖两侧策略漂移。
 ADMIN_APP_HEADERS="web/admin/src/security-headers.ts"
 [[ -f "$ADMIN_APP_HEADERS" ]] || fail "缺少 $ADMIN_APP_HEADERS"
-admin_app_csp="$(sed -n "/^export const ADMIN_CONTENT_SECURITY_POLICY = \[/,/^\]\.join('; ')/p" "$ADMIN_APP_HEADERS" \
-  | grep -oE '"[^"]*"' | tr -d '"' \
-  | awk 'NR == 1 { printf "%s", $0; next } { printf "; %s", $0 } END { print "" }')"
+# 解析构建期 CSP 来源。旧实现用 sed 匹配数组字面量，PR #47 改成函数后管道无匹配，
+# set -euo pipefail 会让脚本无提示退出；这里用明确的 Python 解析器读取常量/函数，
+# 任何无法识别的结构都输出可读错误并以非 0 退出。
+if ! admin_meta="$(python3 - "$ADMIN_APP_HEADERS" "$ADMIN_MEDIA_ORIGIN" <<'ADMIN_CSP_PY'
+import os
+import re
+import sys
+from urllib.parse import urlsplit
+
+path = sys.argv[1]
+fallback_origin = sys.argv[2] if len(sys.argv) > 2 else "https://media.example.com"
+source = open(path, encoding="utf-8").read()
+
+
+def fail(message: str) -> None:
+    print(f"ERROR: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+default_match = re.search(
+    r"export const DEFAULT_ADMIN_MEDIA_ORIGIN\s*=\s*'([^']+)'", source
+)
+default_origin = default_match.group(1) if default_match else fallback_origin
+
+configured = os.environ.get("CMS_ADMIN_MEDIA_ORIGIN", "").strip()
+if configured:
+    parts = urlsplit(configured)
+    if parts.scheme != "https" or not parts.netloc:
+        fail("CMS_ADMIN_MEDIA_ORIGIN 必须是 https origin")
+    origin = f"https://{parts.netloc}"
+else:
+    origin = default_origin
+
+func = re.search(
+    r"export function buildAdminContentSecurityPolicy\s*\(\s*mediaOrigin\s*:\s*string\s*\)\s*:\s*string\s*\{",
+    source,
+)
+if func:
+    return_match = re.search(
+        r"return\s*\[(.*?)\]\s*\.join\(\s*'; '\s*\)", source[func.end() :], re.S
+    )
+    if not return_match:
+        fail("未找到 buildAdminContentSecurityPolicy 的 return [...] .join('; ')")
+    block = return_match.group(1)
+    form = "buildAdminContentSecurityPolicy"
+else:
+    array_match = re.search(
+        r"export const ADMIN_CONTENT_SECURITY_POLICY\s*=\s*\[(.*?)\]\s*\.join\(\s*'; '\s*\)",
+        source,
+        re.S,
+    )
+    if not array_match:
+        fail("无法识别管理端 CSP 定义：既没有 buildAdminContentSecurityPolicy，也不是旧版数组")
+    block = array_match.group(1)
+    form = "ADMIN_CONTENT_SECURITY_POLICY[]"
+
+values = []
+index = 0
+length = len(block)
+while index < length:
+    char = block[index]
+    if char in " \t\r\n,":
+        index += 1
+        continue
+    if block.startswith("//", index):
+        end = block.find("\n", index)
+        index = length if end == -1 else end + 1
+        continue
+    if block.startswith("/*", index):
+        end = block.find("*/", index + 2)
+        if end == -1:
+            fail("CSP 数组块注释未闭合")
+        index = end + 2
+        continue
+    if char in "'\"":
+        quote = char
+        cursor = index + 1
+        buffer = []
+        while cursor < length:
+            current = block[cursor]
+            if current == "\\":
+                if cursor + 1 >= length:
+                    fail("CSP 字符串转义不完整")
+                escaped = block[cursor + 1]
+                buffer.append({"n": "\n", "t": "\t", "r": "\r"}.get(escaped, escaped))
+                cursor += 2
+                continue
+            if current == quote:
+                break
+            buffer.append(current)
+            cursor += 1
+        if cursor >= length:
+            fail("CSP 字符串未闭合")
+        values.append("".join(buffer))
+        index = cursor + 1
+        continue
+    if char == "`":
+        cursor = index + 1
+        buffer = []
+        while cursor < length:
+            current = block[cursor]
+            if current == "\\":
+                if cursor + 1 >= length:
+                    fail("CSP 模板字符串转义不完整")
+                escaped = block[cursor + 1]
+                buffer.append({"n": "\n", "t": "\t", "r": "\r"}.get(escaped, escaped))
+                cursor += 2
+                continue
+            if current == "`":
+                break
+            if current == "$" and cursor + 1 < length and block[cursor + 1] == "{":
+                end = block.find("}", cursor + 2)
+                if end == -1:
+                    fail("CSP 模板插值未闭合")
+                expression = block[cursor + 2 : end].strip()
+                if expression != "mediaOrigin":
+                    fail(f"CSP 模板出现未预期插值 ${{{expression}}}；只允许 ${{mediaOrigin}}")
+                buffer.append(origin)
+                cursor = end + 1
+                continue
+            buffer.append(current)
+            cursor += 1
+        if cursor >= length:
+            fail("CSP 模板字符串未闭合")
+        values.append("".join(buffer))
+        index = cursor + 1
+        continue
+    fail(f"CSP 数组出现未预期字符 {char!r}（位置 {index}）")
+
+if len(values) < 10:
+    fail(f"CSP 只解析到 {len(values)} 条指令，疑似解析不完整")
+
+csp = "; ".join(values)
+required = [
+    "default-src",
+    "script-src",
+    "style-src",
+    "img-src",
+    "font-src",
+    "connect-src",
+    "object-src",
+    "base-uri",
+    "form-action",
+    "frame-ancestors",
+]
+directives = {part.split(" ", 1)[0] for part in csp.split("; ")}
+missing = [name for name in required if name not in directives]
+if missing:
+    fail(f"CSP 缺少指令：{', '.join(missing)}")
+
+print(f"{origin}\t{csp}\t{form}")
+ADMIN_CSP_PY
+)"; then
+  fail "无法解析 $ADMIN_APP_HEADERS 的管理端 CSP（需要 buildAdminContentSecurityPolicy 或旧版数组）"
+fi
+IFS=$'\t' read -r admin_media_origin admin_app_csp admin_app_form <<<"$admin_meta" \
+  || fail "管理端 CSP 解析输出格式异常"
+[[ -n "$admin_media_origin" && -n "$admin_app_csp" ]] || fail "管理端 CSP 解析结果为空"
+ADMIN_MEDIA_ORIGIN="$admin_media_origin"
+printf 'info: 管理端 CSP 来源 %s，媒体域 %s\n' "$admin_app_form" "$ADMIN_MEDIA_ORIGIN"
+
 admin_csp="$(sed -nE 's/^add_header Content-Security-Policy "(.*)" always;$/\1/p' "$ADMIN_SECURITY" | head -1)"
-[[ -n "$admin_app_csp" && -n "$admin_csp" ]] || fail "无法提取管理端 CSP（$ADMIN_APP_HEADERS / $ADMIN_SECURITY）"
-admin_app_expected_csp="$admin_app_csp"
-if [[ "$admin_app_expected_csp" != *"$ADMIN_MEDIA_ORIGIN"* ]]; then
-  # 与 web/admin 的 img-src 顺序保持一致：'self' <媒体域> data: blob:
-  admin_app_expected_csp="$(sed "s|img-src 'self'|img-src 'self' $ADMIN_MEDIA_ORIGIN|" <<<"$admin_app_expected_csp")"
+[[ -n "$admin_csp" ]] || fail "无法提取 $ADMIN_SECURITY 的 CSP 响应头"
+if [[ "$admin_app_csp" != *"img-src 'self' ${ADMIN_MEDIA_ORIGIN} data: blob:"* ]]; then
+  fail "web/admin 构建期 meta 的 img-src 未使用契约 'self' $ADMIN_MEDIA_ORIGIN data: blob:；合并顺序必须先 #47 后 #44"
 fi
-if ! admin_csp_diff="$(diff -u <(printf '%s\n' "$admin_app_expected_csp") <(printf '%s\n' "$admin_csp"))"; then
+if ! admin_csp_diff="$(diff -u <(printf '%s\n' "$admin_app_csp") <(printf '%s\n' "$admin_csp"))"; then
   printf '%s\n' "$admin_csp_diff" >&2
-  fail "admin-security-headers.conf 与共享 CSP 契约（构建期 meta + 媒体域 $ADMIN_MEDIA_ORIGIN）不一致"
+  fail "Nginx 响应头 CSP 与 web/admin 构建期 meta/ADMIN_CONTENT_SECURITY_POLICY 逐字不一致"
 fi
-if [[ "$admin_app_csp" != *"$ADMIN_MEDIA_ORIGIN"* ]]; then
-  printf 'note: web/admin 构建期 meta 尚未包含 %s；前端 handoff 落地后按逐字一致复核\n' "$ADMIN_MEDIA_ORIGIN" >&2
-fi
-ok "管理端 CSP 与共享契约（构建期 meta + 媒体域 $ADMIN_MEDIA_ORIGIN）一致"
+ok "管理端 CSP 契约比对实际执行：响应头与构建期 meta 逐字一致（媒体域 $ADMIN_MEDIA_ORIGIN）"
 
 for header in Strict-Transport-Security X-Content-Type-Options Referrer-Policy X-Frame-Options Permissions-Policy Content-Security-Policy; do
   grep -qE "^add_header ${header} \"" "$ADMIN_SECURITY" || fail "admin-security-headers.conf 缺少 $header"
