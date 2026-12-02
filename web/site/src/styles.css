@@ -1,8 +1,8 @@
 /*
  * 视觉回归与公开站点统一使用仓库内置的 Noto Sans SC 子集，
  * 避免不同机器/CI 的系统字体（苹方、微软雅黑、DejaVu 等）导致字形宽度与换行差异。
- * 主字体只含 M2 视觉基线所需字符；ext 子集补齐发布快照与页面文案的其余字形，
- * 两者按字符回退，保证既有 18 张区块基线不因扩字而变化。
+ * 子集覆盖仓库内真实发布快照与页面文案的全部可见字符，由 scripts/build-fonts.py 生成；
+ * 构建期 scripts/font-coverage.mjs 会校验构建产物缺字并让构建失败。
  * 字体为 OFL 1.1，许可证见 public/fonts/OFL.txt。
  */
 @font-face {
@@ -21,24 +21,8 @@
   font-display: block;
 }
 
-@font-face {
-  font-family: "CMS Demo Sans Extended";
-  src: url("/fonts/noto-sans-sc-ext-regular.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 400;
-  font-display: block;
-}
-
-@font-face {
-  font-family: "CMS Demo Sans Extended";
-  src: url("/fonts/noto-sans-sc-ext-bold.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 700;
-  font-display: block;
-}
-
 :root {
-  --cms-font-family: "CMS Demo Sans", "CMS Demo Sans Extended", sans-serif;
+  --cms-font-family: "CMS Demo Sans", sans-serif;
 }
 
 *,

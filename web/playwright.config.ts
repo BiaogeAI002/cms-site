@@ -2,12 +2,14 @@ import { defineConfig, devices } from '@playwright/test'
 
 /**
  * 视觉回归统一在 Playwright 自带 Chromium（由 @playwright/test 版本固定）中运行，
- * 不依赖系统 Chrome。站点使用仓库内置 Noto Sans SC 子集字体，配合固定
- * viewport/DPR/reducedMotion 与测试内的日期/随机数冻结，保证本机与 CI 结果一致。
+ * 不依赖系统 Chrome。截图对象是 `site/dist` 的构建产物（静态服务器托管），
+ * 而不是 dev server：SSR HTML、page-data.json、内置字体与生产 CSS 一并进入基线。
+ * 站点使用仓库内置 Noto Sans SC 子集，配合固定 viewport/DPR/reducedMotion
+ * 与测试内的日期/随机数冻结，保证本机与 CI 结果一致。
  *
  * 运行：
  *   pnpm exec playwright install --with-deps chromium
- *   pnpm test:visual            # 校验基线
+ *   pnpm test:visual            # 构建 site/dist 后校验基线
  *   pnpm test:visual:update     # 更新基线（需与 CI 相同的 Playwright 版本）
  */
 export default defineConfig({
@@ -28,19 +30,23 @@ export default defineConfig({
     },
   },
   use: {
-    baseURL: 'http://127.0.0.1:5174',
+    baseURL: 'http://127.0.0.1:4174',
     colorScheme: 'light',
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     reducedMotion: 'reduce',
     deviceScaleFactor: 1,
+    // 固定字体渲染相关环境，避免系统 fallback 或强制颜色改变截图。
+    forcedColors: 'none',
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'pnpm --filter @cms/site dev --host 127.0.0.1 --port 5174 --strictPort',
-    url: 'http://127.0.0.1:5174',
+    // 先构建演示快照产物，再由静态服务器按 Nginx 目录规则托管 dist。
+    command:
+      'pnpm --filter @cms/site build && node site/scripts/serve-dist.mjs --port 4174 --host 127.0.0.1',
+    url: 'http://127.0.0.1:4174/',
     reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
+    timeout: 300_000,
   },
   projects: [
     {

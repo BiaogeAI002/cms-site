@@ -25,6 +25,7 @@ for (const width of VIEWPORTS) {
         }, FIXED_NOW)
 
         await page.goto('/')
+        await page.waitForLoadState('networkidle')
         await page.evaluate(async () => {
           // 等内置字形加载完成，避免截图落在系统字体 fallback 上。
           await Promise.all([

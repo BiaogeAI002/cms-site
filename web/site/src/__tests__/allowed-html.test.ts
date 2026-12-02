@@ -60,10 +60,11 @@ describe('正文白名单解析', () => {
     expect(html).not.toContain('height=')
   })
 
-  it('危险链接被丢弃，锚点剥壳保留文本', async () => {
+  it('危险链接只移除 href，锚点保留文本（与后端属性级拒绝一致）', async () => {
     const html = await render('<p><a href="javascript:alert(1)">危险链接</a></p>')
 
-    expect(html).toBe('<div><p>危险链接</p></div>')
+    expect(html).toBe('<div><p><a>危险链接</a></p></div>')
+    expect(html).not.toContain('javascript:')
   })
 
   it('外链补 rel，站内链接保持原样', async () => {
@@ -76,13 +77,18 @@ describe('正文白名单解析', () => {
     expect(html).not.toContain('target=')
   })
 
-  it('危险或缺失图片地址的 img 整块丢弃', async () => {
+  it('危险或缺失图片地址只移除 src，img 与 alt 保留（与后端属性级拒绝一致）', async () => {
     const html = await render(
       '<p>前</p><img src="javascript:alert(1)" alt="a"><img src="//evil.example.com/a.png" alt="b">' +
         '<img src="data:image/png;base64,xx" alt="c"><img alt="无地址"><p>后</p>',
     )
 
-    expect(html).toBe('<div><p>前</p><p>后</p></div>')
+    expect(html).toBe(
+      '<div><p>前</p><img alt="a"><img alt="b"><img alt="c"><img alt="无地址"><p>后</p></div>',
+    )
+    expect(html).not.toContain('javascript:')
+    expect(html).not.toContain('data:image')
+    expect(html).not.toContain('evil.example.com')
   })
 
   it('表格属性只保留数字并限制跨度上限', async () => {

@@ -1,6 +1,7 @@
 import { readFile, rm, writeFile, mkdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { verifyFontCoverage } from './font-coverage.mjs'
 
 // 构建期预渲染：把 SSR bundle 的每个路由写回 client build 生成的模板，
 // 同时产出 page-data.json、sitemap、robots 与 redirects，失败时以非 0 退出。
@@ -121,6 +122,18 @@ async function main() {
   const template = await readFile(path.join(distDir, 'index.html'), 'utf8')
   const build = await loadBuild(path.join(distDir, 'server/entry-server.js'))
   await writeSite({ template, outDir: distDir, build, log: console.info })
+
+  // 构建期字形门禁：内置字体子集必须覆盖所有页面可见文本，缺字直接失败。
+  // 单测通过 CMS_SITE_DIST_DIR 指向临时目录且不复制字体，此时跳过；真实构建强制要求字体存在。
+  const coverage = await verifyFontCoverage(distDir, {
+    requireFonts: process.env.CMS_SITE_DIST_DIR === undefined,
+  })
+  if (coverage.checked) {
+    console.info(
+      `[site] 字体覆盖校验通过：${coverage.codepointCount} 个可见字符 × ${coverage.fonts.length} 个字重`,
+    )
+  }
+
   await rm(path.join(distDir, 'server'), { recursive: true, force: true })
   console.info('[site] SSG 预渲染完成：dist/')
 }
