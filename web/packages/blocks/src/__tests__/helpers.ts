@@ -46,6 +46,7 @@ export function makeSchema(overrides: Partial<BlockSchema> = {}): BlockSchema {
     category: 'layout',
     config_schema: { type: 'object' },
     slots: [],
+    dataRequirement: null,
     deprecated: false,
     ...overrides,
   }

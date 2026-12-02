@@ -11,6 +11,12 @@ export interface BlockSlotSchema {
   readonly description: string
   /** 允许放入该槽位的区块类型；null/undefined 表示不限制。 */
   readonly allowed_types?: readonly string[] | null
+  /** 槽位最少子区块数，对应 API-044 的 min_items；缺省按契约取 0。 */
+  readonly minItems: number
+  /** 槽位最多子区块数，对应 API-044 的 max_items；缺省按契约取 50。 */
+  readonly maxItems: number
+  /** 同一槽位是否禁止 type/schema_version/config 完全相同的子区块，对应 unique_items。 */
+  readonly uniqueItems: boolean
 }
 
 export interface BlockSchema {
@@ -22,6 +28,13 @@ export interface BlockSchema {
   /** 该版本配置的 JSON Schema；编辑器据此生成表单，保存前用于校验。 */
   readonly config_schema: Readonly<Record<string, unknown>>
   readonly slots: readonly BlockSlotSchema[]
+  /**
+   * 动态区块的取数声明，对应 API-044 的 data_requirement；null 表示不需要额外数据。
+   *
+   * HTTP provider 在 parseBlockSchema 中把 snake_case 的 data_requirement 归一化成该
+   * camelCase 字段，页面取数 resolver 统一读取 definition.dataRequirement。
+   */
+  readonly dataRequirement: BlockDataRequirement | null
   readonly deprecated: boolean
 }
 

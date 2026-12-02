@@ -15,7 +15,9 @@ export interface BlockTreeIssue {
     | 'invalid-slots'
     | 'disallowed-type'
     | 'too-many-blocks'
+    | 'too-few-slot-items'
     | 'too-many-slot-items'
+    | 'duplicate-slot-items'
     | 'too-deep'
 }
 
@@ -33,9 +35,10 @@ export const MAX_BLOCK_DEPTH = 5
 
 /**
  * 保存前与渲染前的区块树校验（spec 6.2）：
- * - 单页 ≤200、单槽位 ≤50、嵌套深度 ≤5、页面内 id 唯一；
+ * - 单页 ≤200、嵌套深度 ≤5、页面内 id 唯一；
  * - type@version 必须注册，config 必须符合 schema；
- * - slots 键必须由 schema 声明，子区块类型不得超过 allowed_types。
+ * - slots 键必须由 schema 声明，子区块类型不得超过 allowed_types；
+ * - 槽位数量与唯一性按 schema 的 minItems/maxItems/uniqueItems 校验。
  *
  * 服务端保存时仍会重新校验；这里用于编辑器快速反馈与渲染前的防御。
  */
@@ -163,14 +166,50 @@ export function validateBlockTree(
           message: `槽位 ${slotName} 必须是数组`,
           code: 'invalid-slots',
         })
-        continue
       }
-      if (children.length > maxSlotItems) {
+    }
+
+    // 服务端按 schema 声明的槽位逐个校验，缺失槽位按空数组处理；
+    // 前端保持同一口径，min_items/max_items/unique_items 才能与服务端拒绝结果一致。
+    for (const slotSchema of schemaSlots) {
+      const slotPath = `${path}.slots.${slotSchema.name}`
+      const rawChildren = slots[slotSchema.name]
+      if (rawChildren !== undefined && !Array.isArray(rawChildren)) continue
+
+      const children = Array.isArray(rawChildren) ? rawChildren : []
+      const maxItems = Math.min(slotSchema.maxItems, maxSlotItems)
+      if (children.length < slotSchema.minItems) {
         issues.push({
           path: slotPath,
           blockId,
-          message: `槽位 ${slotName} 不能超过 ${maxSlotItems} 个区块`,
+          message: `槽位 ${slotSchema.name} 至少需要 ${slotSchema.minItems} 个区块`,
+          code: 'too-few-slot-items',
+        })
+      }
+      if (children.length > maxItems) {
+        issues.push({
+          path: slotPath,
+          blockId,
+          message: `槽位 ${slotSchema.name} 不能超过 ${maxItems} 个区块`,
           code: 'too-many-slot-items',
+        })
+      }
+      if (slotSchema.uniqueItems) {
+        const seenSignatures = new Set<string>()
+        children.forEach((child, index) => {
+          if (!isRecord(child)) return
+          if (typeof child.type !== 'string' || typeof child.schema_version !== 'string') return
+
+          const signature = canonicalChildSignature(child)
+          if (seenSignatures.has(signature)) {
+            issues.push({
+              path: `${slotPath}[${index}]`,
+              blockId,
+              message: `槽位 ${slotSchema.name} 不允许 type/version/config 完全相同的子区块`,
+              code: 'duplicate-slot-items',
+            })
+          }
+          seenSignatures.add(signature)
         })
       }
       children.forEach((child, index) => {
@@ -183,4 +222,30 @@ export function validateBlockTree(
     visit(block, `blocks[${index}]`, 0)
   })
   return issues
+}
+
+/**
+ * 槽位唯一性按服务端口径比较 type + schema_version + config（键排序），
+ * 实例 id 不参与判断，同一子区块被复制粘贴两次也应被拒绝。
+ */
+function canonicalChildSignature(block: Record<string, unknown>): string {
+  return stableSerialize({
+    type: block.type,
+    schema_version: block.schema_version,
+    config: block.config,
+  })
+}
+
+/** 递归按键排序序列化，避免同一配置因键顺序不同而被误判为不同子区块。 */
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerialize).join(',')}]`
+  }
+  if (isRecord(value)) {
+    const entries = Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableSerialize(value[key])}`)
+    return `{${entries.join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
 }

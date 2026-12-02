@@ -12,6 +12,7 @@ function schemaWith(configSchema: Record<string, unknown>): BlockSchema {
     category: 'test',
     config_schema: configSchema,
     slots: [],
+    dataRequirement: null,
     deprecated: false,
   }
 }

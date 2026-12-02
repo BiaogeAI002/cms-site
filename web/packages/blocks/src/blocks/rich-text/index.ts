@@ -16,6 +16,7 @@ export const richTextSchema: BlockSchema = {
   category: 'content',
   config_schema: configSchema as Readonly<Record<string, unknown>>,
   slots: [],
+  dataRequirement: null,
   deprecated: false,
 }
 

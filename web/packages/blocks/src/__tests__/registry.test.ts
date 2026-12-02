@@ -11,6 +11,7 @@ function makeSchema(overrides: Partial<BlockSchema> = {}): BlockSchema {
     category: 'layout',
     config_schema: { type: 'object' },
     slots: [],
+    dataRequirement: null,
     deprecated: false,
     ...overrides,
   }
@@ -74,7 +75,11 @@ describe('BlockRegistry', () => {
 
     expect(() =>
       new BlockRegistry().register(
-        makeSchema({ slots: [{ name: 'Bad-Name', description: '坏槽位' }] }),
+        makeSchema({
+          slots: [
+            { name: 'Bad-Name', description: '坏槽位', minItems: 0, maxItems: 50, uniqueItems: false },
+          ],
+        }),
       ),
     ).toThrow(/槽位名/)
   })

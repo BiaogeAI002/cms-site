@@ -696,7 +696,16 @@ describe('切换目标过滤与槽位新增', () => {
         schema_version: '1.0',
         title: '容器',
         config_schema: { type: 'object', additionalProperties: false },
-        slots: [{ name: 'children', description: '子区块', allowed_types: ['image'] }],
+        slots: [
+          {
+            name: 'children',
+            description: '子区块',
+            allowed_types: ['image'],
+            minItems: 0,
+            maxItems: 50,
+            uniqueItems: false,
+          },
+        ],
       },
       view: defaultBlockDefinitions.get('hero_banner', '1.1')!.view,
       edit: defaultBlockDefinitions.get('hero_banner', '1.1')!.edit,

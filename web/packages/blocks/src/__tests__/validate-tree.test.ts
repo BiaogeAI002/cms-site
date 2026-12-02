@@ -122,7 +122,7 @@ describe('validateBlockTree', () => {
     const container = makeDefinition({
       schema: makeSchema({
         config_schema: { type: 'object' },
-        slots: [{ name: 'children', description: '子区块' }],
+        slots: [{ name: 'children', description: '子区块', minItems: 0, maxItems: 50, uniqueItems: false }],
       }),
     })
     registry.register(container)
