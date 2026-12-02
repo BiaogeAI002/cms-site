@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import BlockRenderer from '../components/BlockRenderer.vue'
 import { defaultBlockDefinitions } from '../default-definitions'
 import { BlockDefinitionRegistry } from '../definition-registry'
@@ -203,5 +203,94 @@ describe('区块数据注入', () => {
     // Assert
     expect(wrapper.find('[data-slot="children"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('子区块条目')
+  })
+})
+
+
+describe('降级上报', () => {
+  it('未知区块向注入的 reporter 上报原因、端与区块信息', () => {
+    const report = vi.fn()
+
+    mount(BlockRenderer, {
+      props: {
+        mode: 'site',
+        slotName: 'articles',
+        degradationReporter: { report },
+        block: {
+          id: 'unknown-1',
+          type: 'carousel',
+          schema_version: '9.9',
+          config: {},
+          slots: {},
+        },
+      },
+    })
+
+    expect(report).toHaveBeenCalledTimes(1)
+    expect(report).toHaveBeenCalledWith({
+      reason: 'unknown-type',
+      mode: 'site',
+      blockId: 'unknown-1',
+      type: 'carousel',
+      version: '9.9',
+      slot: 'articles',
+    })
+  })
+
+  it('子区块类型不在 allowed_types 时降级并上报槽位名', () => {
+    // Arrange：hero_banner@1.0 的 actions 槽位只允许 button_link。
+    const report = vi.fn()
+    const legacyHero: BlockNode = {
+      id: 'legacy-hero',
+      type: 'hero_banner',
+      schema_version: '1.0',
+      config: { title: '旧首页' },
+      slots: {
+        actions: [
+          { id: 'wrong-child', type: 'image', schema_version: '1.0', config: {}, slots: {} },
+        ],
+      },
+    }
+
+    // Act
+    const wrapper = mount(BlockRenderer, {
+      props: {
+        block: legacyHero,
+        definitions: defaultBlockDefinitions,
+        mode: 'admin',
+        degradationReporter: { report },
+      },
+    })
+
+    // Assert
+    expect(wrapper.find('[data-testid="unknown-block"]').text()).toContain('槽位允许范围')
+    expect(report).toHaveBeenCalledWith({
+      reason: 'disallowed-type',
+      mode: 'admin',
+      blockId: 'wrong-child',
+      type: 'image',
+      version: '1.0',
+      slot: 'actions',
+    })
+  })
+
+  it('正常区块不产生降级上报', () => {
+    const report = vi.fn()
+
+    mount(BlockRenderer, {
+      props: {
+        definitions: defaultBlockDefinitions,
+        block: {
+          id: 'hero-ok',
+          type: 'hero_banner',
+          schema_version: '1.1',
+          config: { title: '正常' },
+          slots: {},
+        },
+        degradationReporter: { report },
+      },
+    })
+
+    expect(report).not.toHaveBeenCalled()
   })
 })

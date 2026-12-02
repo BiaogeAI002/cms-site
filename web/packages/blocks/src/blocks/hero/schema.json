@@ -1,7 +1,9 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["title"],
+  "required": [
+    "title"
+  ],
   "properties": {
     "title": {
       "type": "string",
@@ -21,7 +23,10 @@
     },
     "align": {
       "type": "string",
-      "enum": ["left", "center"],
+      "enum": [
+        "left",
+        "center"
+      ],
       "title": "内容对齐"
     },
     "cta_label": {
@@ -33,6 +38,11 @@
       "type": "string",
       "maxLength": 2048,
       "title": "按钮链接"
+    },
+    "image_alt": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "图片替代文本"
     }
   }
 }

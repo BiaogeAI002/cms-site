@@ -1,3 +1,4 @@
+import { buttonLinkBlock } from './blocks/button-link'
 import { footerBlock } from './blocks/footer'
 import { heroBannerBlock, legacyHeroBannerBlock } from './blocks/hero'
 import { imageBlock } from './blocks/image'
@@ -14,6 +15,7 @@ import type { BlockDefinition } from './types'
 export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
   legacyHeroBannerBlock,
   heroBannerBlock,
+  buttonLinkBlock,
   richTextBlock,
   imageBlock,
   listBlock,

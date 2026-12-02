@@ -57,10 +57,11 @@ web/
 | `pnpm dev:site` | 公开站点开发服务器（http://localhost:5174） |
 | `pnpm lint` | ESLint（TS + Vue） |
 | `pnpm typecheck` | `vue-tsc --noEmit`，覆盖全部应用与包（strict） |
-| `pnpm test` | Vitest（jsdom）；无测试的包不会失败 |
-| `pnpm test:coverage` | Vitest coverage（v8）；blocks/ui 阈值各 90%，产物在 `coverage/` |
+| `pnpm test` | Vitest（jsdom）；找不到测试时非 0 退出（`passWithNoTests: false`） |
+| `pnpm test:coverage` | Vitest coverage（v8）；blocks/ui/admin 编辑器/site 阈值各 90%，产物在 `coverage/` |
 | `pnpm coverage:changed` | 相对 `origin/main` 的变更行覆盖率（读取 `coverage/coverage-final.json`） |
-| `pnpm test:visual` | Playwright 视觉回归（375/768/1440，Hero/列表/页脚） |
+| `pnpm test:visual` | Playwright 视觉回归（375/768/1440，六个区块） |
+| `pnpm ci` | 本地串联 lint / typecheck / test / coverage / build / check:api |
 | `pnpm test:visual:update` | 更新视觉回归基线 |
 | `pnpm build` | 递归构建 admin 与 site；site 产出预渲染静态 HTML |
 | `pnpm generate:api` | 从 `contracts/openapi.lock.json` 生成类型 |
@@ -76,17 +77,25 @@ pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pn
 
 - `packages/blocks` 内置六类区块（Hero、富文本、图片、列表、导航、页脚），实例协议为
   `{ id, type, schema_version, config, slots }`。
-- 管理端 `/pages/:pageId/edit` 提供区块增删、上下移动、schema 驱动配置表单与实时预览；
+- 管理端 `/pages/:pageId/edit` 提供区块增删、上下移动、schema 驱动配置表单、实时预览与槽位内子区块的查看/编辑/移除；
+  已有区块可切换 type/version，切换时按目标 schema 迁移配置并提示被丢弃字段/槽位。
   保存/加载通过 `admin/src/editor/page-document.ts` 的 `PageDocumentRepository` 边界，
   M2 实现是 localStorage mock，M4 换 API-014 / API-019。
+- 未保存修改时，路由离开弹出确认，刷新/关闭页签触发 `beforeunload` 提示；脏状态来自页面区块快照比较。
+- 编辑器通过可替换的 `BlockSchemaProvider` 读取 schema：默认随包数据，M4 用
+  `createHttpBlockSchemaProvider` 接 API-044/045；加载失败回退到随包 schema 并提示。
 - 动态区块（列表）只声明 `dataRequirement`，渲染层用 `BlockDataResolver` 批量解析后按区块 id 注入；
   M2 使用 mock resolver，M4 接公开 API。
+- 渲染层校验槽位 `allowed_types`，越界子区块降级；降级事件通过可注入 `BlockDegradationReporter`
+  上报（默认 console.warn），供公开端监控采集。
 - 未知区块在管理端显示可编辑的安全占位；公开站点输出 `data-cms-degraded-block` 标记并继续渲染其余区块。
+- 旧版 `hero_banner@1.0` 的 `button-link` 槽位有兼容定义，`image_media_id` 通过可注入
+  `BlockMediaResolver` 解析；无法解析时显示可见占位而不是静默丢弃。
 
 ## 视觉回归
 
-`pnpm test:visual` 使用 `playwright.config.ts` 启动公开站点开发服务器，对 Hero、列表、页脚在
-375/768/1440 三个宽度截图；基线位于 `tests/visual/blocks.spec.ts-snapshots/`。
+`pnpm test:visual` 使用 `playwright.config.ts` 启动公开站点开发服务器，对导航、Hero、富文本、
+图片、列表、页脚在 375/768/1440 三个宽度截图；基线位于 `tests/visual/blocks.spec.ts-snapshots/`。
 本地默认使用系统 Chrome（`channel: 'chrome'`）；无浏览器的 CI 需先安装 Playwright Chromium。
 
 ## 契约类型生成
@@ -115,4 +124,6 @@ pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pn
 - 不实现登录、真实内容 CRUD、媒体上传或真实 API 请求；页面保存与区块取数都是本地 mock。
 - 区块 schema 随包发布；M4 接入 `GET /api/v1/blocks/schemas`（API-044）后以其为准，前端定义仍需存在对应 type@version 的 View/Edit 才能渲染。
 - 区块级富文本使用结构化片段（段落/小标题/列表项），不保存任意 HTML；文章正文的 HTML 白名单清洗仍由服务端负责。
-- 根 CI 只覆盖后端，尚无前端 lane；接入时使用 `pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build`，并追加 `pnpm check:api` 与 `pnpm test:coverage`。
+- 根 CI 只覆盖后端；前端 lane 在 `chore/ci-web-lane`（PR #7）推进。本地 `pnpm ci` 与它接入的命令保持一致
+  （lint / typecheck / test / coverage / build / check:api），PR #9 在 lane 合入 main 前只能展示本地证据。
+- `packages/api-client` 没有单元测试，由 `pnpm check:api` 的契约零漂移检查覆盖；其余 package 均有测试。

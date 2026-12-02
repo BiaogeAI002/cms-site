@@ -3,17 +3,23 @@ import {
   BlockRenderer,
   defaultBlockDefinitions,
   type BlockDataMap,
+  type BlockDegradationReporter,
   type BlockInstance,
+  type BlockMediaResolver,
 } from '@cms/blocks'
 
 withDefaults(
   defineProps<{
     blocks?: readonly BlockInstance[]
     data?: BlockDataMap
+    mediaResolver?: BlockMediaResolver
+    degradationReporter?: BlockDegradationReporter
   }>(),
   {
     blocks: () => [],
     data: () => ({}),
+    mediaResolver: undefined,
+    degradationReporter: undefined,
   },
 )
 </script>
@@ -26,6 +32,8 @@ withDefaults(
       :block="block"
       :definitions="defaultBlockDefinitions"
       :data="data"
+      :media-resolver="mediaResolver"
+      :degradation-reporter="degradationReporter"
       mode="site"
     />
     <p v-if="blocks.length === 0" class="site-empty">

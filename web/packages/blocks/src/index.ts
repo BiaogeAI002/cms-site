@@ -30,6 +30,7 @@ export {
   defaultBlockDefinitions,
 } from './default-definitions'
 export { defaultBlockRegistry } from './default-registry'
+export { buttonLinkBlock } from './blocks/button-link'
 export { heroBannerBlock, heroBannerSchema, legacyHeroBannerBlock } from './blocks/hero'
 export { richTextBlock, richTextSchema } from './blocks/rich-text'
 export { imageBlock, imageSchema } from './blocks/image'
@@ -45,6 +46,19 @@ export {
   type BlockDataResolver,
 } from './resolver/block-data-resolver'
 export { isSafeHref, safeHref, safeImageSrc } from './safe-url'
+export {
+  consoleBlockDegradationReporter,
+  createConsoleBlockDegradationReporter,
+} from './degradation-reporter'
+export { createMockMediaResolver } from './media-resolver'
+export {
+  MAX_BLOCK_DEPTH,
+  MAX_PAGE_BLOCKS,
+  MAX_SLOT_ITEMS,
+  validateBlockTree,
+  type BlockTreeIssue,
+  type ValidateBlockTreeOptions,
+} from './validate-tree'
 export { readLinkItems } from './link-items'
 export { default as BlockRenderer } from './components/BlockRenderer.vue'
 export { default as LinkListEditor } from './components/LinkListEditor.vue'

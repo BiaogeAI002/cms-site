@@ -2,7 +2,10 @@ import { expect, test } from '@playwright/test'
 
 const VIEWPORTS = [375, 768, 1440] as const
 const KEY_BLOCKS = [
+  { type: 'navigation', name: 'navigation' },
   { type: 'hero_banner', name: 'hero' },
+  { type: 'rich_text', name: 'rich-text' },
+  { type: 'image', name: 'image' },
   { type: 'list', name: 'list' },
   { type: 'footer', name: 'footer' },
 ] as const

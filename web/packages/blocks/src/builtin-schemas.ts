@@ -51,7 +51,7 @@ export const BUTTON_LINK_SCHEMA: BlockSchema = {
     },
   },
   slots: [],
-  deprecated: false,
+  deprecated: true,
 }
 
 export const BUILTIN_BLOCK_SCHEMAS: readonly BlockSchema[] = [

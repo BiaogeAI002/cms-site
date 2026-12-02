@@ -20,7 +20,14 @@ function readArg(name, fallback) {
 
 const base = readArg('base', 'origin/main')
 const threshold = Number(readArg('threshold', '90'))
-const targetPaths = ['web/packages/blocks', 'web/packages/ui']
+const targetPaths = [
+  'web/packages/blocks',
+  'web/packages/ui',
+  'web/admin/src/editor',
+  'web/admin/src/views/PageEditorView.vue',
+  'web/site/src/App.vue',
+  'web/site/src/demo-page.ts',
+]
 
 const coveragePath = path.join(webDir, 'coverage/coverage-final.json')
 let coverage

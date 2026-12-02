@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { defaultBlockDefinitions, type BlockInstance } from '@cms/blocks'
 import App from '../App.vue'
 import { DEMO_PAGE_BLOCKS, loadDemoPage } from '../demo-page'
@@ -28,7 +28,8 @@ describe('公开站点页面装配', () => {
     expect(wrapper.find('[data-block-type="footer"]').exists()).toBe(true)
   })
 
-  it('未知区块输出站点降级标记，不中断其他区块', () => {
+  it('未知区块输出站点降级标记并上报 warning 事件，不中断其他区块', () => {
+    const report = vi.fn()
     const blocks: BlockInstance[] = [
       {
         id: 'unknown',
@@ -46,11 +47,21 @@ describe('公开站点页面装配', () => {
       },
     ]
 
-    const wrapper = mount(App, { props: { blocks } })
+    const wrapper = mount(App, {
+      props: { blocks, degradationReporter: { report } },
+    })
 
     expect(
       wrapper.find('[data-testid="degraded-block"]').attributes('data-cms-degraded-block'),
     ).toBe('carousel@9.9')
+    expect(report).toHaveBeenCalledWith({
+      reason: 'unknown-type',
+      mode: 'site',
+      blockId: 'unknown',
+      type: 'carousel',
+      version: '9.9',
+      slot: undefined,
+    })
     expect(wrapper.text()).toContain('仍然渲染的首屏')
     expect(defaultBlockDefinitions.get('hero_banner', '1.1')).toBeDefined()
   })

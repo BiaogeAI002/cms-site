@@ -68,11 +68,23 @@ export interface BlockDefinition {
   readonly edit: Component
 }
 
+/**
+ * 媒体 id → 最终图片地址的解析接口。
+ *
+ * 旧版 hero_banner@1.0 的 config 只保存 image_media_id；M2 用 mock 映射，
+ * M4 接公开端媒体引用解析（服务端返回最终 URL）。
+ */
+export interface BlockMediaResolver {
+  resolveImageUrl(mediaId: string): string | undefined
+}
+
 /** 区块 View 组件统一入参；data 是按区块 id 注入的解析结果。 */
 export interface BlockViewProps {
   readonly block: BlockNode
   readonly config: Readonly<Record<string, unknown>>
   readonly data?: unknown
+  readonly mode?: BlockRenderMode
+  readonly mediaResolver?: BlockMediaResolver
 }
 
 /** 区块 Edit 组件统一入参；配置变更通过 update:config 抛给页面编辑器。 */
@@ -85,7 +97,26 @@ export interface BlockEditProps {
 
 export type BlockRenderMode = 'site' | 'admin'
 
-export type BlockFallbackReason = 'unknown-type' | 'depth-exceeded' | 'invalid-block'
+export type BlockFallbackReason =
+  | 'unknown-type'
+  | 'depth-exceeded'
+  | 'invalid-block'
+  | 'disallowed-type'
+
+/** 公开端/管理端降级事件，交给可注入的 reporter 采集 warning 与指标（AC-033）。 */
+export interface BlockDegradationEvent {
+  readonly reason: BlockFallbackReason
+  readonly mode: BlockRenderMode
+  readonly blockId?: string
+  readonly type?: string
+  readonly version?: string
+  /** 子区块被槽位 allowed_types 拒绝时记录槽位名。 */
+  readonly slot?: string
+}
+
+export interface BlockDegradationReporter {
+  report(event: BlockDegradationEvent): void
+}
 
 /** 导航/页脚等区块共用的链接项结构。 */
 export interface LinkItem {

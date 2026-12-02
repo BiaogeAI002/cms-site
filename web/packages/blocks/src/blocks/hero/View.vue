@@ -9,7 +9,19 @@ const title = computed(() => readString('title') || '未命名首屏')
 const subtitle = computed(() => readString('subtitle'))
 const ctaLabel = computed(() => readString('cta_label'))
 const ctaHref = computed(() => safeHref(props.config.cta_href))
-const imageUrl = computed(() => safeImageSrc(props.config.image_url))
+const directImageUrl = computed(() => safeImageSrc(props.config.image_url))
+const legacyMediaId = computed(() => readString('image_media_id'))
+// hero_banner@1.0 只保存 image_media_id；通过可注入的媒体解析器还原为图片地址。
+const resolvedMediaUrl = computed(() =>
+  legacyMediaId.value
+    ? safeImageSrc(props.mediaResolver?.resolveImageUrl(legacyMediaId.value))
+    : undefined,
+)
+const imageUrl = computed(() => directImageUrl.value ?? resolvedMediaUrl.value)
+const unresolvedMediaId = computed(() =>
+  legacyMediaId.value && !imageUrl.value ? legacyMediaId.value : '',
+)
+const imageAlt = computed(() => readString('image_alt'))
 const align = computed(() => (props.config.align === 'center' ? 'center' : 'left'))
 
 function readString(key: string): string {
@@ -26,7 +38,16 @@ function readString(key: string): string {
     :data-block-version="block.schema_version"
   >
     <div class="cms-hero__inner">
-      <img v-if="imageUrl" class="cms-hero__image" :src="imageUrl" alt="" />
+      <img v-if="imageUrl" class="cms-hero__image" :src="imageUrl" :alt="imageAlt" />
+      <div
+        v-else-if="unresolvedMediaId"
+        class="cms-hero__media-missing"
+        role="img"
+        :aria-label="imageAlt || '图片暂不可用'"
+        :data-cms-media-unresolved="unresolvedMediaId"
+      >
+        图片媒体暂不可用
+      </div>
       <p class="cms-hero__eyebrow">区块主页</p>
       <h1 class="cms-hero__title">{{ title }}</h1>
       <p v-if="subtitle" class="cms-hero__subtitle">{{ subtitle }}</p>
@@ -63,6 +84,18 @@ function readString(key: string): string {
   max-height: 360px;
   border-radius: var(--cms-radius-md);
   object-fit: cover;
+}
+
+.cms-hero__media-missing {
+  display: grid;
+  width: 100%;
+  min-height: 160px;
+  place-items: center;
+  border: 1px dashed var(--cms-color-border);
+  border-radius: var(--cms-radius-md);
+  background: var(--cms-color-surface);
+  color: var(--cms-color-text-muted);
+  font-size: var(--cms-font-size-sm);
 }
 
 .cms-hero__eyebrow {

@@ -34,6 +34,9 @@ const hint = computed(() => {
   if (props.reason === 'invalid-block') {
     return '区块缺少 type 或 schema_version，无法识别组件；其余内容继续渲染。'
   }
+  if (props.reason === 'disallowed-type') {
+    return '该区块类型不在父槽位允许范围内，已按安全占位处理；其余内容继续渲染。'
+  }
   return '该区块未在当前前端注册表中登记，已按安全占位处理；可升级前端或移除该区块。'
 })
 </script>

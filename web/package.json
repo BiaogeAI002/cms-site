@@ -21,7 +21,8 @@
     "test:coverage": "vitest run --coverage",
     "coverage:changed": "node scripts/changed-coverage.mjs",
     "test:visual": "playwright test",
-    "test:visual:update": "playwright test --update-snapshots"
+    "test:visual:update": "playwright test --update-snapshots",
+    "ci": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:coverage && pnpm build && pnpm check:api"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

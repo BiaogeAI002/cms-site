@@ -22,6 +22,7 @@ export const heroBannerBlock: BlockDefinition = {
     title: '让内容运营更简单',
     subtitle: '用受 schema 约束的区块，快速搭建企业官网页面。',
     image_url: '',
+    image_alt: '',
     align: 'left',
     cta_label: '了解详情',
     cta_href: '/about',

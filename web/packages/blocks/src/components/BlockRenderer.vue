@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { defaultBlockDefinitions } from '../default-definitions'
+import { consoleBlockDegradationReporter } from '../degradation-reporter'
 import type { BlockDefinitionRegistry } from '../definition-registry'
 import { isRecord } from '../guards'
 import type {
   BlockDefinition,
+  BlockDegradationEvent,
+  BlockDegradationReporter,
   BlockFallbackReason,
+  BlockMediaResolver,
   BlockNode,
   BlockRenderMode,
   BlockSlotSchema,
@@ -25,6 +29,12 @@ const props = withDefaults(
     depth?: number
     maxDepth?: number
     mode?: BlockRenderMode
+    /** 父槽位声明的 allowed_types；渲染层据此拒绝放错类型的子区块。 */
+    allowedTypes?: readonly string[] | null
+    /** 当前区块所在槽位名，仅用于降级上报。 */
+    slotName?: string
+    degradationReporter?: BlockDegradationReporter
+    mediaResolver?: BlockMediaResolver
   }>(),
   {
     definitions: () => defaultBlockDefinitions,
@@ -32,6 +42,9 @@ const props = withDefaults(
     depth: 0,
     maxDepth: 5,
     mode: 'site',
+    slotName: undefined,
+    degradationReporter: () => consoleBlockDegradationReporter,
+    mediaResolver: undefined,
   },
 )
 
@@ -39,8 +52,15 @@ const props = withDefaults(
  * 先查 type@version 定义。超过服务端允许的嵌套深度（5 层）时停止递归，
  * 避免损坏数据导致无限渲染；未知类型交给 UnknownBlock 按端降级。
  */
+const typeAllowed = computed(() => {
+  const allowed = props.allowedTypes
+  if (!allowed || allowed.length === 0) return true
+  return typeof props.block.type === 'string' && allowed.includes(props.block.type)
+})
+
 const definition = computed<BlockDefinition | undefined>(() => {
   if (props.depth > props.maxDepth) return undefined
+  if (!typeAllowed.value) return undefined
   if (typeof props.block.type !== 'string' || typeof props.block.schema_version !== 'string') {
     return undefined
   }
@@ -52,8 +72,31 @@ const fallbackReason = computed<BlockFallbackReason>(() => {
   if (typeof props.block.type !== 'string' || typeof props.block.schema_version !== 'string') {
     return 'invalid-block'
   }
+  if (!typeAllowed.value) return 'disallowed-type'
   return 'unknown-type'
 })
+
+// 降级事件在 SSR 与客户端都会上报，便于监控采集未知/越权/超深区块（AC-033）。
+// 正常区块不产生事件；上报器可注入替换为 metrics 实现。
+const degradation = computed<BlockDegradationEvent | null>(() => {
+  if (definition.value) return null
+  return {
+    reason: fallbackReason.value,
+    mode: props.mode,
+    blockId: typeof props.block.id === 'string' ? props.block.id : undefined,
+    type: typeof props.block.type === 'string' ? props.block.type : undefined,
+    version: typeof props.block.schema_version === 'string' ? props.block.schema_version : undefined,
+    slot: props.slotName,
+  }
+})
+
+watch(
+  degradation,
+  (event) => {
+    if (event) props.degradationReporter.report(event)
+  },
+  { immediate: true },
+)
 
 const config = computed<Record<string, unknown>>(() =>
   isRecord(props.block.config) ? props.block.config : {},
@@ -93,6 +136,8 @@ function readChildBlocks(value: unknown): BlockNode[] {
     :block="block"
     :config="config"
     :data="blockData"
+    :mode="mode"
+    :media-resolver="mediaResolver"
   >
     <div
       v-for="entry in slotEntries"
@@ -109,6 +154,10 @@ function readChildBlocks(value: unknown): BlockNode[] {
         :depth="depth + 1"
         :max-depth="maxDepth"
         :mode="mode"
+        :allowed-types="entry.schema.allowed_types"
+        :slot-name="entry.schema.name"
+        :degradation-reporter="degradationReporter"
+        :media-resolver="mediaResolver"
       />
     </div>
   </component>

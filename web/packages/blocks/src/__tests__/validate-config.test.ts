@@ -99,6 +99,26 @@ describe('validateBlockConfig', () => {
     expect(validateBlockConfig(schema, { code: 'anything' })).toEqual([])
   })
 
+  it('校验数组 minItems / maxItems / uniqueItems', () => {
+    const schema = schemaWith({
+      type: 'object',
+      properties: {
+        tags: { type: 'array', minItems: 2, maxItems: 3, uniqueItems: true, items: { type: 'string' } },
+      },
+    })
+
+    expect(validateBlockConfig(schema, { tags: ['a'] }).map((issue) => issue.path)).toEqual([
+      'config.tags',
+    ])
+    expect(validateBlockConfig(schema, { tags: ['a', 'a'] }).map((issue) => issue.path)).toEqual([
+      'config.tags[1]',
+    ])
+    expect(
+      validateBlockConfig(schema, { tags: ['a', 'b', 'c', 'd'] }).map((issue) => issue.path),
+    ).toEqual(['config.tags'])
+    expect(validateBlockConfig(schema, { tags: ['a', 'b'] })).toEqual([])
+  })
+
   it('递归校验数组项与对象字段', () => {
     const schema = schemaWith({
       type: 'object',

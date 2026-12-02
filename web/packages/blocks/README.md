@@ -15,16 +15,17 @@
 
 | type | version | config 摘要 | dataRequirement |
 | --- | --- | --- | --- |
-| `hero_banner` | `1.1` | 标题、副标题、背景图、对齐、CTA | null |
-| `hero_banner` | `1.0` | M0 遗留 schema（deprecated，保留可读） | null |
+| `hero_banner` | `1.1` | 标题、副标题、背景图/替代文本、对齐、CTA | null |
+| `hero_banner` | `1.0` | M0 遗留 schema（deprecated）；`image_media_id` 走媒体解析器，actions 槽位引用 button_link | null |
+| `button_link` | `1.0` | 兼容类型（deprecated）：label/href/variant，只用于旧 actions 槽位渲染 | null |
 | `rich_text` | `1.0` | 结构化段落/小标题/列表项，不保存任意 HTML | null |
 | `image` | `1.0` | src、alt、caption、href | null |
 | `list` | `1.0` | 标题、布局、空状态 | `collection: articles`, limit 6 |
 | `navigation` | `1.0` | 品牌、无障碍名称、链接数组 | null |
 | `footer` | `1.0` | 版权文案、链接数组 | null |
 
-每个区块目录包含 `schema.json`（config JSON Schema）、`View.vue`、`Edit.vue`、`index.ts`（定义），
-测试位于 `src/__tests__/blocks/`。`Edit.vue` 用 `SchemaForm` 根据 schema 生成简单字段，
+六个可新建区块目录包含 `schema.json`（config JSON Schema）、`View.vue`、`Edit.vue`、`index.ts`（定义），
+测试位于 `src/__tests__/blocks/`；兼容类型 `button_link` 复用 `builtin-schemas.ts` 中的 M0 schema。`Edit.vue` 用 `SchemaForm` 根据 schema 生成简单字段，
 数组/对象等复杂字段由区块自定义编辑器处理。
 
 ## 渲染与降级
@@ -39,10 +40,16 @@ import {
 ```
 
 - `BlockRenderer` 按 `type@version` 找定义并渲染 `View`，向 View 传 `{ block, config, data }`。
-- 未知类型/版本、缺少标识、嵌套超深：管理端（`mode="admin"`）渲染可见占位；
-  公开站点（`mode="site"`）输出带 `data-cms-degraded-block` 的隐藏标记，页面其余区块继续渲染。
+- 未知类型/版本、缺少标识、嵌套超深、子区块不在槽位 `allowed_types` 内：管理端（`mode="admin"`）
+  渲染可见占位；公开站点（`mode="site"`）输出带 `data-cms-degraded-block` 的隐藏标记，页面其余区块继续渲染。
+- 降级事件通过 `degradationReporter` 上报（默认 `consoleBlockDegradationReporter`，输出 warning），
+  生产环境可注入 metrics 实现以满足 AC-033。
+- `hero_banner@1.0` 的 `image_media_id` 通过 `mediaResolver`（`BlockMediaResolver.resolveImageUrl`）
+  还原为图片 URL；无法解析时渲染可见占位，不静默丢弃。M2 提供 `createMockMediaResolver`。
 - 动态区块只声明 `dataRequirement`。`resolvePageBlockData(blocks, registry, resolver)` 收集整页请求并
   一次批量解析，结果按区块 id 注入；M2 提供 `createMockBlockDataResolver`，M4 替换为公开 API 实现。
+- `validateBlockTree` 在保存/渲染前检查单页 ≤200、单槽位 ≤50、嵌套 ≤5、id 唯一、slots 声明与
+  `allowed_types`；`validateBlockConfig` 同时支持 minItems / maxItems / uniqueItems。
 
 ## 注册表
 
@@ -54,6 +61,6 @@ import {
 
 ```bash
 pnpm test                 # 全部单测
-pnpm test:coverage        # blocks + ui 覆盖率，阈值 line/branch/function/statement ≥90
-pnpm coverage:changed     # 相对 origin/main 的变更行覆盖率，阈值 90
+pnpm test:coverage        # blocks + ui + admin 编辑器 + site 覆盖率，阈值 line/branch/function/statement ≥90
+pnpm coverage:changed     # 相对 origin/main 的变更行覆盖率（含 admin/site），阈值 90
 ```

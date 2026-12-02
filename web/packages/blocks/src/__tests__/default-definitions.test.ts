@@ -3,10 +3,18 @@ import { BLOCK_DEFINITIONS, defaultBlockDefinitions } from '../default-definitio
 import { validateBlockConfig } from '../validate-config'
 
 describe('默认区块定义', () => {
-  it('注册六个区块类型，全部提供合法 schema 与默认配置', () => {
+  it('注册六个可新建区块类型与一个向后兼容类型，全部提供合法 schema 与默认配置', () => {
     const types = [...new Set(BLOCK_DEFINITIONS.map((definition) => definition.type))].sort()
 
-    expect(types).toEqual(['footer', 'hero_banner', 'image', 'list', 'navigation', 'rich_text'])
+    expect(types).toEqual([
+      'button_link',
+      'footer',
+      'hero_banner',
+      'image',
+      'list',
+      'navigation',
+      'rich_text',
+    ])
     expect(defaultBlockDefinitions.size).toBe(BLOCK_DEFINITIONS.length)
 
     for (const definition of BLOCK_DEFINITIONS) {
@@ -24,6 +32,9 @@ describe('默认区块定义', () => {
 
     expect(defaultBlockDefinitions.get('hero_banner', '1.0')?.schema.deprecated).toBe(true)
     expect(defaultBlockDefinitions.latest('hero_banner')?.version).toBe('1.1')
+    // button_link 仅用于旧 actions 槽位渲染，不出现在新建列表。
+    expect(defaultBlockDefinitions.get('button_link', '1.0')).toBeDefined()
+    expect(defaultBlockDefinitions.latest('button_link')).toBeUndefined()
   })
 
   it('只有列表区块声明动态取数', () => {

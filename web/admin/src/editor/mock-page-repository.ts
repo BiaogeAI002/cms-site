@@ -2,6 +2,7 @@ import { defaultBlockDefinitions, isRecord, type BlockInstance } from '@cms/bloc
 import {
   cloneJson,
   createBlockInstance,
+  sanitizePageDocument,
   type PageDocument,
   type PageDocumentRepository,
 } from './page-document'
@@ -66,6 +67,7 @@ export function createDemoPageDocument(): PageDocument {
         title: '把复杂的内容运营，交给清晰的区块',
         subtitle: '页面由受 schema 约束的区块装配，运营调整版式不再依赖发版。',
         align: 'left',
+        image_alt: '',
         cta_label: '了解方案',
         cta_href: '/about',
       }),
@@ -104,7 +106,8 @@ export function createDemoPageDocument(): PageDocument {
 
 /**
  * 本地 mock 仓库：内存 Map 为主，可选写入 localStorage 便于刷新后保留编辑结果。
- * 读取本地缓存失败时静默回退到种子数据，不让损坏的浏览器存储阻断编辑器。
+ * 读取缓存时逐层校验页面与区块结构；损坏条目被忽略并记录到 getIssues()，
+ * 编辑器可提示并调用 reset() 恢复种子数据，而不是白屏。
  */
 export function createMockPageDocumentRepository(
   seed: readonly PageDocument[] = [createDemoPageDocument()],
@@ -113,11 +116,14 @@ export function createMockPageDocumentRepository(
   const storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY
   const persist = options.persist ?? true
   const pages = new Map<string, PageDocument>()
+  const issues: string[] = []
 
-  for (const page of seed) {
-    pages.set(page.id, cloneJson(page))
+  function applySeed(): void {
+    pages.clear()
+    for (const page of seed) {
+      pages.set(page.id, cloneJson(page))
+    }
   }
-  if (persist) restore()
 
   function restore(): void {
     if (typeof window === 'undefined') return
@@ -125,12 +131,24 @@ export function createMockPageDocumentRepository(
       const raw = window.localStorage.getItem(storageKey)
       if (!raw) return
       const parsed: unknown = JSON.parse(raw)
-      if (!Array.isArray(parsed)) return
+      if (!Array.isArray(parsed)) {
+        issues.push('本地 mock 页面缓存格式不正确，已使用种子数据。')
+        return
+      }
       for (const item of parsed) {
-        if (isPageDocument(item)) pages.set(item.id, cloneJson(item))
+        const { page, discarded } = sanitizePageDocument(item)
+        if (!page) {
+          issues.push('本地 mock 缓存中有页面结构损坏，已忽略该页面。')
+          continue
+        }
+        if (discarded > 0) {
+          issues.push(`页面 ${page.id} 有 ${discarded} 个损坏区块，已忽略并保留其余内容。`)
+        }
+        pages.set(page.id, page)
       }
     } catch {
-      // 浏览器禁用存储或缓存损坏时继续使用种子数据。
+      // 浏览器禁用存储或缓存不是合法 JSON 时继续使用种子数据。
+      issues.push('本地 mock 页面缓存无法解析，已使用种子数据。')
     }
   }
 
@@ -143,31 +161,45 @@ export function createMockPageDocumentRepository(
     }
   }
 
+  applySeed()
+  if (persist) restore()
+
   return {
     async load(id) {
       const page = pages.get(id)
       return page ? cloneJson(page) : undefined
     },
     async save(document) {
-      // 乐观锁语义：每次保存成功 revision + 1；M4 由服务端检查客户端持有的 revision。
-      const next: PageDocument = {
-        ...cloneJson(document),
-        revision: document.revision + 1,
+      const { page, discarded } = sanitizePageDocument(document)
+      if (!page || discarded > 0) {
+        throw new Error('页面结构损坏，请修复或重置本地 mock 数据后再保存')
       }
+
+      // 乐观锁语义：每次保存成功 revision + 1；M4 由服务端检查客户端持有的 revision。
+      const next: PageDocument = { ...page, revision: page.revision + 1 }
       pages.set(next.id, next)
       persistPages()
       return cloneJson(next)
     },
+    getIssues() {
+      return [...issues]
+    },
+    async reset(id) {
+      if (id) {
+        pages.delete(id)
+        const seedPage = seed.find((page) => page.id === id)
+        if (seedPage) pages.set(id, cloneJson(seedPage))
+      } else {
+        applySeed()
+      }
+      issues.length = 0
+      persistPages()
+    },
   }
 }
 
-function isPageDocument(value: unknown): value is PageDocument {
-  return (
-    isRecord(value) &&
-    typeof value.id === 'string' &&
-    typeof value.title === 'string' &&
-    typeof value.slug === 'string' &&
-    typeof value.revision === 'number' &&
-    Array.isArray(value.blocks)
-  )
+/** 兼容旧测试/调用的结构性判断：页面对象必须能通过 sanitize。 */
+export function isPageDocument(value: unknown): value is PageDocument {
+  const { page, discarded } = sanitizePageDocument(value)
+  return Boolean(page) && discarded === 0 && isRecord(value)
 }

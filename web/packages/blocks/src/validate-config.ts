@@ -10,8 +10,8 @@ export interface ConfigValidationIssue {
  * 校验区块 config 是否符合该版本 config_schema 的常用关键字子集。
  *
  * 覆盖 type / required / properties / additionalProperties / items / enum /
- * minLength / maxLength / pattern / minimum / maximum；完整 JSON Schema 校验在 M2
- * 由服务端负责，前端如需更严格校验可替换为 ajv。
+ * minLength / maxLength / pattern / minimum / maximum / minItems / maxItems /
+ * uniqueItems；完整 JSON Schema 校验在 M2 由服务端负责，前端如需更严格校验可替换为 ajv。
  *
  * 同时拒绝脚本链接与脚本片段：首版不允许自定义 HTML/JS（spec 6.3），
  * 即使 JSON Schema 没有约束字符串内容，也不能让 `javascript:` 进入区块配置。
@@ -53,10 +53,28 @@ function validateValue(
     }
   }
 
-  if (Array.isArray(value) && rawSchema.items !== undefined) {
-    value.forEach((item, index) => {
-      validateValue(rawSchema.items, item, `${path}[${index}]`, issues)
-    })
+  if (Array.isArray(value)) {
+    if (typeof rawSchema.minItems === 'number' && value.length < rawSchema.minItems) {
+      issues.push({ path, message: `至少需要 ${rawSchema.minItems} 项` })
+    }
+    if (typeof rawSchema.maxItems === 'number' && value.length > rawSchema.maxItems) {
+      issues.push({ path, message: `最多允许 ${rawSchema.maxItems} 项` })
+    }
+    if (rawSchema.uniqueItems === true) {
+      const seen = new Set<string>()
+      value.forEach((item, index) => {
+        const serialized = JSON.stringify(item)
+        if (seen.has(serialized)) {
+          issues.push({ path: `${path}[${index}]`, message: '数组项不能重复' })
+        }
+        seen.add(serialized)
+      })
+    }
+    if (rawSchema.items !== undefined) {
+      value.forEach((item, index) => {
+        validateValue(rawSchema.items, item, `${path}[${index}]`, issues)
+      })
+    }
   }
 
   if (isRecord(value)) {
