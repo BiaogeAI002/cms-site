@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import secrets
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Self
+from uuid import UUID
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,6 +30,7 @@ class Settings(BaseSettings):
     service_name: str = "cms-site-backend"
     api_prefix: str = "/api/v1"
     public_prefix: str = "/public/v1"
+    site_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
 
     database_url: str = "mysql+pymysql://cms:cms@127.0.0.1:3306/cms"
     secret_key: str = Field(
@@ -42,6 +45,10 @@ class Settings(BaseSettings):
 
     preview_token_ttl_seconds: int = 30 * 60
     upload_max_bytes: int = 10 * 1024 * 1024
+    media_root: Path = Path("media")
+    media_base_url: str = "http://localhost/media"
+    login_rate_limit: int = 5
+    login_rate_window_seconds: int = 60
     allowed_origins: list[str] = Field(default_factory=list)
     log_level: str = "INFO"
 

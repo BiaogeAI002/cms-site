@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
@@ -235,4 +236,16 @@ def register_exception_handlers(app: FastAPI) -> None:
         logger.exception("未处理异常 request_id=%s path=%s", _request_id(request), request.url.path)
         return _json_error(
             request, 500, ErrorCode.INTERNAL_ERROR, _DEFAULT_MESSAGES[ErrorCode.INTERNAL_ERROR]
+        )
+
+    @app.exception_handler(IntegrityError)
+    async def handle_integrity_error(request: Request, exc: IntegrityError) -> JSONResponse:
+        logger.warning(
+            "数据库约束冲突 request_id=%s path=%s", _request_id(request), request.url.path
+        )
+        return _json_error(
+            request,
+            409,
+            ErrorCode.CONFLICT,
+            _DEFAULT_MESSAGES[ErrorCode.CONFLICT],
         )

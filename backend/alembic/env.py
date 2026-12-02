@@ -18,6 +18,7 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(_BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(_BACKEND_ROOT))
 
+from app import models as _models  # noqa: E402,F401
 from app.config import get_settings  # noqa: E402
 from app.db import Base  # noqa: E402
 

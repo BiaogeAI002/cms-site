@@ -12,7 +12,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
+from app import models as _models  # noqa: F401
 from app.api import health
+from app.api.auth import login_router
+from app.api.router import management_router
 from app.config import Settings, get_settings
 from app.errors import RequestIDMiddleware, register_exception_handlers
 
@@ -57,6 +60,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(health.router)
+    app.include_router(login_router)
+    app.include_router(management_router)
     return app
 
 
