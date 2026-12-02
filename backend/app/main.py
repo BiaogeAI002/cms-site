@@ -61,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "X-CSRF-Token",
                 "X-Request-ID",
                 "Idempotency-Key",
+                "X-Preview-Token",
             ],
             expose_headers=["X-Request-ID"],
         )

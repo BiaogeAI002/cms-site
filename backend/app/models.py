@@ -102,12 +102,21 @@ class Site(Base):
     seo_defaults: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     organization: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    home_page_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
 
-    __table_args__ = (CheckConstraint("revision >= 1", name="site_revision_positive"),)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["id", "home_page_id"],
+            ["pages.site_id", "pages.id"],
+            name="fk_sites_home_page",
+            use_alter=True,
+        ),
+        CheckConstraint("revision >= 1", name="site_revision_positive"),
+    )
 
 
 class SiteMembership(Base):

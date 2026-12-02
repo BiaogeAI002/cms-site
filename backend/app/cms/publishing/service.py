@@ -143,6 +143,25 @@ def _site_snapshot(db: Session, site_id: uuid.UUID) -> dict[str, Any]:
         )
         .order_by(Redirect.from_path)
     ).all()
+    content_paths = set(
+        db.scalars(select(ContentPath.path).where(ContentPath.site_id == site_id)).all()
+    )
+    channel_paths = {channel.path for channel in channels}
+    public_paths = content_paths | channel_paths
+    redirect_from_paths = {redirect.from_path for redirect in redirects}
+    for redirect in redirects:
+        if redirect.from_path in public_paths or redirect.to_path in redirect_from_paths:
+            raise ApiError(
+                409,
+                ErrorCode.CONFLICT,
+                details={"reason": "REDIRECT_PATH_INVALID"},
+            )
+        if redirect.to_path not in public_paths:
+            raise ApiError(
+                409,
+                ErrorCode.CONFLICT,
+                details={"reason": "REDIRECT_TARGET_INVALID"},
+            )
     return {
         "id": str(site.id),
         "name": site.name,

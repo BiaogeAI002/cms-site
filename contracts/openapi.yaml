@@ -431,6 +431,9 @@ components:
           $ref: '#/components/schemas/SeoDefaults'
         organization:
           $ref: '#/components/schemas/OrganizationJsonLd'
+        home_page_id:
+          $ref: '#/components/schemas/Id'
+          nullable: true
         updated_at:
           $ref: '#/components/schemas/Timestamp'
         revision:
@@ -457,6 +460,9 @@ components:
           $ref: '#/components/schemas/SeoDefaults'
         organization:
           $ref: '#/components/schemas/OrganizationJsonLd'
+        home_page_id:
+          $ref: '#/components/schemas/Id'
+          nullable: true
         revision:
           type: integer
           minimum: 1
@@ -3251,6 +3257,27 @@ paths:
         default:
           $ref: '#/components/responses/Error'
 
+  /public/v1/home:
+    get:
+      tags: [public]
+      operationId: getPublicHomePage
+      summary: 获取公开首页
+      description: 返回当前 active 发布快照中 path 为根路径 `/` 的页面。
+      x-trace-id: API-063
+      x-required-permission: public
+      security: []
+      responses:
+        '200':
+          description: 公开首页。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicPage'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+
   /public/v1/articles:
     get:
       tags: [public]
@@ -3264,9 +3291,9 @@ paths:
         - name: channel
           in: query
           required: false
-          description: 频道 slug。
+          description: 频道 path；用于区分不同父频道下的同名 slug。
           schema:
-            $ref: '#/components/schemas/Slug'
+            $ref: '#/components/schemas/Path'
         - name: tag
           in: query
           required: false

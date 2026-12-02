@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     preview_token_ttl_seconds: int = 30 * 60
     preview_rate_limit: int = 60
     preview_rate_window_seconds: int = 60
+    public_rate_limit: int = 120
+    public_rate_window_seconds: int = 60
+    public_cache_ttl_seconds: int = 5
+    trust_proxy_headers: bool = False
     upload_max_bytes: int = 10 * 1024 * 1024
     json_max_bytes: int = 1024 * 1024
     multipart_overhead_bytes: int = 1024 * 1024

@@ -454,6 +454,8 @@ sequenceDiagram
 | `CMS_OUTBOX_BACKOFF_SECONDS` | `30,120,600,1800,7200` | 退避序列（秒），带抖动；与 3.5 的重试策略一致。 |
 | `CMS_ACTIVATION_PENDING_SLA_SECONDS` | `300` | `activation_state='pending'` 超过该时长告警并升级人工。 |
 
+公开读取限流与 5 秒缓存是进程内实现。生产若运行多个 API worker，M5 安全验收前必须切换到 Redis/数据库共享限流与缓存，或在网关/CDN 实施等价边缘限流；只有 API 位于可信反向代理之后时才设置 `CMS_TRUST_PROXY_HEADERS=true`，由代理覆盖客户端伪造的 `X-Forwarded-For`。预览访问审计同样列为 M5 必修。
+
 ### 4.4 密钥管理
 
 1. **来源**：生产密钥放在 systemd `EnvironmentFile`（`/etc/cms/cms.env`，`root:cms 0640`）、容器 secret 或云密钥管理服务；不要写进镜像、仓库、CI 日志或发布产物。

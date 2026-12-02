@@ -555,6 +555,7 @@
         "API-050",
         "API-051",
         "API-052",
+        "API-063",
         "API-053",
         "API-054"
       ],
@@ -1230,6 +1231,7 @@
         "API-050",
         "API-051",
         "API-052",
+        "API-063",
         "API-053",
         "API-054"
       ]
@@ -2175,6 +2177,19 @@
       "acceptance": [
         "AC-013"
       ]
+    },
+    {
+      "id": "API-063",
+      "operation_id": "getPublicHomePage",
+      "method": "GET",
+      "path": "/public/v1/home",
+      "permission": "public",
+      "components": [
+        "CMP-019"
+      ],
+      "acceptance": [
+        "AC-032"
+      ]
     }
   ],
   "acceptance_criteria": [
@@ -2428,7 +2443,8 @@
       "feature": "F-011",
       "priority": "P1",
       "verification": "集成：sitemap 仅含 published 内容；robots 含 Sitemap 行并 Disallow /api/、/preview/、/admin/；lastmod 与 changefreq/priority 使用默认规则。",
-      "test_status": "covered",
+      "test_status": "pending_milestone",
+      "pending_milestone": "M4",
       "tests": [
         "backend/tests/test_public.py::test_public_reads_only_active_release_and_sets_security_headers"
       ]
@@ -2582,8 +2598,10 @@
       "feature": "F-012",
       "priority": "P1",
       "verification": "公开端对 draft/pending_review/approved/offline 内容统一 404，错误不泄露标题或正文；只有当前线上快照中 published 的内容可按 slug 读取。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_public.py::test_public_reads_only_active_release_and_sets_security_headers"
+      ]
     },
     {
       "id": "AC-033",
