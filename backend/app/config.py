@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     multipart_overhead_bytes: int = 1024 * 1024
     media_root: Path = Path("media")
     media_base_url: str = "http://localhost/media"
+    release_root: Path = Path("releases")
+    preview_base_url: str = "http://localhost/preview"
+    release_lease_seconds: int = 240
     login_rate_limit: int = 5
     login_rate_window_seconds: int = 60
     login_ip_rate_limit: int = 20
@@ -86,6 +89,8 @@ class Settings(BaseSettings):
             raise ValueError("CMS_ALLOWED_ORIGINS 不允许 *：allow_credentials 与通配源不能同时使用")
         if self.is_production and not self.media_base_url.startswith("https://"):
             raise ValueError("生产环境 CMS_MEDIA_BASE_URL 必须使用 https://")
+        if self.is_production and not self.preview_base_url.startswith("https://"):
+            raise ValueError("生产环境 CMS_PREVIEW_BASE_URL 必须使用 https://")
         return self
 
 

@@ -244,6 +244,11 @@ class Page(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
     owner_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    last_submitted_by: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    last_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    approved_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
     published_revision: Mapped[int | None] = mapped_column(BigInteger)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -260,6 +265,16 @@ class Page(Base):
             name="fk_pages_owner",
         ),
         ForeignKeyConstraint(
+            ["site_id", "last_submitted_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_pages_last_submitter",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "approved_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_pages_approver",
+        ),
+        ForeignKeyConstraint(
             ["site_id", "current_revision_id"],
             ["page_revisions.site_id", "page_revisions.id"],
             name="fk_pages_current_revision",
@@ -269,6 +284,12 @@ class Page(Base):
             ["site_id", "published_revision_id"],
             ["page_revisions.site_id", "page_revisions.id"],
             name="fk_pages_published_revision",
+            use_alter=True,
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "approved_revision_id"],
+            ["page_revisions.site_id", "page_revisions.id"],
+            name="fk_pages_approved_revision",
             use_alter=True,
         ),
         CheckConstraint(
@@ -331,6 +352,11 @@ class Article(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
     author_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    last_submitted_by: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    last_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    approved_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
     published_revision: Mapped[int | None] = mapped_column(BigInteger)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -347,6 +373,16 @@ class Article(Base):
             name="fk_articles_author",
         ),
         ForeignKeyConstraint(
+            ["site_id", "last_submitted_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_articles_last_submitter",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "approved_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_articles_approver",
+        ),
+        ForeignKeyConstraint(
             ["site_id", "current_revision_id"],
             ["article_revisions.site_id", "article_revisions.id"],
             name="fk_articles_current_revision",
@@ -356,6 +392,12 @@ class Article(Base):
             ["site_id", "published_revision_id"],
             ["article_revisions.site_id", "article_revisions.id"],
             name="fk_articles_published_revision",
+            use_alter=True,
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "approved_revision_id"],
+            ["article_revisions.site_id", "article_revisions.id"],
+            name="fk_articles_approved_revision",
             use_alter=True,
         ),
         CheckConstraint(
@@ -597,4 +639,296 @@ class AuditLog(Base):
         ),
         Index("ix_audit_time", "site_id", "occurred_at", "id"),
         Index("ix_audit_resource", "site_id", "resource_type", "resource_id", "occurred_at"),
+    )
+
+
+class Release(Base):
+    """一次内容发布或回滚的不可变快照记录。"""
+
+    __tablename__ = "releases"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    trigger: Mapped[str] = mapped_column("trigger_type", String(16), nullable=False)
+    target_release_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    base_slot_version: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(500))
+    item_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    snapshot_manifest: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    snapshot_hash: Mapped[bytes | None] = mapped_column(BinaryHash())
+    artifact_root: Mapped[str | None] = mapped_column(String(255))
+    activation_state: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    created_by: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(String(2000))
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "created_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_releases_creator",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "target_release_id"],
+            ["releases.site_id", "releases.id"],
+            name="fk_releases_target",
+        ),
+        CheckConstraint(
+            "status IN ('queued','running','succeeded','failed')",
+            name="release_status_valid",
+        ),
+        CheckConstraint(
+            "trigger_type IN ('manual','rollback','unpublish')",
+            name="release_trigger_valid",
+        ),
+        CheckConstraint(
+            "activation_state IN ('pending','active','failed','unknown')",
+            name="release_activation_valid",
+        ),
+        CheckConstraint("base_slot_version >= 1", name="release_slot_version_valid"),
+        CheckConstraint("item_count >= 0", name="release_item_count_valid"),
+        CheckConstraint("version >= 1", name="release_version_valid"),
+        Index("ix_releases_created", "site_id", "created_at", "id"),
+        Index("ix_releases_status", "site_id", "status", "created_at"),
+    )
+
+
+class ReleaseItem(Base):
+    """发布批次中冻结的内容修订和公开快照。"""
+
+    __tablename__ = "release_items"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    release_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    resource_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    revision_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    revision_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    path: Mapped[str] = mapped_column(String(255), nullable=False)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    content_hash: Mapped[bytes] = mapped_column(BinaryHash(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "release_id"],
+            ["releases.site_id", "releases.id"],
+            name="fk_release_items_release",
+        ),
+        UniqueConstraint(
+            "site_id",
+            "release_id",
+            "resource_type",
+            "resource_id",
+            name="uq_release_items_resource",
+        ),
+        UniqueConstraint("site_id", "release_id", "path", name="uq_release_items_path"),
+        CheckConstraint(
+            "resource_type IN ('page','article')",
+            name="release_item_type_valid",
+        ),
+        CheckConstraint("revision_number >= 1", name="release_item_revision_valid"),
+    )
+
+
+class ReleaseArtifact(Base):
+    """发布批次构建出的静态文件。"""
+
+    __tablename__ = "release_artifacts"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    release_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    artifact_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    url_path: Mapped[str] = mapped_column(String(255), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    sha256: Mapped[bytes] = mapped_column(BinaryHash(), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "release_id"],
+            ["releases.site_id", "releases.id"],
+            name="fk_release_artifacts_release",
+        ),
+        UniqueConstraint(
+            "site_id",
+            "release_id",
+            "storage_key",
+            name="uq_release_artifacts_storage_key",
+        ),
+        CheckConstraint("size_bytes >= 0", name="release_artifact_size_valid"),
+        Index("ix_release_artifacts_type", "site_id", "release_id", "artifact_type"),
+    )
+
+
+class PublishSlot(Base):
+    """线上发布指针；通过 version CAS 激活发布。"""
+
+    __tablename__ = "publish_slots"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    slot_key: Mapped[str] = mapped_column(String(32), nullable=False, default="default")
+    current_release_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint("site_id", "slot_key", name="uq_publish_slots_site_key"),
+        ForeignKeyConstraint(
+            ["site_id", "current_release_id"],
+            ["releases.site_id", "releases.id"],
+            name="fk_publish_slots_release",
+            use_alter=True,
+        ),
+        CheckConstraint("version >= 1", name="publish_slot_version_valid"),
+    )
+
+
+class PreviewToken(Base):
+    """短期签名预览令牌，仅保存摘要。"""
+
+    __tablename__ = "preview_tokens"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    resource_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    resource_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    resource_revision_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    revision_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    token_hash: Mapped[bytes] = mapped_column(BinaryHash(), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "created_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_preview_tokens_creator",
+        ),
+        CheckConstraint(
+            "resource_type IN ('page','article')",
+            name="preview_token_type_valid",
+        ),
+        CheckConstraint("revision_number >= 1", name="preview_token_revision_valid"),
+        Index(
+            "ix_preview_tokens_resource",
+            "site_id",
+            "resource_type",
+            "resource_id",
+            "expires_at",
+        ),
+    )
+
+
+class IdempotencyKey(Base):
+    """发布与回滚命令的 24 小时幂等记录。"""
+
+    __tablename__ = "idempotency_keys"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    actor_membership_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    operation: Mapped[str] = mapped_column(String(64), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_hash: Mapped[bytes] = mapped_column(BinaryHash(), nullable=False)
+    resource_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    response_status: Mapped[int] = mapped_column(Integer, nullable=False, default=202)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "actor_membership_id"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_idempotency_actor",
+        ),
+        UniqueConstraint(
+            "site_id",
+            "actor_membership_id",
+            "operation",
+            "idempotency_key",
+            name="uq_idempotency_command",
+        ),
+    )
+
+
+class OutboxEvent(Base):
+    """与业务事务同提交的发布任务事件。"""
+
+    __tablename__ = "outbox_events"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    aggregate_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    aggregate_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("site_id", "dedupe_key", name="uq_outbox_dedupe"),
+        CheckConstraint(
+            "status IN ('pending','claimed','published','failed')",
+            name="outbox_status_valid",
+        ),
+        Index("ix_outbox_claim", "site_id", "status", "available_at", "id"),
+    )
+
+
+class JobRun(Base):
+    """带租约代际的发布 Worker 任务。"""
+
+    __tablename__ = "job_runs"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    resource_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    expected_resource_version: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    lease_owner: Mapped[str | None] = mapped_column(String(128))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "site_id",
+            "kind",
+            "idempotency_key",
+            name="uq_job_runs_idempotency",
+        ),
+        CheckConstraint(
+            "status IN ('pending','running','succeeded','failed','cancelled')",
+            name="job_run_status_valid",
+        ),
+        CheckConstraint("attempt >= 0", name="job_run_attempt_valid"),
+        CheckConstraint("lease_generation >= 0", name="job_run_generation_valid"),
+        Index("ix_job_runs_claim", "site_id", "kind", "status", "created_at", "id"),
+        Index("ix_job_runs_lease", "site_id", "status", "lease_until"),
     )

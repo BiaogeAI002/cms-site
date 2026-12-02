@@ -2315,9 +2315,22 @@
       "title": "内容状态流转合法性与审核隔离",
       "feature": "F-008",
       "priority": "P1",
-      "verification": "状态机参数化测试：遍历合法/非法迁移；作者审批自己的内容 403；撤回待审通过 API-059/060 完成且作者只能撤回本人内容；审核意见写入审计记录。",
-      "test_status": "planned",
-      "tests": []
+      "verification": "参数化合法动作矩阵覆盖 page/article 提交、通过、驳回、撤回及审计 from/to_state；关键非法迁移与创建者/最后编辑者/最后提交者自审返回 403；撤回只允许本人内容。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_review_workflow.py::test_page_review_end_to_end_publishes_approved_revision",
+        "backend/tests/test_review_workflow.py::test_review_four_eyes_reject_and_withdraw",
+        "backend/tests/test_review_workflow.py::test_article_review_preview_revocation_and_unpublish",
+        "backend/tests/test_review_workflow.py::test_last_editor_cannot_approve_page_or_article",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[page-submit-review-draft-pending_review-page.submitted_review]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[page-approve-pending_review-approved-page.approved]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[page-reject-pending_review-draft-page.rejected]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[page-withdraw-pending_review-draft-page.withdrawn]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-submit-review-draft-pending_review-article.submitted_review]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-approve-pending_review-approved-article.approved]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-reject-pending_review-draft-article.rejected]",
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-withdraw-pending_review-draft-article.withdrawn]"
+      ]
     },
     {
       "id": "AC-013",
@@ -2325,8 +2338,12 @@
       "feature": "F-009",
       "priority": "P1",
       "verification": "集成：有效令牌仅访问对应资源；过期/篡改令牌 401/403；预览响应 noindex 且 sitemap 不包含。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_publishing.py::test_page_preview_is_hashed_isolated_noindex_and_revoked_on_edit",
+        "backend/tests/test_publishing.py::test_preview_expiry_and_cross_site_signature_are_rejected",
+        "backend/tests/test_publishing.py::test_article_preview_renders_current_revision"
+      ]
     },
     {
       "id": "AC-014",
@@ -2334,26 +2351,39 @@
       "feature": "F-010",
       "priority": "P0",
       "verification": "集成：创建发布返回 202 且同事务存在 outbox 任务；Idempotency-Key 必填，24 小时内同键重复提交返回同一 release id 与原 HTTP 状态。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_publishing.py::test_release_create_is_atomic_and_idempotent",
+        "backend/tests/test_publishing.py::test_release_idempotency_key_expires_after_twenty_four_hours"
+      ]
     },
     {
       "id": "AC-015",
       "title": "发布失败隔离与 Worker 租约幂等",
       "feature": "F-010",
       "priority": "P0",
-      "verification": "故障注入：构建失败后线上版本与产物校验和不变；租约过期后另一 Worker 接管且产物只生成一次；failed 批次可通过 API-061 重试为 queued。",
-      "test_status": "planned",
-      "tests": []
+      "verification": "M3 故障注入覆盖构建失败、内存 CAS、租约恢复、重试与 pending/unknown 对账；真实 MySQL 双 Worker 竞争在 mysql-migrations job 执行。完整公开端验收留待 M4。",
+      "test_status": "pending_milestone",
+      "pending_milestone": "M4",
+      "tests": [
+        "backend/tests/test_publishing.py::test_release_worker_activates_once_and_switches_current_pointer",
+        "backend/tests/test_publishing.py::test_release_worker_failure_preserves_online_release",
+        "backend/tests/test_publishing.py::test_concurrent_release_loses_slot_cas_without_replacing_current",
+        "backend/tests/test_publishing.py::test_expired_worker_lease_is_recovered_for_a_new_generation",
+        "backend/tests/test_publishing.py::test_failed_release_can_be_retried_with_a_new_job_generation"
+      ]
     },
     {
       "id": "AC-016",
       "title": "下线后公开不可见且快照保留",
       "feature": "F-010",
       "priority": "P1",
-      "verification": "集成：下线后公开页面/文章 404、sitemap 不含；历史快照仍存在且可回滚恢复。",
-      "test_status": "planned",
-      "tests": []
+      "verification": "M3 集成：下线生成新批次，Worker 激活后的 sitemap 不含目标路径且历史快照保留；公开路由 404 属 M4。",
+      "test_status": "pending_milestone",
+      "pending_milestone": "M4",
+      "tests": [
+        "backend/tests/test_publishing.py::test_unpublish_queues_release_with_frozen_item_manifest"
+      ]
     },
     {
       "id": "AC-017",
@@ -2361,8 +2391,11 @@
       "feature": "F-010",
       "priority": "P1",
       "verification": "集成：回滚生成 trigger=rollback 的新批次，线上产物校验和与目标快照一致；回滚必须携带 Idempotency-Key，24 小时内同键不重复创建批次。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_publishing.py::test_rollback_restores_target_snapshot_and_marks_extra_content_offline",
+        "backend/tests/test_publishing.py::test_release_list_get_and_rollback_target_validation"
+      ]
     },
     {
       "id": "AC-018",

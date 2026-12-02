@@ -582,6 +582,10 @@ WHERE site_id = :site_id
 7. 下线：创建 `trigger='unpublish'` 的新批次；构建一份不含目标路径的新快照并走同一 CAS。历史批次和产物保留。
 8. 回滚：目标批次必须 `succeeded`；创建新批次，复制或引用目标 `release_items`/artifacts，经新的 CAS 激活，不改写任何历史批次。
 
+回滚允许恢复 `offline` 内容，但不会隐式恢复软删除资源；目标批次含已删除页面/文章时拒绝创建回滚批次，已排队回滚在激活前也会复查并失败。
+
+下线会推进 `publish_slots.version` 形成失效屏障；删除不推进该屏障，以保留已排队 unpublish 的激活能力。普通发布在 stage 与 confirm 两处按 `release_items` 行锁复查资源未删除且非 `offline`，复查失败时批次直接失败，不切换线上指针。
+
 发布失败、租约丢失或外部结果不确定时不得直接重发可能已发生的非幂等动作；Worker 必须先查询已写入的唯一目录/指针状态，再决定接续或失败。
 
 ### 7.6 `redirects`
@@ -606,13 +610,15 @@ WHERE site_id = :site_id
 | `site_id`/`id` | `BINARY(16)` | 复合主键 |
 | `resource_type` | `VARCHAR(16)` | `page/article` |
 | `resource_id` | `BINARY(16)` | 草稿资源 |
+| `resource_revision_id` | `BINARY(16)` | 创建预览时冻结的页面/文章修订 |
+| `revision_number` | `BIGINT UNSIGNED` | 与冻结修订号一致 |
 | `token_hash` | `BINARY(32)` | HMAC/令牌摘要；不存明文 |
 | `expires_at` | `DATETIME(6)` | 默认 30 分钟 |
-| `revoked_at` | `DATETIME(6) NULL` | 下线、删除或主动撤销 |
+| `revoked_at` | `DATETIME(6) NULL` | 编辑新修订、下线、删除或主动撤销 |
 | `created_by` | `BINARY(16)` | 同站点成员 |
 | `created_at` | `DATETIME(6)` | UTC |
 
-约束：`UNIQUE (token_hash)`；`INDEX (site_id, resource_type, resource_id, expires_at)`。预览读取始终为 `noindex,nofollow`，且不进 sitemap。
+约束：`UNIQUE (token_hash)`；`CHECK revision_number >= 1`；`INDEX (site_id, resource_type, resource_id, expires_at)`。令牌绑定 `resource_revision_id`，读取始终为该冻结修订并输出 `noindex,nofollow`，且不进 sitemap。
 
 ### 7.8 `idempotency_keys`
 
@@ -809,14 +815,8 @@ CREATE TABLE content_path_registry (
 | revision | 里程碑 | 内容 | 依赖 |
 | --- | --- | --- | --- |
 | `0001_baseline` | M0 | 空基线、Alembic 版本表 | PR #1 |
-| `0002_m1_identity_site` | M1 | `users`, `sites`, `site_memberships`, `sessions` | `0001` |
-| `0003_m1_content_structure` | M1 | `channels`, `tags`, `content_path_registry`, `site_navigation_revisions` | `0002` |
-| `0004_m1_pages_composition` | M1 | `pages`, `page_revisions` | `0003` |
-| `0005_m1_media` | M1/M2 | `media`, `media_references` | `0002`, `0004` |
-| `0006_m1_articles` | M1 | `articles`, `article_revisions`, `article_revision_tags` | `0003`, `0005` |
-| `0007_m2_publishing_async` | M2/M3 | `releases`, `release_items`, `release_artifacts`, `publish_slots`, `outbox_events`, `job_runs` | `0006` |
-| `0008_m2_publishing_controls` | M2/M3 | `redirects`, `preview_tokens`, `idempotency_keys`, `audit_logs` 及补充索引 | `0007` |
-| `0009_m2_backfill_guards` | M2/M3 | 约束/索引收口、默认数据种子、迁移验证 | `0008` |
+| `0002_m1_identity_content_media` | M1 | 身份、站点、内容、媒体与审计表 | `0001` |
+| `0003_m3_publishing` | M3 | 审核修订指针、发布、预览、幂等、outbox/job_runs、默认 `publish_slots` 种子 | `0002` |
 
 迁移原则：
 

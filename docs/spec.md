@@ -295,6 +295,15 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 - 动态区块只返回 `data_requirement`（source/collection/limit/params）元数据；数据由前端 `BlockDataResolver` 批量解析，后端不注入取数结果。
 - 公开端返回解析后的区块数据，媒体引用转换为最终 URL，渲染层不得执行 config 中的任意脚本。
 
+### 6.5 M3 与 M4 渲染边界
+
+- M3 Worker 的 `redirects.json` 当前为空占位；301 来源接入随 M4 SEO 发布链路完成。
+- M3 sitemap 输出 `loc` 与 `lastmod`；`changefreq`、`priority` 的站点默认规则随 M4 SEO 完成。
+- M3 `list` 区块输出标题与空态；文章条目数据由 M4 公开渲染层的 `BlockDataResolver` 注入。
+- `rich_text` 的列表项在 M3 已输出为合法 `<ul><li>…</li></ul>` 结构。
+- 预览 HTTP 公开消费入口、`no-store/no-referrer` 响应头、访问限流、日志脱敏和 Header 传 token 随 M4 公开端落地。
+- M4 安全收口还包括预览/发布限流、预览访问审计、`ReleaseView.error` 对外脱敏、manifest 最小化脱敏、Worker 逐站点凭据隔离、临时/过期产物清理、SSG CSP 与安全响应头、Worker 降权运行。
+
 ## 7. 工作流与状态机
 
 ### 7.1 SM-001 内容状态机（页面 / 文章）
@@ -331,6 +340,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 - 任何人不得审核自己创建或最后提交的内容（四眼原则），违反返回 403。
 - 已发布内容被编辑后状态回到 `draft`，但线上快照继续服务旧版本，直到新批次发布成功。
 - 下线只改变内容状态并触发一次移除发布；历史快照不删除，回滚可恢复。
+- 下线推进 publish slot version，使既有排队普通发布失效；删除不推进屏障以避免破坏已排队 unpublish，但 Worker stage/confirm 都会复查 ReleaseItem 对应资源未删除且非 offline（rollback 仅允许恢复 offline）。
 - 已发布（`published_revision` 非空）的内容不能硬删除，必须先下线。
 - 每次状态迁移写入审计记录：操作者、动作、前后状态、意见、request_id、时间。
 
@@ -390,6 +400,8 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 下线：`POST /pages/{id}/unpublish` 或 `POST /articles/{id}/unpublish` 把内容置为 `offline`，并在同事务写入 `trigger=unpublish` 的发布批次；Worker 从线上产物移除对应路径，sitemap 同步移除。
 
 回滚：`POST /api/v1/publishing/rollback` 指定一个 `succeeded` 批次。服务端创建 `trigger=rollback` 的新批次，产物直接复用目标快照并原子切换指针，不重新构建内容。回滚后各内容的 `published_revision` 更新为目标快照中的值。
+
+软删除内容不会被回滚隐式恢复：目标批次包含已删除页面/文章时返回 409 `TARGET_RELEASE_HAS_DELETED_CONTENT`；仅 `offline` 内容可通过回滚恢复。已排队回滚在激活前也会复查资源删除状态，失败时不得复活内容。
 
 ## 8. SEO 规范
 
@@ -708,12 +720,12 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | AC-009 | P1 | 频道最多两级、无循环、移动校验 | 集成测试 | 计划 M1 |
 | AC-010 | P1 | slug 格式、保留字、全站唯一与 301 | 集成测试 | 计划 M1 |
 | AC-011 | P1 | 所有可并发修改资源使用 revision，过期返回 409 | 契约测试 + 集成测试 | 计划 M2 |
-| AC-012 | P1 | 状态机合法/非法迁移、作者不能自审、撤回待审有端点 | 参数化测试 | 计划 M2 |
-| AC-013 | P1 | 预览令牌授权、过期、noindex、不进 sitemap | 集成测试 | 计划 M3 |
-| AC-014 | P0 | 发布事务写 outbox；必填幂等键 24 小时内复用批次 | 集成测试 | 计划 M3 |
-| AC-015 | P0 | 发布失败不破坏线上；租约接管幂等；失败批次可重试 | 故障注入 | 计划 M3 |
-| AC-016 | P1 | 下线后公开 404、sitemap 移除、快照保留 | 集成测试 | 计划 M3 |
-| AC-017 | P1 | 回滚生成新批次且线上与目标快照一致；必填幂等键防重复回滚 | 集成测试 | 计划 M3 |
+| AC-012 | P1 | 状态机合法/非法迁移、作者不能自审、撤回待审有端点 | 参数化测试 | 已覆盖（M3） |
+| AC-013 | P1 | 预览令牌授权、过期、noindex、不进 sitemap | 集成测试 | 已覆盖（M3） |
+| AC-014 | P0 | 发布事务写 outbox；必填幂等键 24 小时内复用批次 | 集成测试 | 已覆盖（M3） |
+| AC-015 | P0 | 发布失败不破坏线上；租约接管幂等；失败批次可重试 | 故障注入 | M3 已有真实 MySQL 并发门禁，完整 E2E 待 M4 |
+| AC-016 | P1 | 下线后公开 404、sitemap 移除、快照保留 | 集成测试 | M3 完成快照/sitemap，公开 404 待 M4 |
+| AC-017 | P1 | 回滚生成新批次且线上与目标快照一致；必填幂等键防重复回滚 | 集成测试 | 已覆盖（M3） |
 | AC-018 | P1 | SEO 回退、70/300 截断、canonical 绝对地址与 noindex | 快照测试 | 计划 M3 |
 | AC-019 | P1 | sitemap 仅含已发布内容；robots 行与 Disallow 规则正确 | 集成测试 | 计划 M3 |
 | AC-020 | P1 | slug/频道/标签变更生成 301 且无链式跳转 | 集成测试 | 计划 M3 |

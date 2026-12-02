@@ -57,12 +57,12 @@
 
 ### 1.4 M4 上线阻断项（本轮文档 PR 未实施）
 
-以下事项不能只靠上线检查表补偿；本 PR 仅修改文档，未实施代码或数据库授权改动。未实施清单保留 **B-01（启动硬校验代码）、B-02（spec/data-model 同步与故障注入）、B-04（DB 授权）、B-05（可用性签收）**。B-03 已由 PR #7 落地并移出清单。
+以下事项不能只靠上线检查表补偿。未实施清单保留 **B-01（启动硬校验代码）、B-04（DB 授权）、B-05（可用性签收）**；B-03 已由 PR #7 落地，B-02 的 Worker 两阶段激活与 unknown 核对由 M3 PR #24 实施并接受 QA 验证。
 
 | 编号 | 阻断项 | 验收标准 | 责任落点 |
 | --- | --- | --- | --- |
 | B-01 | 生产数据库默认凭据启动拒绝（AC-SEC-23 第 4 条） | `CMS_ENV=prod` 且 `CMS_DATABASE_URL` 使用默认凭据对（user=`cms` 且 password=`cms`，含完整默认 URL `cms:cms@127.0.0.1:3306/cms`）时，`Settings` 抛错、进程非零退出；pytest 覆盖默认 pair 换主机/库名仍拒绝、仅用户名相同但强密码通过、仅库名相同但不同主机通过、自定义生产 URL 通过、非生产默认 URL 通过 | `backend/app/config.py`、`backend/tests/test_config.py`（本轮未改，实现要求见 4.2） |
-| B-02 | 发布激活协议统一与故障注入 | 按 3.1 的“数据库 CAS → 指针同步 → active 确认”实现；`/public/v1/*` 只暴露 `activation_state='active'` 快照；pending/unknown 有修复 SLA 与告警；故障注入覆盖指针同步失败、active 更新失败、租约丢失、并发激活 | M3 Worker/公开端；同步修订 spec 7.6 与 data-model 7.5（本轮未改） |
+| B-02 | 发布激活协议统一与故障注入 | 按 3.1 的“数据库 CAS → 指针同步 → active 确认”实现；`/public/v1/*` 只暴露 `activation_state='active'` 快照；pending/unknown 有修复 SLA 与告警；故障注入覆盖指针同步失败、active 更新失败、租约丢失、并发激活 | M3 Worker 由 PR #24 实施；公开端 active 过滤归 M4 |
 | B-04 | 审计只追加权限 | 按 4.4 的授权模型落地；应用账号对审计表无 UPDATE/DELETE；清理任务独立账号；权限审查与测试留证 | DBA/迁移与安全测试（本轮未改） |
 | B-05 | 单机可用性偏差签收 | 产品/运维书面接受 2.2 的 MVP 单机目标，并写入 spec M4 退出条件；未签收不得上线 | 产品/运维（本轮未改） |
 
@@ -344,7 +344,7 @@ sequenceDiagram
 ### 3.5 Worker 运行与租约细节
 
 - **领取**：单事务内 `SELECT ... FOR UPDATE SKIP LOCKED` 选可领取的 outbox 行，更新为 `claimed`，同时写/更新 `job_runs`。`idempotency_key` 由 `release_id + kind` 等业务键生成，唯一约束防重复。
-- **续租**：建议租约 60 s、每 1/3 租期（约 20 s）续租一次（D-08 中 `CMS_WORKER_LEASE_SECONDS`）；构建耗时超过租约时必须续租，否则其他 Worker 会接管。
+- **租约与超时**：M3 默认租约 240 s，为 500 页构建 120 s SLA 的两倍；超过 240 s 的异常构建由过期恢复逻辑接管并重跑，续租心跳在 M4 根据实际构建分布评估。
 - **写回保护**：所有业务写回同时校验 `lease_generation`、`status='running'`、`expected_resource_version`；任一不匹配就放弃写回并记录日志，不能覆盖新执行。
 - **优雅退出**：收到 SIGTERM 后停止领取新任务，尽量在租约内完成当前批次；超时则释放租约退出，由其他 Worker 接管。不要强行把 `running` 改成 `succeeded`。
 - **核对任务**：定期处理过期租约、`activation_state=unknown`、长期 `pending` 的 outbox、孤立临时目录与超保留期产物；核对逻辑必须幂等。
@@ -445,7 +445,7 @@ sequenceDiagram
 | `CMS_RELEASES_ROOT` | `/srv/cms/releases` | 不可变发布目录根。 |
 | `CMS_CURRENT_POINTER` | `/srv/cms/current` | 线上快照符号链接/指针。 |
 | `CMS_WORKER_ID` | 主机名 + PID | 写入 `job_runs.lease_owner`，便于定位执行者。 |
-| `CMS_WORKER_LEASE_SECONDS` | `60` | 租约时长；续租间隔取其 1/3。 |
+| `CMS_RELEASE_LEASE_SECONDS` | `240` | Worker 租约时长，至少为 120 s 构建 SLA 的两倍；超时后由恢复任务接管。 |
 | `CMS_WORKER_POLL_INTERVAL_SECONDS` | `5` | 无任务时的轮询间隔。 |
 | `CMS_WORKER_CONCURRENCY` | `1` | 单 Worker 并行构建数；按 CPU/磁盘压测调整。 |
 | `CMS_RELEASE_RETENTION` | `20` | 保留的成功批次数量；当前批次与回滚目标优先。 |
