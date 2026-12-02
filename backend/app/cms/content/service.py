@@ -12,7 +12,7 @@ from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 
 import nh3
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,7 @@ from app.models import (
     MediaReference,
     Page,
     PageRevision,
+    PreviewToken,
     Site,
     SiteMembership,
     SiteNavigation,
@@ -192,6 +193,24 @@ def _pagination(page: int, page_size: int, total: int) -> Pagination:
         page_size=page_size,
         total=total,
         total_pages=(total + page_size - 1) // page_size,
+    )
+
+
+def _revoke_preview_tokens(
+    db: Session,
+    site_id: uuid.UUID,
+    resource_type: str,
+    resource_id: uuid.UUID,
+) -> None:
+    db.execute(
+        update(PreviewToken)
+        .where(
+            PreviewToken.site_id == site_id,
+            PreviewToken.resource_type == resource_type,
+            PreviewToken.resource_id == resource_id,
+            PreviewToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=_now())
     )
 
 
@@ -1033,6 +1052,7 @@ def update_page(
     page.revision = new_revision.revision_number
     page.status = "draft"
     page.updated_at = _now()
+    _revoke_preview_tokens(db, actor.site_id, "page", page.id)
     registry = _set_content_path(db, actor.site_id, "page", page.id, channel, slug)
     _audit(db, actor, request_id, "page.updated", "page", page.id)
     db.commit()
@@ -1085,6 +1105,7 @@ def save_page_blocks(
     page.revision = revision.revision_number
     page.status = "draft"
     page.updated_at = _now()
+    _revoke_preview_tokens(db, actor.site_id, "page", page.id)
     _replace_page_media_refs(db, actor.site_id, revision.id, media_refs)
     _audit(db, actor, request_id, "page.blocks_updated", "page", page.id)
     db.commit()
@@ -1099,6 +1120,7 @@ def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) 
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
     page.deleted_at = _now()
     page.updated_at = _now()
+    _revoke_preview_tokens(db, actor.site_id, "page", page.id)
     _audit(db, actor, request_id, "page.deleted", "page", page.id)
     db.commit()
 
@@ -1519,6 +1541,7 @@ def update_article(
     article.revision = revision.revision_number
     article.status = "draft"
     article.updated_at = _now()
+    _revoke_preview_tokens(db, actor.site_id, "article", article.id)
     _replace_tags(db, actor.site_id, revision.id, tag_ids)
     _replace_article_media_refs(db, actor.site_id, revision.id, cover_id, body)
     registry = _set_content_path(db, actor.site_id, "article", article.id, channel, slug)
@@ -1535,6 +1558,7 @@ def delete_article(db: Session, actor: Actor, article_id: uuid.UUID, request_id:
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
     article.deleted_at = _now()
     article.updated_at = _now()
+    _revoke_preview_tokens(db, actor.site_id, "article", article.id)
     _audit(db, actor, request_id, "article.deleted", "article", article.id)
     db.commit()
 

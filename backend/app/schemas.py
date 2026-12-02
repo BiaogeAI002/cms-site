@@ -391,3 +391,48 @@ class MediaUpdateRequest(StrictModel):
 class MediaList(OutputModel):
     items: list[MediaView]
     pagination: Pagination
+
+
+class PreviewLink(OutputModel):
+    url: str
+    token: str
+    expires_at: datetime
+    resource_type: Literal["page", "article"]
+    resource_id: str
+
+
+ReleaseStatus = Literal["queued", "running", "succeeded", "failed"]
+ReleaseTrigger = Literal["manual", "rollback", "unpublish"]
+
+
+class ReleaseView(OutputModel):
+    id: str
+    site_id: str
+    status: ReleaseStatus
+    trigger: ReleaseTrigger
+    target_release_id: str | None
+    note: str | None
+    item_count: int
+    created_by: UserRef
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    error: str | None
+
+
+class ReleaseCreateRequest(StrictModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+class RollbackRequest(StrictModel):
+    target_release_id: UUID
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ReleaseList(OutputModel):
+    items: list[ReleaseView]
+    pagination: Pagination
+
+
+class WorkflowActionRequest(StrictModel):
+    comment: str | None = Field(default=None, max_length=2000)

@@ -606,13 +606,15 @@ WHERE site_id = :site_id
 | `site_id`/`id` | `BINARY(16)` | 复合主键 |
 | `resource_type` | `VARCHAR(16)` | `page/article` |
 | `resource_id` | `BINARY(16)` | 草稿资源 |
+| `resource_revision_id` | `BINARY(16)` | 创建预览时冻结的页面/文章修订 |
+| `revision_number` | `BIGINT UNSIGNED` | 与冻结修订号一致 |
 | `token_hash` | `BINARY(32)` | HMAC/令牌摘要；不存明文 |
 | `expires_at` | `DATETIME(6)` | 默认 30 分钟 |
-| `revoked_at` | `DATETIME(6) NULL` | 下线、删除或主动撤销 |
+| `revoked_at` | `DATETIME(6) NULL` | 编辑新修订、下线、删除或主动撤销 |
 | `created_by` | `BINARY(16)` | 同站点成员 |
 | `created_at` | `DATETIME(6)` | UTC |
 
-约束：`UNIQUE (token_hash)`；`INDEX (site_id, resource_type, resource_id, expires_at)`。预览读取始终为 `noindex,nofollow`，且不进 sitemap。
+约束：`UNIQUE (token_hash)`；`CHECK revision_number >= 1`；`INDEX (site_id, resource_type, resource_id, expires_at)`。令牌绑定 `resource_revision_id`，读取始终为该冻结修订并输出 `noindex,nofollow`，且不进 sitemap。
 
 ### 7.8 `idempotency_keys`
 

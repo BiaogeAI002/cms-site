@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_session_factory
-from app.models import Site, SiteMembership, SiteNavigation, User
+from app.models import PublishSlot, Site, SiteMembership, SiteNavigation, User
 from app.security.passwords import hash_password
 
 
@@ -46,6 +46,14 @@ def bootstrap_site_admin(
     navigation = db.scalar(select(SiteNavigation).where(SiteNavigation.site_id == site.id))
     if navigation is None:
         db.add(SiteNavigation(site_id=site.id, items=[], revision=1))
+    slot = db.scalar(
+        select(PublishSlot).where(
+            PublishSlot.site_id == site.id,
+            PublishSlot.slot_key == "default",
+        )
+    )
+    if slot is None:
+        db.add(PublishSlot(site_id=site.id, slot_key="default", version=1))
 
     user = db.scalar(select(User).where(User.email == normalized_email))
     if user is None:

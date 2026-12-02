@@ -23,6 +23,7 @@ def test_production_accepts_explicit_secret_key(monkeypatch: pytest.MonkeyPatch)
         secret_key="x" * 48,
         cookie_secure=True,
         media_base_url="https://media.example.test",
+        preview_base_url="https://preview.example.test",
         _env_file=None,  # type: ignore[call-arg]
     )
 
