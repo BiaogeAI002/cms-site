@@ -10,7 +10,8 @@
 #
 # 前置条件：
 #   - http 块已 include /etc/nginx/mime.types;
-#   - /srv/cms/current 指向 /srv/cms/releases/<release_id>；
+#   - /srv/cms/releases/current 指向 /srv/cms/releases/<release_id>；
+#     该路径与 Worker 的 CMS_RELEASE_ROOT/current 一致，是 current 指针的唯一事实来源。
 #   - CMS_PREVIEW_BASE_URL 指向本域 /preview/，由下方 location /preview/ 反代；
 #   - API 仅监听 127.0.0.1 或私网，且只有本 Nginx 能访问；
 #   - 若前面还有 CDN/LB，先按实际可信网段配置 ngx_http_realip_module（见文件末尾）。
@@ -36,7 +37,7 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/www.example.com/privkey.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
 
-    root /srv/cms/current;
+    root /srv/cms/releases/current;
     index index.html;
 
     include /etc/nginx/snippets/cms-security-headers.conf;

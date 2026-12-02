@@ -1,0 +1,118 @@
+# 管理端（admin.example.com）Nginx 示例配置：静态 SPA + 管理 API 反代（AC-SEC-19 / AC-SEC-20）。
+#
+# 本文件是模板：域名、证书路径与管理端发布目录必须按实际部署替换。
+# 管理端安全响应头统一来自 deploy/nginx/admin-security-headers.conf；因为
+# add_header 不继承，server 与每个声明了 add_header 的 location 都要 include 一次。
+# 公开站点、媒体域与 /preview/ 不在此 server：预览只由公开域
+# deploy/nginx/site.conf.example 的 location /preview/ 反代；管理端域名不提供
+# 媒体文件（AC-SEC-14），媒体继续由 media.example.com 提供。
+#
+# 前置条件：
+#   - http 块已 include /etc/nginx/mime.types;
+#   - /srv/cms/admin/current 指向 /srv/cms/admin/<build_id>；
+#   - API 仅监听 127.0.0.1 或私网，且只有本 Nginx 能访问；
+#   - 管理端与 API 同域，CSP connect-src 'self' 成立；若 API 迁到独立域名，
+#     必须同步追加该 origin 并更新 CORS（docs/deployment.md 6.2）。
+#
+# 若最终改为同域 /admin/（D-03），需要同步调整 Vite base 与本文件的 location
+# 前缀；当前模板按独立管理域名编写。
+
+upstream cms_admin_api {
+    server 127.0.0.1:8000;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    server_name admin.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name admin.example.com;
+    server_tokens off;
+
+    ssl_certificate     /etc/letsencrypt/live/admin.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/admin.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    # 管理端每次构建发布到 admin/<build_id>，部署时原子切换 current 符号链接；
+    # Nginx 只读该链接，不原地覆盖 index.html，回滚时切回上一 build。
+    root /srv/cms/admin/current;
+    index index.html;
+
+    include /etc/nginx/snippets/cms-admin-security-headers.conf;
+
+    # 管理 API 的 multipart 上限 12m：略高于应用 11 MiB，让超限请求先进入应用
+    # 并返回统一 PAYLOAD_TOO_LARGE JSON；Nginx 兜底 413 结构见 docs/deployment.md 6.3。
+    client_max_body_size 12m;
+
+    # 管理 API：与页面同源，浏览器直接携带会话 Cookie 与 CSRF 头。
+    # X-Forwarded-For 必须覆盖为 $remote_addr，不能追加客户端可伪造的值；应用只有
+    # 在 CMS_TRUST_PROXY_HEADERS=true 时才读取该头（见 docs/deployment.md 4.6）。
+    location /api/v1/ {
+        include /etc/nginx/snippets/cms-admin-security-headers.conf;
+
+        proxy_pass http://cms_admin_api;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID      $request_id;
+        # 写请求缺少 CSRF 令牌会被应用拒绝；缺少幂等键会在重试时重复执行。
+        proxy_set_header X-CSRF-Token      $http_x_csrf_token;
+        proxy_set_header Idempotency-Key   $http_idempotency_key;
+
+        proxy_connect_timeout 5s;
+        proxy_read_timeout    30s;
+    }
+
+    # 存活探针可走本域；就绪探针 /readyz 尚未实现（docs/deployment.md D-16）。
+    location = /healthz {
+        include /etc/nginx/snippets/cms-admin-security-headers.conf;
+
+        proxy_pass http://cms_admin_api;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID      $request_id;
+
+        proxy_connect_timeout 2s;
+        proxy_read_timeout    5s;
+    }
+
+    # /docs、/redoc 在生产环境由应用返回 404；/openapi.json 应用仍暴露，
+    # 必须由入口显式拒绝公网访问（docs/deployment.md 4.2、6.3）。
+    location = /docs { return 404; }
+    location = /redoc { return 404; }
+    location = /openapi.json { return 404; }
+
+    # 管理端 SPA 路由回退到 index.html；HTML 壳禁止缓存，避免发布后仍引用已删除
+    # 的 chunk。try_files 命中 index.html 后仍在本 location 响应，no-store 对
+    # 所有管理端路由生效。
+    location / {
+        include /etc/nginx/snippets/cms-admin-security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        try_files $uri /index.html;
+    }
+
+    # Vite 产物带内容哈希，文件名变化即失效，可长期不可变缓存。该 location 自行
+    # 声明 add_header，必须重复 include 安全头，否则继承陷阱会让 /assets/ 丢失
+    # HSTS/CSP/nosniff。
+    location /assets/ {
+        include /etc/nginx/snippets/cms-admin-security-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    # 预览只在公开域 /preview/ 提供；管理域显式 404，避免 SPA 回退把预览路径
+    # 当成管理端路由返回 HTML，也避免预览令牌出现在管理端域名。
+    location /preview/ {
+        return 404;
+    }
+}
