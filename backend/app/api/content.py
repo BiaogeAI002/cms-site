@@ -22,6 +22,7 @@ from app.schemas import (
     ChannelView,
     NavigationUpdateRequest,
     NavigationView,
+    PageBlocksUpdateRequest,
     PageCreateRequest,
     PageDetail,
     PageList,
@@ -220,6 +221,21 @@ def update_page(
 ) -> PageDetail:
     actor: Actor = request.state.actor
     return service.update_page(db, actor, page_id, payload, _request_id(request))
+
+
+@router.put(
+    "/pages/{page_id}/blocks",
+    response_model=PageDetail,
+    dependencies=[Depends(require_permission("content.write"))],
+)
+def update_page_blocks(
+    page_id: uuid.UUID,
+    payload: PageBlocksUpdateRequest,
+    db: Db,
+    request: Request,
+) -> PageDetail:
+    actor: Actor = request.state.actor
+    return service.save_page_blocks(db, actor, page_id, payload, _request_id(request))
 
 
 @router.delete(

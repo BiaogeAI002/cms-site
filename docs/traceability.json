@@ -2259,8 +2259,13 @@
       "feature": "F-005",
       "priority": "P1",
       "verification": "单元：未知 type、未知 schema_version、slot 放入不允许类型均 422；合法保存后 revision 递增。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_composition.py::test_save_page_blocks_creates_revision_and_returns_components",
+        "backend/tests/test_composition.py::test_page_blocks_reject_unknown_and_invalid_config",
+        "backend/tests/test_composition.py::test_existing_deprecated_block_slot_rules_and_media_references",
+        "backend/tests/test_composition.py::test_slot_min_max_unique_rules"
+      ]
     },
     {
       "id": "AC-009",
@@ -2299,7 +2304,8 @@
         "backend/tests/test_content.py::test_page_crud_revision_and_shared_slug_namespace",
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update",
         "backend/tests/test_media.py::test_media_upload_update_list_and_delete",
-        "backend/tests/test_content.py::test_title_only_article_update_preserves_tag_order"
+        "backend/tests/test_content.py::test_title_only_article_update_preserves_tag_order",
+        "backend/tests/test_composition.py::test_save_page_blocks_creates_revision_and_returns_components"
       ]
     },
     {

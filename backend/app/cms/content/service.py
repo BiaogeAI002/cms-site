@@ -15,6 +15,7 @@ import nh3
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.cms.composition.validation import validate_page_blocks
 from app.errors import ApiError, ErrorCode
 from app.models import (
     Article,
@@ -50,6 +51,7 @@ from app.schemas import (
     NavigationUpdateRequest,
     NavigationView,
     NavItem,
+    PageBlocksUpdateRequest,
     PageCreateRequest,
     PageDetail,
     PageList,
@@ -704,6 +706,101 @@ def _set_content_path(
     return row
 
 
+def _validate_block_media_and_urls(
+    db: Session,
+    site_id: uuid.UUID,
+    blocks: list[dict[str, Any]],
+) -> set[tuple[uuid.UUID, str]]:
+    references: set[tuple[uuid.UUID, str]] = set()
+
+    def visit(value: Any, path: str) -> None:
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                visit(item, f"{path}.{index}")
+            return
+        if not isinstance(value, dict):
+            return
+
+        for key, item in value.items():
+            item_path = f"{path}.{key}" if path else key
+            if key.endswith("_media_id") and isinstance(item, str) and item:
+                media_id = _parse_uuid(item)
+                media = db.scalar(
+                    select(Media).where(
+                        Media.site_id == site_id,
+                        Media.id == media_id,
+                        Media.status == "ready",
+                        Media.deleted_at.is_(None),
+                    )
+                )
+                if media is None:
+                    raise ApiError(
+                        422,
+                        ErrorCode.VALIDATION_ERROR,
+                        details={"field": "blocks", "reason": "BLOCK_MEDIA_NOT_FOUND"},
+                    )
+                references.add((media.id, item_path))
+            elif key in {"href", "cta_href", "src", "image_url"} and isinstance(item, str):
+                decoded = unquote(item).strip()
+                parsed = urlsplit(decoded)
+                if (
+                    not decoded
+                    or "\\" in decoded
+                    or decoded.startswith("//")
+                    or parsed.username is not None
+                    or parsed.password is not None
+                    or not (
+                        (not parsed.scheme and not parsed.netloc and decoded.startswith("/"))
+                        or (parsed.scheme == "https" and bool(parsed.netloc))
+                    )
+                ):
+                    raise ApiError(
+                        422,
+                        ErrorCode.VALIDATION_ERROR,
+                        details={"field": "blocks", "reason": "BLOCK_URL_UNSAFE"},
+                    )
+                if key in {"src", "image_url"}:
+                    storage_key = basename(parsed.path)
+                    media = db.scalar(
+                        select(Media).where(
+                            Media.site_id == site_id,
+                            Media.storage_key == storage_key,
+                            Media.deleted_at.is_(None),
+                        )
+                    )
+                    if media is not None:
+                        references.add((media.id, item_path))
+            visit(item, item_path)
+
+    visit(blocks, "blocks")
+    return references
+
+
+def _replace_page_media_refs(
+    db: Session,
+    site_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    references: set[tuple[uuid.UUID, str]],
+) -> None:
+    db.execute(
+        delete(MediaReference).where(
+            MediaReference.site_id == site_id,
+            MediaReference.source_type == "page_revision",
+            MediaReference.source_id == revision_id,
+        )
+    )
+    for media_id, field_path in references:
+        db.add(
+            MediaReference(
+                site_id=site_id,
+                source_type="page_revision",
+                source_id=revision_id,
+                field_path=field_path,
+                media_id=media_id,
+            )
+        )
+
+
 def _enforce_owner(actor: Actor, owner_id: uuid.UUID) -> None:
     if actor.role == "author" and owner_id != actor.membership_id:
         raise ApiError(
@@ -896,6 +993,57 @@ def update_page(
     _audit(db, actor, request_id, "page.updated", "page", page.id)
     db.commit()
     return _page_detail(page, new_revision, registry)
+
+
+def save_page_blocks(
+    db: Session,
+    actor: Actor,
+    page_id: uuid.UUID,
+    request: PageBlocksUpdateRequest,
+    request_id: str,
+) -> PageDetail:
+    page, current, registry_row = _page_row(db, actor.site_id, page_id)
+    _enforce_owner(actor, page.owner_id)
+    _validate_revision(page.revision, request.revision)
+    normalized_blocks = validate_page_blocks(
+        request.blocks,
+        existing_blocks=current.blocks,
+    )
+    media_refs = _validate_block_media_and_urls(
+        db,
+        actor.site_id,
+        normalized_blocks,
+    )
+    revision = PageRevision(
+        site_id=actor.site_id,
+        page_id=page.id,
+        revision_number=page.revision + 1,
+        channel_id=current.channel_id,
+        title=current.title,
+        slug=current.slug,
+        blocks=normalized_blocks,
+        seo=current.seo,
+        content_hash=_hash_json(
+            {
+                "title": current.title,
+                "slug": current.slug,
+                "channel_id": str(current.channel_id),
+                "blocks": normalized_blocks,
+                "seo": current.seo,
+            }
+        ),
+        created_by=actor.membership_id,
+    )
+    db.add(revision)
+    db.flush()
+    page.current_revision_id = revision.id
+    page.revision = revision.revision_number
+    page.status = "draft"
+    page.updated_at = _now()
+    _replace_page_media_refs(db, actor.site_id, revision.id, media_refs)
+    _audit(db, actor, request_id, "page.blocks_updated", "page", page.id)
+    db.commit()
+    return _page_detail(page, revision, registry_row)
 
 
 def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) -> None:

@@ -291,6 +291,8 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 
 - 服务端注册表是唯一事实来源；`GET /api/v1/blocks/schemas` 提供给编辑器渲染表单。
 - 保存页面区块时再次执行服务端校验，不信任前端校验结果。
+- 槽位声明包含 `min_items`、`max_items`、`unique_items`；服务端按这些约束和 `allowed_types` 校验整棵区块树。
+- 动态区块只返回 `data_requirement`（source/collection/limit/params）元数据；数据由前端 `BlockDataResolver` 批量解析，后端不注入取数结果。
 - 公开端返回解析后的区块数据，媒体引用转换为最终 URL，渲染层不得执行 config 中的任意脚本。
 
 ## 7. 工作流与状态机

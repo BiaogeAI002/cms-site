@@ -1089,7 +1089,7 @@ components:
           $ref: '#/components/schemas/Pagination'
     BlockSlotSchema:
       type: object
-      required: [name, description]
+      required: [name, description, min_items, max_items, unique_items]
       properties:
         name:
           type: string
@@ -1103,9 +1103,40 @@ components:
           description: 允许放入该槽位的区块类型；null 表示不限制。
           items:
             type: string
+        min_items:
+          type: integer
+          minimum: 0
+          default: 0
+        max_items:
+          type: integer
+          minimum: 0
+          default: 50
+        unique_items:
+          type: boolean
+          default: false
+          description: 为 true 时，同一槽位不得出现 type/version/config 完全相同的子区块。
+    BlockDataRequirement:
+      type: object
+      required: [source, params]
+      properties:
+        source:
+          type: string
+          enum: [collection]
+          description: 数据来源类别；解析由前端 BlockDataResolver 完成，后端不注入数据。
+        collection:
+          type: string
+          maxLength: 80
+          nullable: true
+        limit:
+          type: integer
+          minimum: 0
+          nullable: true
+        params:
+          type: object
+          additionalProperties: true
     BlockSchema:
       type: object
-      required: [type, schema_version, title, description, category, config_schema, slots, deprecated]
+      required: [type, schema_version, title, description, category, config_schema, slots, data_requirement, deprecated]
       properties:
         type:
           type: string
@@ -1131,6 +1162,11 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/BlockSlotSchema'
+        data_requirement:
+          allOf:
+            - $ref: '#/components/schemas/BlockDataRequirement'
+          nullable: true
+          description: 动态区块的取数声明；null 表示不需要额外数据。
         deprecated:
           type: boolean
     BlockSchemaList:
