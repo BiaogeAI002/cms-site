@@ -11,7 +11,7 @@
 - **设计中**：规格、数据模型或契约已定义，但代码尚未落地；本文会明确标出与当前实现的差距。
 - **假设 D-xx**：本文推进所需、但仓库尚无实现或选型的事项；上线前必须评审确认。
 
-> 当前 `main` 已实现 M1–M4 的身份、内容、媒体、审核、发布 Worker、预览、公开 API 与公开站点渲染（对应迁移 `0001`–`0005`）。M5 分支新增 dry-run 部署能力、共享限流/缓存与 active release 快照导出；生产目标主机和 artifact 自动上传仍需部署接入。
+> 当前 `main` 已实现 M1–M4 的身份、内容、媒体、审核、发布 Worker、预览、公开 API 与公开站点渲染（对应迁移 `0001`–`0005`）。M5 分支新增 dry-run 部署、共享限流/缓存、active release 快照导出与 `release-snapshot` 上传 workflow；生产目标主机仍需接入。
 
 ## 1. 当前实现边界与假设
 
@@ -48,7 +48,7 @@
 | D-14 | M4 已提供公开站点渲染、公开 API 与 SSG 产物；生产公开产物仍归发布 Worker/发布批次管理，部署 workflow 只做 dry-run 校验，CI 不直接写 `current` 指针。 |
 | D-15 | 本文出现的 `/srv/cms/...`、`/etc/cms/...`、`cms` 运行用户等路径与账户是建议值，实施时以主机规范为准。 |
 | D-16 | `/healthz` 保持为存活探针，不访问数据库；就绪探针 `/readyz` 与指标端点 `/metrics` 尚未实现。新增运行时路径必须先更新 OpenAPI 契约与追踪链，否则契约覆盖检查会失败。 |
-| D-17 | **已解决导出侧**：`scripts/export_release_snapshot.py` 从 active release artifact 原子导出。`.github/workflows/deploy.yml` 仍等待发布链路把该文件上传为 `cms-site-release-snapshot` artifact。 |
+| D-17 | **已解决**：`.github/workflows/release-snapshot.yml` 在私有 release runner 上校验 active release、生成 `release-snapshot.json` 并上传 `cms-site-release-snapshot`；deploy 的 `artifact` 模式直接消费该 run。 |
 
 ### 1.3 目标与非目标
 
@@ -77,7 +77,7 @@ PR #25 引入 `build:release` 之前，部署文档与 README 的生产构建指
 
 | 阻断项 | 现状 | 验收标准 | 责任落点 |
 | --- | --- | --- | --- |
-| 生产公开站点必须使用 `build:release` | 严格路径已由 PR #25 提供；M5 dry-run 与 active release 导出已落地，生产目标和 artifact 自动上传仍未接入 | 发布流水线只执行 `pnpm --filter @cms/site build:release`（或 `web/site` 下 `pnpm build:release`）并设置 `CMS_SITE_SNAPSHOT`；未设置时构建非 0 退出，干净工作区下不会生成完整可部署产物，复用工作区时必须先清理 `web/site/dist`；生产构建链中不出现 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`；`snapshot_source=sample` 只允许 dry-run，生产 job 必须拒绝 | `.github/workflows/deploy.yml`（M5 dry-run）；生产部署接入前不得上线 |
+| 生产公开站点必须使用 `build:release` | 严格路径、active release 导出与 snapshot artifact 生产方已落地；生产目标主机仍未接入 | 发布流水线只执行 `pnpm --filter @cms/site build:release` 并设置 `CMS_SITE_SNAPSHOT`；生产构建链中不出现 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`；`snapshot_source=sample` 只允许 dry-run | `.github/workflows/release-snapshot.yml` + `.github/workflows/deploy.yml` |
 
 ## 2. 目标拓扑
 
@@ -1025,13 +1025,17 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 | `snapshot_artifact_name` | 否 | `cms-site-release-snapshot` | 发布快照 artifact 名称 |
 | `site_base_url` | 否 | `https://www.example.com` | 写入 canonical、sitemap、robots 的公开站点地址，必须是 `https://` |
 
-**为什么暂不自动触发**：D-17 导出命令已落地，但发布链路尚未把 active release 快照上传为 `cms-site-release-snapshot` artifact；此时接 `workflow_run` 会让每次 main CI 成功后都以“找不到快照”失败。等 artifact 生产方接入后再启用自动触发。
+**快照生产方**：手动运行 `.github/workflows/release-snapshot.yml`，job 仅允许 `refs/heads/main`，可指定 `expected_release_id` 防止 active release 在审批期间变化。workflow 必须在带 `cms-release` label、可访问生产数据库与 `CMS_RELEASE_ROOT` 的私有 runner 上运行，并配置 production Environment 的 `CMS_DATABASE_URL` secret 与 `CMS_RELEASE_ROOT/CMS_SITE_ID` variables；DB secret 必须使用只读账号（仅 `SELECT`），不得复用应用写账号。运行记录固定 `CMS_ENV=test`，产物 checksum 使用相对文件名，deploy 下载后先执行 `sha256sum -c`。
+
+导出只读，不创建 release/job/outbox；artifact 保留 30 天。deploy 校验 snapshot run 的 workflow 名必须为 `release-snapshot`，再使用该 run id。
+
+暂不自动 `workflow_run`：Worker 发布成功不由 GitHub Actions 触发，自动桥接需要额外事件通道；当前通过手动审批 workflow 生成快照，避免每次 main CI 都产生“无快照”失败。
 
 **Job 与权限**：
 
 | Job | 内容 | 权限/门禁 |
 | --- | --- | --- |
-| `build` | 校验输入（含 production 预检）→ 安装 pnpm/Node → `pnpm install --frozen-lockfile` → 校验快照 run 来源（本仓库/main/completed/success）→ 下载快照并精确匹配 `release-snapshot.json` → `rm -rf site/dist` → `pnpm --filter @cms/site build:release` → 校验 SSG 产物（含每个页面的 `page-data.json`）→ 生成 sha256 清单 → 上传 `site-dist-<run_id>-<run_attempt>` 与 `site-dist-sha256-<run_id>-<run_attempt>` | `contents: read`、`actions: read`；真实快照产物保留 14 天，`sample` 产物保留 3 天；production 未开启时在预检直接失败，workflow 为红色 |
+| `build` | 校验输入与快照 run 来源 → 下载快照并校验 `release_id`/SHA-256 → `build:release` → 校验 SSG 产物 → 生成 dist checksum 与 identity metadata → 上传 `site-dist-<release_id>-r<attempt>`、checksum、metadata | `contents: read`、`actions: read`；真实快照产物保留 14 天，`sample` 保留 3 天；production 未开启时直接失败 |
 | `deploy-dry-run` | 下载产物与校验和 → `sha256sum -c` → 校验 `index.html`/`404.html`/`sitemap.xml`/`robots.txt`/`redirects.json` 与无 `server/` 目录 → 输出部署计划 | 不连接服务器；`sample` 产物只打印警告，不进入任何环境 |
 | `deploy-production` | 预留扩展点；校验只能用 `snapshot_source=artifact` → 下载并校验同一产物 → 占位步骤固定 `exit 1` | `if: deploy_mode == 'production' && vars.CMS_DEPLOY_ENABLED == 'true'`；`environment: production`。**生产模式不会出现 skipped 绿灯**：`build` 预检在 `CMS_DEPLOY_ENABLED != true` 时直接失败，因此 production job 被跳过也仍是红色；启用后占位步骤继续固定失败 |
 
@@ -1040,8 +1044,10 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 - 只执行 `pnpm --filter @cms/site build:release`，不执行 `pnpm build`，也不设置 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`；构建步骤会显式检查该变量，出现 `true` 即失败。
 - `CMS_SITE_SNAPSHOT` 来自下载的 `release-snapshot.json`（或 `sample` 模式的仓库演示快照）；artifact 中必须**恰好有一个**文件名精确为 `release-snapshot.json` 的文件，缺失、多个或只有其它 `*.json` 都失败，不做任意 JSON 回退。
 - `snapshot_run_id` 先用 GitHub API 校验：run 必须属于本仓库、`head_branch=main`、`status=completed`、`conclusion=success`；PR/分支 run、失败 run 或其它仓库的 run 都在下载前失败。
+- snapshot artifact 必须恰好包含一个 `release-snapshot.json` 与一个 `release-snapshot.json.sha256`；deploy 在同目录执行 `sha256sum -c` 后才计算/绑定 snapshot hash。
 - 构建前 `rm -rf site/dist`，避免 `build:release` 失败后残留旧产物；构建后校验 SSG 关键文件、每个目录 `index.html` 对应的 `page-data.json` 与 `localhost` 泄漏。
 - 构建产物只通过 artifact 传递；生产 job 与 dry-run 使用同一份 artifact，不在部署环境重建。
+- site-dist 归属独立部署命名空间：`site-dist-<release_id>-r<run_attempt>`、`site-dist-sha256-...`、`site-dist-meta-...`。`release_artifacts` 仍是 Worker 在服务端不可变批次目录的权威记录，deploy 不写回该表；metadata 用 `release_id`、snapshot SHA-256、commit、site base URL、dist manifest SHA-256 建立关联。
 
 **所需 secrets / vars**：
 
@@ -1056,13 +1062,13 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 
 **生产扩展点**（按顺序落地）：
 
-1. 发布链路产出 `cms-site-release-snapshot` artifact，包含该批次导出的 `release-snapshot.json`；记录 run id。
+1. 在私有 release runner 手动运行 `release-snapshot.yml`，产出 `cms-site-release-snapshot`；记录 run id。
 2. 配置 `production` Environment 的审批人、仅允许 `main`，以及 OIDC 或最小权限 SSH 凭据；不要把长期密钥写进仓库或 workflow。
 3. 在 `deploy-production` job 增加 `permissions: id-token: write`（OIDC）或所需最小权限；把最后的占位步骤替换为：备份校验 → 数据库迁移（独立 `cms_migrate` 账号）→ `rsync` 到 `/srv/cms/releases/<release_id>/` → 校验 sha256 → 原子切换 `current` → smoke（见 7.4）。
 4. 如需自动触发，增加 `workflow_run`（仅 `main`、仅成功的发布/CI workflow），checkout 必须钉住 `github.event.workflow_run.head_sha` 并校验与触发 run 一致；不要让 fork/PR 进入带 secrets 的部署 job。
 5. `deploy.yml` 的 `concurrency` 使用 `deploy-${workflow}-${ref}` 且 `cancel-in-progress: false`，与 `ci.yml` 的取消策略区分，避免部署被新 push 中断。
 
-**已验证/未验证边界**：本 PR 只做 YAML 解析、actionlint 与本地 sample 构建/校验；workflow 未在真实 GitHub runner 上手动 dispatch，也没有生产目标，因此“artifact 上传、真实快照 run 校验、production 失败语义”属于**手动 dispatch 验收**，不在本轮伪造运行证据。PR 的 `ci.yml` 会按现有门禁验证文档与仓库文件。
+**已验证/未验证边界**：本 PR 做 YAML 解析、静态 workflow 测试与本地 sample 构建/校验；私有 `cms-release` runner、生产只读 DB 凭据、真实 snapshot artifact 上传和 deploy artifact 模式必须在首次受控 `workflow_dispatch` 中验收，并归档 producer run、deploy run、artifact checksum 与最终 dist checksum 作为上线证据。不在本轮伪造生产运行证据。
 
 ### 7.3 数据库迁移
 
@@ -1514,6 +1520,6 @@ sha256sum -c /tmp/site-dist.sha256 | tail -1
 13. **CSP 图片白名单跨轨跟踪**：当前 `safeImageSrc` 仍允许任意 `https://` 图片，而 6.2 的 `img-src` 目标态只允许 `'self'` 与媒体域；必须在切强制 CSP 前收紧代码白名单或同步维护显式域名清单，不得用 `https:` 通配放开。
 14. **AC-SEC-17 审计字段缺口**：`audit_logs` 当前没有 `ip`/`user_agent` 列，IP 只用于登录限流键，不落审计；需要新增迁移与写入逻辑，M5 安全验收前关闭。
 15. **审计保留清理任务**：180 天清理的存储过程/定时任务尚未实现；4.4 与 9.2.4 给出授权与验证方式，落地时补迁移/部署脚本。
-16. **发布快照导出**：导出脚本已落地；剩余工作是部署发布链路把导出文件上传为 `cms-site-release-snapshot` artifact。
+16. **发布快照导出**：`release-snapshot.yml` 已定义生成与上传路径；首次生产使用前需在私有 `cms-release` runner 完成一次受控 run，并归档 artifact/run 证据。
 17. **生产部署目标与凭据**：目标主机、OIDC/SSH 凭据、`CMS_DEPLOY_ENABLED` 开关与 `production` Environment 审批未配置；`deploy-production` 保持占位失败，启用前不得视为可上线。
 18. **M5 安全验收结论**：`docs/m5-security-acceptance.md` 当前结论为 **NOT PASS**（P0/P1 未关闭项见该记录）；本 PR 只补部署 workflow/文档与 smoke 命令，不能改变该结论。复验需在最新 `main` 上重跑 CI，并归档 9.2 的部署后证据。

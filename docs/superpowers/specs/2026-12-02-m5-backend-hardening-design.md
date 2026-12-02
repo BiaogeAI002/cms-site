@@ -49,6 +49,22 @@ batches older than `CMS_AUDIT_RETENTION_DAYS`, whose configured floor is 180 day
 - Every rendered content route also emits and registers `page-data.json` as a
   `ReleaseArtifact`.
 
+## Deployment Snapshot Producer And Ownership
+
+The release snapshot producer is a manually dispatched GitHub workflow running on
+a private `cms-release` runner that can reach the production database and
+`CMS_RELEASE_ROOT`. It executes the same read-only exporter, validates
+`release_id`, writes exactly one `release-snapshot.json`, records its SHA-256,
+and uploads the `cms-site-release-snapshot` artifact consumed by deploy.
+
+Deployment output uses an independent immutable namespace
+`site-dist-<release_id>-r<run_attempt>`. A sidecar manifest binds release ID,
+snapshot SHA-256, commit, site base URL, and the dist checksum manifest hash.
+The deployment workflow never writes `release_artifacts`: those rows remain the
+authoritative append-only record of Worker output in the server release
+directory. GitHub site-dist is a derived deployment copy, not a replacement
+for release history.
+
 ## Tests
 
 - SQLite integration tests cover shared limit/cache behavior, audit context,
