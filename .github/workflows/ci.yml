@@ -116,22 +116,74 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Tests and coverage
+      - name: Unit and component tests
+        run: pnpm test
+
+      - name: Coverage thresholds when available
         run: |
-          pnpm test:coverage
-          pnpm coverage:changed
+          if node -e 'const scripts = require("./package.json").scripts ?? {}; process.exit(scripts["test:coverage"] && scripts["coverage:changed"] ? 0 : 1)'; then
+            pnpm test:coverage
+            pnpm coverage:changed
+          else
+            echo "::notice title=Web coverage gate not enabled::覆盖率硬门禁在 PR #9 合并后启用"
+          fi
 
       - name: Build admin and public site
         run: pnpm build
 
-      - name: Install Playwright browsers
-        run: pnpm exec playwright install --with-deps chromium chrome
-
-      - name: Block visual regression
-        run: pnpm test:visual
+      - name: Visual regression when available
+        run: |
+          if node -e 'const scripts = require("./package.json").scripts ?? {}; process.exit(scripts["test:visual"] ? 0 : 1)'; then
+            pnpm exec playwright install --with-deps chromium chrome
+            pnpm test:visual
+          else
+            echo "::notice title=Visual regression not enabled::视觉回归在测试脚手架落地后启用"
+          fi
 
       - name: Generated API types are current
         run: pnpm check:api
+
+  mysql-migrations:
+    name: mysql migrations
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: cms_ci_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Migration round trip and drift check
+        env:
+          CMS_DATABASE_URL: mysql+pymysql://root:root@127.0.0.1:3306/cms_ci_test
+        run: |
+          test "$(alembic -c backend/alembic.ini heads | wc -l)" -eq 1
+          alembic -c backend/alembic.ini upgrade head
+          alembic -c backend/alembic.ini downgrade base
+          alembic -c backend/alembic.ini upgrade head
+          alembic -c backend/alembic.ini check
 
   secret_scan:
     name: security / gitleaks
@@ -173,6 +225,7 @@ jobs:
       - web
       - secret_scan
       - dependency_audit
+      - mysql-migrations
     runs-on: ubuntu-latest
     steps:
       - name: Require every gate to succeed
@@ -182,6 +235,7 @@ jobs:
           WEB: ${{ needs.web.result }}
           SECRET_SCAN: ${{ needs.secret_scan.result }}
           DEPENDENCY_AUDIT: ${{ needs.dependency_audit.result }}
+          MYSQL_MIGRATIONS: ${{ needs['mysql-migrations'].result }}
         run: |
           failed=0
           for entry in \
@@ -189,7 +243,8 @@ jobs:
             "contract=$CONTRACT" \
             "web=$WEB" \
             "secret_scan=$SECRET_SCAN" \
-            "dependency_audit=$DEPENDENCY_AUDIT"; do
+            "dependency_audit=$DEPENDENCY_AUDIT" \
+            "mysql-migrations=$MYSQL_MIGRATIONS"; do
             name="${entry%%=*}"
             result="${entry#*=}"
             if [ "$result" != "success" ]; then

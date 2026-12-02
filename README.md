@@ -103,6 +103,7 @@ make migrate
 pnpm install --frozen-lockfile
 pnpm lint
 pnpm typecheck
+pnpm test
 pnpm test:coverage
 pnpm coverage:changed
 pnpm build
@@ -110,7 +111,7 @@ pnpm test:visual
 pnpm check:api
 ```
 
-CI 直接调用 Web 的 `test:coverage` 与 `coverage:changed`。`blocks` 与 `ui` 的 line/branch 覆盖率以及相对 `origin/main` 的 changed coverage 均必须达到 90%；覆盖率不能替代行为断言。视觉回归覆盖 Hero/列表/页脚 × 375/768/1440。
+CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `coverage:changed` 后，CI 自动启用 `blocks`/`ui` 的 line、branch 和 changed coverage 90% 硬门禁；视觉回归脚本存在时同样自动执行 Hero/列表/页脚 × 375/768/1440。覆盖率不能替代行为断言。
 
 ## 契约覆盖检查与追踪链
 

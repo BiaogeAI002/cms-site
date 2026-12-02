@@ -41,6 +41,7 @@ CI 的结论只有两种：
 | 生成类型 | `web/packages/api-client` 生成后必须 `git diff --exit-code` 为零 |
 | 追踪链 | F/WF/SM/CMP/API/AC 双向引用完整，无断链、孤儿、非法编号或契约错配 |
 | 前端 | pnpm frozen install、ESLint、Vue typecheck、Vitest 组件测试、覆盖率、应用构建和生成类型零漂移 |
+| 迁移 | 真实 MySQL 上执行 `upgrade -> downgrade base -> upgrade -> alembic check`，并校验单一 head |
 | 安全 | Gitleaks 全历史密钥扫描；pip-audit 使用 OSV 检查 Python 依赖，发现已知漏洞即阻断 |
 | 文档 | 文档链接、JSON 和追踪矩阵通过自动检查 |
 
@@ -82,7 +83,7 @@ CI 的结论只有两种：
 
 ## 3. Required check 与汇总规则
 
-工作流应为每类检查提供稳定名称，并由一个 `always()` 运行的汇总 job 读取各 job 结果。汇总 job `ci-gate` 只有在后端、契约、Web、Gitleaks 和依赖审计均为 `success` 时才成功。
+工作流应为每类检查提供稳定名称，并由一个 `always()` 运行的汇总 job 读取各 job 结果。汇总 job `ci-gate` 只有在后端、契约、Web、MySQL 迁移、Gitleaks 和依赖审计均为 `success` 时才成功。
 
 以下结果全部视为 `not_run` 并阻断：
 
@@ -116,7 +117,7 @@ CI 的结论只有两种：
 
 `blocks` 与 `ui` 统一由 `web/vitest.config.ts` 生成覆盖率报告；纯 CI、文档或后端 PR 仍生成真实覆盖率报告。新增组件没有测试、测试文件为空或只渲染外壳而没有行为断言，不能算覆盖。
 
-CI 直接调用 Web 内的统一脚本：`pnpm test:coverage` 执行包级 90% 硬阈值，`pnpm coverage:changed` 对 `origin/main` 的变更行执行 90% 硬阈值。报告缺失或任一阈值不达标均阻断，不在 CI 侧重复实现覆盖率逻辑。
+CI 直接调用 Web 内的统一脚本：`pnpm test:coverage` 执行包级 90% 硬阈值，`pnpm coverage:changed` 对 `origin/main` 的变更行执行 90% 硬阈值。两个脚本仅在 PR #9 合入后启用；脚本尚不存在时日志明确标记未启用，不在 CI 侧重复实现覆盖率逻辑，也不因前置能力缺失造成循环依赖。
 
 ### 4.3 行为断言
 
@@ -212,7 +213,7 @@ pnpm -r test
 pnpm -r run build
 ```
 
-仓库实际工作目录为 `web/`，CI 在 `working-directory: web` 下依次执行 `pnpm lint`、`pnpm typecheck`、`pnpm test:coverage`、`pnpm coverage:changed`、`pnpm build`、`pnpm test:visual` 和 `pnpm check:api`。共享 UI、区块 schema、API client 或设计令牌变化时，必须回退到全部依赖应用，不能只检查直接改动文件。
+仓库实际工作目录为 `web/`，CI 在 `working-directory: web` 下执行 `pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm build` 和 `pnpm check:api`。`test:coverage`/`coverage:changed` 与 `test:visual` 在对应脚本存在时执行并成为硬门禁；不存在时日志明确标记还未启用。共享 UI、区块 schema、API client 或设计令牌变化时，必须回退到全部依赖应用，不能只检查直接改动文件。
 
 ### 8.2 组件测试
 
