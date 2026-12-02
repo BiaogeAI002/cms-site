@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -51,6 +52,16 @@ jobs:
 
       - name: Coverage thresholds (line/branch >= 80%)
         run: python scripts/check_coverage.py
+
+      - name: Upload backend evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882  # v4.4.3
+        with:
+          name: backend-evidence
+          path: |
+            coverage.json
+            reports/junit.xml
+          if-no-files-found: error
 
   contract:
     name: contract coverage / traceability
@@ -136,7 +147,7 @@ jobs:
       - name: Visual regression when available
         run: |
           if node -e 'const scripts = require("./package.json").scripts ?? {}; process.exit(scripts["test:visual"] ? 0 : 1)'; then
-            pnpm exec playwright install --with-deps chromium chrome
+            pnpm exec playwright install --with-deps chromium
             pnpm test:visual
           else
             echo "::notice title=Visual regression not enabled::视觉回归在测试脚手架落地后启用"
@@ -144,6 +155,18 @@ jobs:
 
       - name: Generated API types are current
         run: pnpm check:api
+
+      - name: Upload Web and visual evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882  # v4.4.3
+        with:
+          name: web-evidence
+          path: |
+            web/coverage
+            web/test-results/visual
+            web/test-results/visual-junit.xml
+            web/playwright-report/visual
+          if-no-files-found: error
 
   mysql-migrations:
     name: mysql migrations
@@ -182,16 +205,54 @@ jobs:
         env:
           CMS_DATABASE_URL: mysql+pymysql://root:root@127.0.0.1:3306/cms_ci_test
         run: |
-          test "$(alembic -c backend/alembic.ini heads | wc -l)" -eq 1
-          alembic -c backend/alembic.ini upgrade head
-          alembic -c backend/alembic.ini downgrade base
-          alembic -c backend/alembic.ini upgrade head
-          alembic -c backend/alembic.ini check
+          set -o pipefail
+          mkdir -p reports
+          {
+            test "$(alembic -c backend/alembic.ini heads | wc -l)" -eq 1
+            alembic -c backend/alembic.ini upgrade head
+            alembic -c backend/alembic.ini downgrade base
+            alembic -c backend/alembic.ini upgrade head
+            alembic -c backend/alembic.ini check
+          } 2>&1 | tee reports/mysql-migrations.log
 
       - name: Real MySQL concurrency and lease takeover
         env:
           CMS_TEST_MYSQL_URL: mysql+pymysql://root:root@127.0.0.1:3306/cms_ci_test
         run: pytest -q -m mysql backend/tests/test_mysql_concurrency.py
+
+      - name: Upload migration evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882  # v4.4.3
+        with:
+          name: mysql-migration-evidence
+          path: reports/mysql-migrations.log
+          if-no-files-found: error
+
+  sast:
+    name: security / SAST (bandit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9  # v9.0.0
+
+      - name: Bandit SAST
+        run: |
+          mkdir -p reports
+          uvx --from bandit==1.8.6 bandit -q \
+            -r backend/app \
+            -f json \
+            -o reports/bandit.json
+
+      - name: Upload SAST evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882  # v4.4.3
+        with:
+          name: sast-evidence
+          path: reports/bandit.json
+          if-no-files-found: error
 
   secret_scan:
     name: security / gitleaks
@@ -218,11 +279,21 @@ jobs:
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9  # v9.0.0
 
       - name: Audit Python dependencies
-        run: >-
-          uvx --from pip-audit==2.9.0 pip-audit -r requirements.lock
-          --strict
-          --vulnerability-service osv
-          --progress-spinner off
+        run: |
+          set -o pipefail
+          mkdir -p reports
+          uvx --from pip-audit==2.9.0 pip-audit -r requirements.lock \
+            --strict \
+            --vulnerability-service osv \
+            --progress-spinner off 2>&1 | tee reports/pip-audit.txt
+
+      - name: Upload dependency audit evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882  # v4.4.3
+        with:
+          name: dependency-audit-evidence
+          path: reports/pip-audit.txt
+          if-no-files-found: error
 
   supply_chain:
     name: security / supply chain (SBOM)
@@ -253,6 +324,7 @@ jobs:
       - quality
       - contract
       - web
+      - sast
       - secret_scan
       - dependency_audit
       - supply_chain
@@ -264,6 +336,7 @@ jobs:
           QUALITY: ${{ needs.quality.result }}
           CONTRACT: ${{ needs.contract.result }}
           WEB: ${{ needs.web.result }}
+          SAST: ${{ needs.sast.result }}
           SECRET_SCAN: ${{ needs.secret_scan.result }}
           DEPENDENCY_AUDIT: ${{ needs.dependency_audit.result }}
           SUPPLY_CHAIN: ${{ needs.supply_chain.result }}
@@ -274,6 +347,7 @@ jobs:
             "quality=$QUALITY" \
             "contract=$CONTRACT" \
             "web=$WEB" \
+            "sast=$SAST" \
             "secret_scan=$SECRET_SCAN" \
             "dependency_audit=$DEPENDENCY_AUDIT" \
             "supply_chain=$SUPPLY_CHAIN" \

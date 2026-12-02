@@ -15,10 +15,15 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: './tests/visual',
   fullyParallel: false,
-  // 单 worker 避免并发渲染导致的字体/布局竞态；视觉用例本身只有 9 张截图。
+  // 单 worker 避免并发渲染导致的字体/布局竞态；视觉用例共 27 张截图。
   workers: 1,
   retries: 0,
-  reporter: 'list',
+  reporter: [
+    ['list'],
+    ['html', { outputFolder: 'playwright-report/visual', open: 'never' }],
+    ['junit', { outputFile: 'test-results/visual-junit.xml' }],
+  ],
+  outputDir: 'test-results/visual',
   expect: {
     toHaveScreenshot: {
       // 同一 Chromium 构建 + 内置字体下应逐像素一致；不允许环境差异被阈值掩盖。
@@ -41,9 +46,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    // 先构建演示快照产物，再由静态服务器按 Nginx 目录规则托管 dist。
-    command:
-      'pnpm --filter @cms/site build && node site/scripts/serve-dist.mjs --port 4174 --host 127.0.0.1',
+    // 测试脚本先用严格 build:release 路径构建演示快照，再由静态服务器托管 dist。
+    command: 'node site/scripts/serve-dist.mjs --port 4174 --host 127.0.0.1',
     url: 'http://127.0.0.1:4174/',
     reuseExistingServer: !process.env.CI,
     timeout: 300_000,

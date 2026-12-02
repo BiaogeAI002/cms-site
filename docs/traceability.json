@@ -2249,12 +2249,12 @@
       "feature": "F-007",
       "priority": "P0",
       "verification": "集成：伪装扩展名/Content-Type 返回 415，超限 413，路径穿越文件名被拒；禁止 SVG；损坏或超尺寸图片拒绝；PDF 响应带 Content-Disposition: attachment；真实类型识别正确。",
-      "test_status": "pending_milestone",
-      "pending_milestone": "M3",
+      "test_status": "covered",
       "tests": [
         "backend/tests/test_media.py::test_media_rejects_unsupported_corrupt_and_unsafe_files",
         "backend/tests/test_media.py::test_media_size_limit_uses_configuration",
-        "backend/tests/test_media.py::test_media_accepts_all_supported_magic_numbers"
+        "backend/tests/test_media.py::test_media_accepts_all_supported_magic_numbers",
+        "web/tests/e2e/lifecycle.spec.ts::内容创建、审核、发布、公开读取、下线与回滚全生命周期"
       ]
     },
     {
@@ -2393,9 +2393,8 @@
       "title": "发布失败隔离与 Worker 租约幂等",
       "feature": "F-010",
       "priority": "P0",
-      "verification": "M3 故障注入覆盖构建失败、内存 CAS、租约恢复、重试与 pending/unknown 对账；真实 MySQL 双 Worker 竞争在 mysql-migrations job 执行。完整公开端验收留待 M4。",
-      "test_status": "pending_milestone",
-      "pending_milestone": "M4",
+      "verification": "故障注入覆盖构建失败、内存 CAS、租约恢复、重试与 pending/unknown 对账；真实 MySQL 双 Worker 竞争在 mysql-migrations job 执行；nightly 核心 E2E 覆盖发布、公网读取、下线与回滚。",
+      "test_status": "covered",
       "tests": [
         "backend/tests/test_publishing.py::test_release_worker_activates_once_and_switches_current_pointer",
         "backend/tests/test_publishing.py::test_release_worker_failure_preserves_online_release",
@@ -2434,8 +2433,12 @@
       "feature": "F-011",
       "priority": "P1",
       "verification": "快照测试：页面/文章 title 70 字符、description 300 字符截断；canonical 为不带查询串的绝对地址；OG 回退规则与 noindex 输出正确。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "web/site/src/__tests__/metadata.test.ts",
+        "web/site/src/__tests__/head.test.ts",
+        "web/site/src/__tests__/json-ld.test.ts"
+      ]
     },
     {
       "id": "AC-019",
@@ -2443,8 +2446,7 @@
       "feature": "F-011",
       "priority": "P1",
       "verification": "集成：sitemap 仅含 published 内容；robots 含 Sitemap 行并 Disallow /api/、/preview/、/admin/；lastmod 与 changefreq/priority 使用默认规则。",
-      "test_status": "pending_milestone",
-      "pending_milestone": "M4",
+      "test_status": "covered",
       "tests": [
         "backend/tests/test_public.py::test_public_reads_only_active_release_and_sets_security_headers"
       ]
@@ -2455,8 +2457,12 @@
       "feature": "F-011",
       "priority": "P1",
       "verification": "集成：修改页面/文章 slug、文章频道、频道 slug 或标签 slug 后生成 301，无链式/循环，旧路径一次跳转到新路径。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "pending_milestone",
+      "pending_milestone": "M5",
+      "tests": [
+        "backend/tests/test_public.py::test_path_change_is_frozen_as_301_in_next_release",
+        "backend/tests/test_public.py::test_redirect_validation_and_reverse_rename_remove_cycle"
+      ]
     },
     {
       "id": "AC-021",
@@ -2464,8 +2470,11 @@
       "feature": "F-011",
       "priority": "P1",
       "verification": "JSON Schema 校验：公开页面含 Organization，文章页含 Article，字段满足 schema.org 必填项。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "web/site/src/__tests__/json-ld.test.ts",
+        "web/site/src/__tests__/ssg.test.ts"
+      ]
     },
     {
       "id": "AC-022",
@@ -2548,10 +2557,10 @@
       "feature": "F-003",
       "priority": "P1",
       "verification": "集成：站点配置 PATCH 必须携带 revision；导航最多两级、单项子节点 ≤30、url 仅允许站内相对路径或 https://（拒绝 javascript:/data:/协议相对）；配置与导航修改随下一次发布批次生效。",
-      "test_status": "pending_milestone",
-      "pending_milestone": "M3",
+      "test_status": "covered",
       "tests": [
-        "backend/tests/test_content.py::test_site_and_navigation_revision_updates"
+        "backend/tests/test_content.py::test_site_and_navigation_revision_updates",
+        "web/tests/e2e/lifecycle.spec.ts::内容创建、审核、发布、公开读取、下线与回滚全生命周期"
       ]
     },
     {
@@ -2561,7 +2570,7 @@
       "priority": "P1",
       "verification": "集成：标签创建/更新/删除成功路径；名称与 slug 站点内唯一（冲突 409）；删除标签解除文章关联但保留文章；标签 slug 变更生成 301。",
       "test_status": "pending_milestone",
-      "pending_milestone": "M3",
+      "pending_milestone": "M5",
       "tests": [
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update"
       ]
@@ -2573,10 +2582,11 @@
       "priority": "P1",
       "verification": "集成：同级按 (sort_order, id) 稳定排序；父节点与排序只能通过 move 接口调整；仅空频道可删除（否则 409）；disabled 频道不出现在公开端。",
       "test_status": "pending_milestone",
-      "pending_milestone": "M4",
+      "pending_milestone": "M5",
       "tests": [
         "backend/tests/test_content.py::test_channel_tree_move_and_cascaded_paths",
-        "backend/tests/test_content_errors.py::test_channel_filter_depth_and_cascade_branches"
+        "backend/tests/test_content_errors.py::test_channel_filter_depth_and_cascade_branches",
+        "web/tests/e2e/lifecycle.spec.ts::内容创建、审核、发布、公开读取、下线与回滚全生命周期"
       ]
     },
     {
@@ -2609,8 +2619,12 @@
       "feature": "F-012",
       "priority": "P1",
       "verification": "构造注册表缺失的区块 type：页面仍返回 200，跳过该区块并记录 warning/指标，其余区块正常输出；不得 500，也不得输出该区块 config。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "web/site/src/__tests__/ssg.test.ts",
+        "web/site/src/__tests__/page-components.test.ts",
+        "web/packages/blocks/src/__tests__/unknown-block.test.ts"
+      ]
     },
     {
       "id": "AC-034",

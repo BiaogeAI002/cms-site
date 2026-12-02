@@ -147,8 +147,8 @@
   2. 前端禁止使用 `v-html` 渲染未经服务端清洗的字段；所有富文本渲染点必须可审计。
   3. 预览页与公开页使用同一份清洗结果与同一渲染组件。
 - **实现约束**：API 序列化层统一校验；Vue 端仅对已净化字段使用受控渲染；预览渲染层复用公开端组件；CSP 作为纵深（见 AC-SEC-19）。
-- **验证方法**：单元测试（编码/畸形载荷）；组件测试审查 `v-html` 使用点；E2E 验证预览页与公开页无脚本执行；手工审查前端渲染点。
-- **证据形式**：pytest 节点 + 前端组件测试 + E2E 记录 + 渲染点审查清单。
+- **验证方法**：单元测试（编码/畸形载荷）；组件测试审查 `v-html` 使用点；nightly E2E 验证 built site 响应 CSP 且无执行型 inline script；手工审查前端渲染点。
+- **证据形式**：pytest 节点 + 前端组件测试 + `web/tests/e2e/lifecycle.spec.ts` 的 CSP/inline-script 断言与 trace + 渲染点审查清单。
 
 ### AC-SEC-11 链接、图片与表格属性白名单
 
@@ -193,8 +193,8 @@
   2. PDF 使用 `Content-Disposition: attachment` 提供；媒体响应带 `X-Content-Type-Options: nosniff`。
   3. 媒体通过独立域名或独立路径提供，不与管理端同域执行脚本；禁止 SVG/HTML 同域直出。
 - **实现约束**：解码使用受控库并先读尺寸再解码；响应头在媒体路由或反向代理统一注入；存储与 Web 根分离。
-- **验证方法**：集成测试响应头；解码限制单元测试；手工审查部署域名与反向代理配置。
-- **证据形式**：pytest 节点 + 部署配置检查记录。
+- **验证方法**：集成测试响应头；解码限制单元测试；nightly E2E 上传 PDF 并从独立媒体端口断言 `attachment`、`nosniff` 与媒体域隔离；手工审查部署域名与反向代理配置。
+- **证据形式**：pytest 节点 + `web/tests/e2e/lifecycle.spec.ts` 媒体响应头断言 + 部署配置检查记录。
 
 ## 5. P1 加固项
 
@@ -276,10 +276,9 @@
   1. CI 增加依赖漏洞扫描（pip-audit 或 osv-scanner；M2 起增加 npm/pnpm audit）、SAST（bandit 或 semgrep）、密钥扫描（gitleaks）。
   2. 高危结果（CVSS ≥ 7 或工具 high 级）阻断合并；豁免需记录理由、责任人与到期日。
   3. 扫描结果作为 CI 证据存档，不得只在本地运行。
-- **实现约束**：在 `.github/workflows/ci.yml` 新增独立 job，失败即使 PR 变红；扫描范围包含锁文件；工具版本固定。Gitleaks 与 pip-audit/OSV 已由 PR #7 落地为 `secret_scan`、`dependency_audit` 并纳入 `ci-gate`；SAST 尚未接入。
+- **实现约束**：在 `.github/workflows/ci.yml` 新增独立 job，失败即使 PR 变红；扫描范围包含依赖锁文件与 `backend/app`；工具版本固定。Gitleaks、pip-audit/OSV 与 Bandit 已由 `secret_scan`、`dependency_audit`、`sast` 落地，并全部纳入 `ci-gate`。
 - **验证方法**：用一个故意引入测试密钥/已知漏洞依赖的分支演练，确认 CI 拦截；手工审查 CI 配置。
-- **证据形式**：CI 运行链接 + 演练分支记录 + CI 配置审查。
-- **未关闭 P1**：SAST（bandit 或 semgrep）尚未接入，须在 M5 安全验收前完成工具选型与 CI 接入；排期占位：M4 末完成选型 → M5 前接入 `ci-gate` 并完成首次基线扫描与豁免台账。
+- **证据形式**：CI 运行链接 + 演练分支记录 + `sast-evidence` 中 `reports/bandit.json` + CI 配置审查。
 
 #### AC-SEC-22 依赖与构建供应链
 
@@ -344,7 +343,7 @@
 | AC-SEC-18 | 无 | 新增 | 建议 spec 新增保留与去敏 AC（AC-035 起） |
 | AC-SEC-19 | 无 | 新增 | 建议 spec 新增 CSP 与安全响应头 AC（AC-035 起） |
 | AC-SEC-20 | AC-034（部分） | 部分覆盖 | 生产文档关闭与 no-store 并入 AC-034 或新增 AC |
-| AC-SEC-21 | AC-023 | 扩展 | AC-023 的 gate 现绑定 `scripts/check_contract.py` 与 `scripts/check_traceability.py`；Gitleaks / pip-audit 已在 CI，尚未绑定 AC gate，建议补绑定 |
+| AC-SEC-21 | AC-023 | 扩展 | AC-023 的 gate 现绑定 `scripts/check_contract.py` 与 `scripts/check_traceability.py`；Gitleaks、pip-audit 与 Bandit 已在 CI，并由 `ci-gate` 统一阻断 |
 | AC-SEC-22 | 无 | 新增 | 建议 spec 新增依赖与构建供应链 AC（AC-035 起） |
 | AC-SEC-23 | AC-034（部分） | 部分覆盖 | Cookie/CORS 等启动期校验已由 AC-034 覆盖；其余环境校验建议补充 |
 | AC-SEC-24 | AC-024 | 覆盖 | spec 11.5 引用本文件 |
@@ -364,5 +363,5 @@ spec 现行 AC-001~AC-034 已冻结；本文件建议的新增项需从 AC-035 �
 - 审计日志存储介质未定（数据库表或外部日志服务）；本文件只约束字段、事件、保留期与去敏，不约束实现选型。
 - CSP 与安全响应头的下发位置取决于部署（后端、反向代理或 CDN）；验收以最终响应头为准，不限定实现层。
 - 媒体独立域名尚未确定；若与站点同域，必须启用 `nosniff`、`Content-Disposition` 并继续禁止 SVG，验收标准不变。
-- 依赖扫描已由 PR #7 落地（pip-audit/OSV、Gitleaks）；SAST（bandit/semgrep）仍待选型，属未关闭 P1，M5 前完成接入，验收标准不绑定具体工具。
+- 依赖扫描与 SAST 已落地：pip-audit/OSV、Gitleaks、Bandit 分别作为独立 required job 执行；验收标准不绑定具体工具。
 - “首版禁用自定义 HTML/JS”是硬约束；若未来开放，需重新安全评审本文件与 spec 第 9 章，并新增 CSP 例外评审流程。

@@ -4,13 +4,13 @@
 
 ## 当前状态
 
-M0（范围与契约冻结）已完成：
+M0–M4 已完成，M5 门禁收口已落地：
 
 - 仓库脚手架：FastAPI 应用、配置、数据库基础、`cms` 领域包边界、Alembic 迁移环境、36 个 pytest 基线测试（行/分支覆盖率 100%）。
 - 正式规格：`docs/spec.md` 覆盖 MVP 范围、非目标、角色权限矩阵、内容模型、区块协议、状态机、SEO、安全与验收标准。
 - API 契约：`contracts/openapi.yaml`（61 个操作）+ 确定性锁文件 `contracts/openapi.lock.json`。
 - 追踪链：`docs/traceability.json`（F → WF → SM → CMP → API → AC → 测试），`covered` 验收标准由 JUnit 实际执行记录对账，非状态型工作流必须给出理由码。
-- CI 门禁：ruff、mypy、pytest + JUnit、行/分支覆盖率各 ≥ 80% 硬门禁、契约覆盖检查、追踪链检查、Vue/pnpm 全套检查、组件覆盖率、Gitleaks 与 Python 依赖审计，并由 `ci-gate` 统一阻断。
+- CI 门禁：ruff、mypy、pytest + JUnit、行/分支覆盖率各 ≥ 80% 硬门禁、契约覆盖检查、追踪链检查、Vue/pnpm 全套检查、组件覆盖率、Bandit SAST、Gitleaks 与依赖审计，并由 `ci-gate` 统一阻断；nightly 另跑真实 MySQL 核心 E2E。
 
 M0 不包含业务端点实现；除 `/healthz` 外的接口按契约在 M1–M3 落地。
 
@@ -113,12 +113,15 @@ pnpm test:coverage
 pnpm coverage:changed
 pnpm build
 pnpm test:visual
+pnpm test:e2e
 pnpm check:api
 ```
 
+`test:visual` 会先用稳定快照执行 `build:release`，再由静态服务器驱动 27 张截图基线。`test:e2e` 需要 MySQL 8.4，并使用真实后端、Worker、SSG 与静态站点完成发布生命周期。
+
 > 生产公开站点构建在 `web/` 下执行：先 `rm -rf site/dist`（构建失败不会自动清理旧产物），再设置 `CMS_SITE_SNAPSHOT=<发布批次快照路径>` 并运行 `pnpm --filter @cms/site build:release`。缺少 `CMS_SITE_SNAPSHOT` 时命令非 0 退出且不回退演示快照，不得用上面的 `pnpm build` 代替。
 
-CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `coverage:changed` 后，CI 自动启用 `blocks`/`ui` 的 line、branch 和 changed coverage 90% 硬门禁；视觉回归脚本存在时同样自动执行导航、Hero、富文本、图片、列表、页脚 × 375/768/1440（18 张基线）。覆盖率不能替代行为断言。
+CI 先执行现有 `pnpm test`，随后运行 `test:coverage` 与 `coverage:changed`，对 `blocks`/`ui` 执行 line、branch 和 changed coverage 90% 硬门禁。视觉回归由 built-site 执行 6 个关键区块与首页、频道、文章页 × 375/768/1440，共 27 张基线。覆盖率不能替代行为断言。
 
 ## 契约覆盖检查与追踪链
 
