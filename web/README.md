@@ -280,17 +280,46 @@ manifest 字段缺失/路径非法。根目录 `404.html` 是错误页，不参�
 ## 管理端安全响应头（AC-SEC-19 / AC-SEC-20）
 
 管理端构建（`pnpm --filter @cms/admin build`）由 `admin/vite.config.ts` 的
-`adminSecurityHeaders()` 在 `index.html` 注入 CSP meta：
+`adminSecurityHeaders()` 做两件事：在 `index.html` 注入 CSP meta，并按
+`admin/src/security-headers.ts` 的同一组常量生成 `dist/_headers`（静态托管响应头）。
+`_headers` 不再以源码文件提交，避免响应头与构建期 meta 各存一份策略。
 
 ```text
 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
-img-src 'self' data: blob:; font-src 'self'; connect-src 'self';
+img-src 'self' https://media.example.com data: blob:; font-src 'self'; connect-src 'self';
 object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ```
 
-- `frame-ancestors`、HSTS 与 `Permissions-Policy` 无法通过 meta 生效（`frame-ancestors` 会被
-  浏览器忽略，HSTS 只认 HTTPS 响应头），**托管层必须输出这些响应头**；完整策略见
-  `admin/public/_headers`（Netlify/Cloudflare Pages）与下方 Nginx 片段。
+- `img-src` 只允许当前站点、显式配置的媒体域，以及本地预览例外 `data:`/`blob:`。
+  媒体库、选图弹窗与文章封面渲染后端按 `CMS_MEDIA_BASE_URL` 返回的图片，生产必须
+  放行实际媒体域：构建时用 `CMS_ADMIN_MEDIA_ORIGIN` 配置（默认示例域
+  `https://media.example.com`，只取 origin；媒体与页面同域时配置为页面 origin）。默认值
+  同时写入 README 的 Nginx 示例，部署时一并替换。
+- **本地预览例外**：媒体库上传后在当前会话用 object URL 展示缩略图
+  （`MediaLibraryView` / `MediaPickerDialog` / `ArticleEditorView` 共用 `media.url`，
+  mock 仓库通过 `URL.createObjectURL` 生成），没有服务端可回读地址，因此保留
+  `data:`/`blob:` 本地预览例外（当前上传预览使用 `blob:`）。该例外需安全复核确认，
+  不得在此基础上放开 `https:`、`*` 或域名通配；M4 接入服务端媒体地址后应评估移除。
+- 不得把 `img-src` 放宽成 `https:`、`*` 或域名通配；确实需要新的图片来源时，在
+  `ADMIN_MEDIA_ORIGIN` 中显式配置，并同步测试与 Nginx 片段。
+
+### CSP 来源与优先级
+
+| 来源 | 承载内容 | 生效方式 |
+| --- | --- | --- |
+| 托管层响应头（`dist/_headers` 或 Nginx `add_header`） | 完整 CSP 与 HSTS、`Permissions-Policy`、`X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options` | **权威来源**，浏览器强制执行 |
+| 构建期 `<meta http-equiv="Content-Security-Policy">` | 同一份 CSP 字符串 | 纵深防御，浏览器同样强制执行 |
+
+- 同一页面同时收到 meta 与响应头 CSP 时，浏览器会逐条执行两份策略（取交集），
+  不会用一份覆盖另一份；因此两处必须逐字一致。策略只在
+  `admin/src/security-headers.ts::ADMIN_CONTENT_SECURITY_POLICY` 维护，`_headers`
+  由构建生成，`admin/src/security-headers.test.ts` 断言 meta、`_headers` 与 README
+  的 Nginx 示例一致。
+- 响应头是权威来源：`frame-ancestors`、HSTS、`Permissions-Policy`、
+  `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options` 无法通过 meta 生效
+  （meta 中的 `frame-ancestors` 会被浏览器忽略），只能由托管层输出。
+- 若 CDN 与源站同时追加 CSP，浏览器同样按交集执行；CDN 不得维护第二份不同策略，
+  也不得剥离源站安全头。
 - 安全头基线：`Strict-Transport-Security: max-age=31536000; includeSubDomains`、
   `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()`、
   `X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、
@@ -301,10 +330,11 @@ object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
   `/assets/*` 为 `public, max-age=31536000, immutable`；管理 API 的 `no-store` 由后端按
   spec 10.1 输出，前端不可覆盖。
 
-Nginx 示例（部署层落地，仓库不修改 Nginx 配置）。注意 `add_header` **不会从上层 location
+Nginx 示例（部署层落地，仓库不修改 Nginx 配置）。`add_header` **不会从上层 location
 继承**：只要某个 location 自己定义了 `add_header`，就必须在该 location 重复全部安全头
-（或抽到 `include` 片段）。以下两个 location 都复用同一片段，避免 `/admin/assets/*`
-丢失 nosniff/HSTS/CSP：
+（或抽到 `include` 片段）。以下片段与默认媒体域下的 `ADMIN_CONTENT_SECURITY_POLICY`
+逐字一致（测试断言）；若构建覆盖了 `CMS_ADMIN_MEDIA_ORIGIN`，需同步替换片段中的媒体域。
+两个 location 都复用同一片段，避免 `/admin/assets/*` 丢失 nosniff/HSTS/CSP：
 
 ```nginx
 # /etc/nginx/snippets/cms-admin-security-headers.conf（可选，供 include 复用）
@@ -313,7 +343,7 @@ add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 add_header X-Frame-Options "DENY" always;
 add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
-add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://media.example.com data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 
 location = /admin/index.html {
   add_header Cache-Control "no-store" always;
@@ -325,9 +355,10 @@ location /admin/assets/ {
 }
 ```
 
-测试：`admin/src/security-headers.test.ts` 断言 CSP/HSTS/Permissions-Policy 常量、
-构建注入的 meta、`public/_headers` 的两个规则块（`/*` 与 `/assets/*`）均含全套安全头，
-并校验 README 的 Nginx 片段在 assets location 也重复了这些头。
+测试：`admin/src/security-headers.test.ts` 断言 CSP 常量（显式媒体域、`data:`/`blob:`
+仅出现在 img-src 例外、`script-src` 无 unsafe）、媒体域配置解析、构建注入的 meta 与常量
+逐字一致、构建生成的 `_headers` 两个规则块（`/*` 与 `/assets/*`）均含全套安全头、
+README 的 Nginx 片段与默认常量一致，并校验 CSP 来源优先级说明存在。
 
 ## M2 边界与假设
 
@@ -337,7 +368,9 @@ location /admin/assets/ {
 - 文章编辑器的结构化富文本只覆盖小标题/段落/无序列表/引用与换行；加载到图片、表格、内联格式等
   无法无损表达的内容时，界面显示“保存将丢失”警告，用户必须明确确认后才能保存，或取消返回列表。
 - 媒体上传在 M2 只保留当前会话内容（种子媒体与引用关系随演示数据加载），不做真实对象存储；
-  上传后的 `Media.url` 是会话级 object URL，复制 URL 仅用于 M2 演示，M4 必须改用服务端持久媒体地址。
+  上传后的 `Media.url` 是会话级 object URL，复制 URL 仅用于 M2 演示，M4 必须改用服务端持久
+  媒体地址。管理端 CSP 为此保留 `data:`/`blob:` 本地预览例外（见“管理端安全响应头”），
+  接入服务端媒体域后应评估移除。
 - 页面编辑器的图片区块尚未同步 `MediaReferenceStore`：删除保护目前覆盖种子页面引用与文章封面；
   页面换图/移除的动态引用要等 M4 服务端删除前全量扫描或页面仓库接入同一引用表。
 - mock 仓库只检查文章之间的 slug 唯一性，且不模拟空摘要按正文自动生成；页面与文章共享命名空间、

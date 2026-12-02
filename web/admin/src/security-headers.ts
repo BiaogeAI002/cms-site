@@ -6,21 +6,68 @@
  * 构建时把 CSP 注入 index.html 作为纵深防御；完整策略（含 frame-ancestors）
  * 仍需托管层响应头落地，见 web/README.md 的 Nginx/静态托管配置。
  */
-export const ADMIN_CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self'",
-  // Vue 的 :style 绑定与组件内联样式需要 style 属性；不允许内联 <script>。
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self'",
-  // 管理 API 与页面同源；若部署到独立 API 域名，托管层策略需追加该 origin。
-  "connect-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  // meta 中的 frame-ancestors 会被浏览器忽略，托管层仍需输出同名响应头。
-  "frame-ancestors 'none'",
-].join('; ')
+
+/** 部署媒体域默认值；实际部署用 CMS_ADMIN_MEDIA_ORIGIN 覆盖（只取 origin）。 */
+export const DEFAULT_ADMIN_MEDIA_ORIGIN = 'https://media.example.com'
+
+/**
+ * 解析管理端媒体域：
+ * - 未配置时使用与部署模板一致的占位媒体域；
+ * - 只接受 https，避免 HTTPS 管理端加载混合内容被浏览器拦截；
+ * - 带路径的配置取其 origin（CSP 的 img-src 只按来源匹配，不匹配路径）。
+ */
+export function resolveAdminMediaOrigin(configured?: string): string {
+  const value = configured?.trim()
+  if (!value) return DEFAULT_ADMIN_MEDIA_ORIGIN
+
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new Error(`CMS_ADMIN_MEDIA_ORIGIN 不是合法 URL：${value}`)
+  }
+  if (url.protocol !== 'https:') {
+    throw new Error(`CMS_ADMIN_MEDIA_ORIGIN 必须是 https origin：${value}`)
+  }
+  return url.origin
+}
+
+/** 构建时生效的媒体域；构建产物的 meta 与 _headers 都使用该值。 */
+export const ADMIN_MEDIA_ORIGIN = resolveAdminMediaOrigin(process.env.CMS_ADMIN_MEDIA_ORIGIN)
+
+/**
+ * 显式媒体域：媒体库、选图弹窗与文章封面渲染后端按 media_base_url 返回的图片，
+ * 生产部署必须放行实际媒体域；未配置时使用 DEFAULT_ADMIN_MEDIA_ORIGIN。
+ *
+ * 本地预览例外：媒体库上传后在当前会话用 object URL 展示缩略图
+ * （MediaLibraryView / MediaPickerDialog / ArticleEditorView 共用 media.url），
+ * 当前实现使用 blob:，data: 作为同类本地预览例外一并保留，需安全复核确认。
+ * 不得在此基础上再放开 https:、* 或域名通配；新增图片来源必须在 mediaOrigin 中显式配置。
+ */
+export function buildAdminContentSecurityPolicy(mediaOrigin: string): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    // Vue 的 :style 绑定与组件内联样式需要 style 属性；不允许内联 <script>。
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' ${mediaOrigin} data: blob:`,
+    "font-src 'self'",
+    // 管理 API 与页面同源；若部署到独立 API 域名，托管层策略需追加该 origin。
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    // meta 中的 frame-ancestors 会被浏览器忽略，托管层仍需输出同名响应头。
+    "frame-ancestors 'none'",
+  ].join('; ')
+}
+
+/** 实际构建使用的策略；README/Nginx 示例记录默认媒体域的等价策略。 */
+export const ADMIN_CONTENT_SECURITY_POLICY = buildAdminContentSecurityPolicy(ADMIN_MEDIA_ORIGIN)
+/** 未配置媒体域时的策略，用于校验仓库内的部署示例没有落后于默认值。 */
+export const DEFAULT_ADMIN_CONTENT_SECURITY_POLICY = buildAdminContentSecurityPolicy(
+  DEFAULT_ADMIN_MEDIA_ORIGIN,
+)
 
 /** HSTS 只作用于 HTTPS 响应，且无法通过 meta 生效，必须由托管层输出。 */
 export const ADMIN_STRICT_TRANSPORT_SECURITY = 'max-age=31536000; includeSubDomains'
@@ -31,6 +78,40 @@ export const ADMIN_PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(
 export const ADMIN_HTML_CACHE_CONTROL = 'no-store'
 /** Vite 产物带内容哈希，可安全长期缓存。 */
 export const ADMIN_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable'
+
+/** 只能由响应头生效的安全基线；meta 只承载 CSP，其余头不会因为注入 meta 而生效。 */
+const ADMIN_RESPONSE_SECURITY_HEADERS = [
+  'X-Content-Type-Options: nosniff',
+  'Referrer-Policy: strict-origin-when-cross-origin',
+  'X-Frame-Options: DENY',
+  `Strict-Transport-Security: ${ADMIN_STRICT_TRANSPORT_SECURITY}`,
+  `Permissions-Policy: ${ADMIN_PERMISSIONS_POLICY}`,
+  `Content-Security-Policy: ${ADMIN_CONTENT_SECURITY_POLICY}`,
+] as const
+
+/**
+ * 生成静态托管的 `_headers`（Netlify / Cloudflare Pages）。
+ * 与构建期 meta 共用同一 CSP 常量，避免响应头与 meta 各自维护导致策略漂移；
+ * frame-ancestors/HSTS/Permissions-Policy 只能由该文件的响应头承载。
+ */
+export function renderAdminHeadersFile(): string {
+  return [
+    '# 静态托管（Netlify / Cloudflare Pages）安全与缓存基线；Nginx 配置见 web/README.md。',
+    '# 由 admin/src/security-headers.ts 生成，勿手工编辑。',
+    ...renderHeaderRule('/*', ADMIN_HTML_CACHE_CONTROL),
+    ...renderHeaderRule('/assets/*', ADMIN_ASSET_CACHE_CONTROL),
+    '',
+  ].join('\n')
+}
+
+/** 每个规则块都重复全套安全头：托管层不会把 /* 的响应头自动继承给 /assets/*。 */
+function renderHeaderRule(pathPattern: string, cacheControl: string): string[] {
+  return [
+    pathPattern,
+    `  Cache-Control: ${cacheControl}`,
+    ...ADMIN_RESPONSE_SECURITY_HEADERS.map((header) => `  ${header}`),
+  ]
+}
 
 function escapeAttribute(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
