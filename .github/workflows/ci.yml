@@ -1,0 +1,81 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: lint / typecheck / pytest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Ruff lint
+        run: ruff check backend scripts
+
+      - name: Ruff format check
+        run: ruff format --check backend scripts
+
+      - name: Mypy
+        run: mypy backend/app backend/tests scripts
+
+      - name: Pytest with coverage and JUnit
+        run: |
+          mkdir -p reports
+          pytest --cov=app --cov-report=term-missing \
+            --cov-report=json:coverage.json --junitxml=reports/junit.xml
+
+      - name: Coverage thresholds (line/branch >= 80%)
+        run: python scripts/check_coverage.py
+
+  contract:
+    name: contract coverage / traceability
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Pytest for JUnit evidence
+        run: |
+          mkdir -p reports
+          pytest --junitxml=reports/junit.xml
+
+      - name: Contract lint, lock and runtime coverage
+        run: python scripts/check_contract.py
+
+      - name: Traceability chain with JUnit reconciliation
+        run: python scripts/check_traceability.py
