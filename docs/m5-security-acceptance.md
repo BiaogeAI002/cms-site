@@ -1,24 +1,24 @@
 # cms-site M5 安全验收记录（最终复评）
 
 - 验收日期：2026-12-02
-- 验收基线：`main` @ `10d0e8a`（PR #43 合并后；包含 #35、#36、#38、#41、#42、#43 的 M5 工作）
-- CI 证据：[main ci run 46855360369](https://github.com/BiaogeAI002/cms-site/actions/runs/46855360369)（8/8 + `ci-gate`，含 `security / SAST (bandit)`、`security / supply chain (SBOM)`、`mysql migrations`、`web`）；[PR #36 ci run 46851812037](https://github.com/BiaogeAI002/cms-site/actions/runs/46851812037)（8/8 + `ci-gate`）
-- CI artifacts（run 46855360369）：`backend-evidence`、`web-evidence`、`mysql-migration-evidence`、`sast-evidence`、`dependency-audit-evidence`、`gitleaks-results.sarif`、`sbom-cyclonedx`
-- 部署层证据：本地部署测试（item 89，2026-12-02；`main` @ `10d0e8a`；仅 127.0.0.1，非生产）报告与 94 个证据文件见 `local-deploy-test/evidence/`；详见第 9 节
+- 验收基线：`main` @ `cdc3c98`（PR #44/#47 合并后；包含 #35、#36、#38、#41、#42、#43、#44、#45、#47）
+- CI 证据：[main ci run 46871252938](https://github.com/BiaogeAI002/cms-site/actions/runs/46871252938)（8/8 + `ci-gate`，含 `security / SAST (bandit)`、`security / supply chain (SBOM)`、`mysql migrations`、`web`）；[PR #36 ci run 46851812037](https://github.com/BiaogeAI002/cms-site/actions/runs/46851812037)（8/8 + `ci-gate`）
+- CI artifacts（run 46871252938）：`backend-evidence`、`web-evidence`、`mysql-migration-evidence`、`sast-evidence`、`dependency-audit-evidence`、`gitleaks-results.sarif`、`sbom-cyclonedx`
+- 部署层证据：本地部署 R1（item 89，`main` @ `10d0e8a`，94 个证据文件，`local-deploy-test/evidence/`）与 R2（item 89，`main` @ `cdc3c98`，76 个证据文件，`local-deploy-test/evidence-r2/`）；均仅 127.0.0.1、非生产；详见第 9、9.7 节
 - 验收依据：`docs/security-ac.md` AC-SEC-01…24；`docs/spec.md`；`docs/ci-gates.md` 2.4
 - 验收方式：静态审查 + 既有 pytest 节点 + CI 运行/artifact 证据；本轮只更新验收文档，不改业务代码
 
 ## 1. 结论摘要
 
-**M5 安全验收：未通过（NOT PASS）。软件侧安全实现与 CI 门禁已完成；AC-SEC-14 已由本地部署证据关闭，AC-SEC-19 仍缺生产级证据。**
+**M5 安全验收：未通过（NOT PASS）。软件侧与本地部署层已完成；AC-SEC-14 已关闭，AC-SEC-19 本地 8 项已由 R2 证据关闭，仅生产 HTTPS/HSTS/CDN 与生产变量待复验。**
 
 | M5 退出条件 | 结论 | 说明 |
 | --- | --- | --- |
-| required check 全绿 | ✅ PASS | `main` @ `10d0e8a` 的 ci run 46855360369：8/8 + `ci-gate` 全绿（contract、lint/pytest、web、mysql、pip-audit、SAST、gitleaks、SBOM） |
-| P0/P1 安全 AC 无未关闭项 | ❌ FAIL | P0：无；P1：AC-SEC-19（见第 4 节）。AC-SEC-14 已由本地部署证据关闭（生产复验项见第 9 节） |
+| required check 全绿 | ✅ PASS | `main` @ `cdc3c98` 的 ci run 46871252938：8/8 + `ci-gate` 全绿（contract、lint/pytest、web、mysql、pip-audit、SAST、gitleaks、SBOM） |
+| P0/P1 安全 AC 无未关闭项 | ❌ FAIL | P0：无；P1：AC-SEC-19（本地 8 项 PASS，仅生产 HTTPS/HSTS/CDN 与生产变量待复验，见第 4/9.7 节）。AC-SEC-14 已关闭 |
 | 证据可追溯 | ⚠️ PARTIAL | `docs/traceability.json` 仍有 4 条 P1 非安全验收为 `pending_milestone`：`AC-010/020/029/030`（见第 5 节） |
 
-**上线阻断项**：AC-SEC-19（管理端 Nginx 模板入仓、生产 HTTPS/HSTS 与 CDN 下 CSP/Referrer 实测；`/public/v1` 与 `/preview` 的 `no-referrer` 不得被放宽），以及生产环境的真实 IP/可信反代与审计 DB 授权复验。AC-SEC-14 已由本地部署证据关闭（第 9 节）。
+**上线阻断项**：AC-SEC-19 的生产 HTTPS/HSTS 与 CDN 覆盖复验（本地模板/CSP 媒体域/current/双来源等 8 项已由 R2 证据关闭），以及生产环境的真实 IP/可信反代与审计 DB 授权复验。AC-SEC-14 已关闭。
 
 ### 1.1 最终状态总览
 
@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | ✅ PASS | AC-SEC-01…17、20…24 | 实现、测试与 CI 证据齐备；AC-SEC-14 另由本地部署证据关闭（第 9 节） |
 | ✅ PASS（代码层） | AC-SEC-18 | 180 天保留、分批清理、去敏与只追加测试通过；本地 DB 授权证据已留（第 9.3 节）；生产 DB 授权与 cleanup 账号仍需 DBA 复验 |
-| ⚠️ PARTIAL | AC-SEC-19 | 本地部署头验证通过；管理端模板未入仓、生产 HTTPS/HSTS 与 CDN 覆盖未实测 |
+| ⚠️ PARTIAL | AC-SEC-19 | 本地 8 项已由 R2 证据 PASS（模板入仓、CSP 媒体域、三处一致、缩略图加载、管理面收敛、公开端头、current/回滚、模板自检）；仅生产 HTTPS/HSTS/CDN 与生产变量待复验 |
 | ❌ FAIL | 无 | — |
 
 **M5 期间修复/关闭**：AC-SEC-03（自审 reason）、AC-SEC-10（静态/导出清洗）、AC-SEC-14（本地部署证据）、AC-SEC-16（共享限流含 unpublish）、AC-SEC-17（审计字段与采样）、AC-SEC-18（保留/清理代码层）、AC-SEC-20（no-store 与生产 `/docs` 关闭）、AC-SEC-21（SAST 接入）、AC-SEC-22（锁文件与 SBOM）、AC-SEC-23（解析式默认凭据校验）；复验 M-2（cache key SHA-256 + 列 64）与 M-3（审计采样、分批清理 + 独立 cleanup DB、unpublish 限速）已修复。
@@ -55,9 +55,9 @@
 | AC-SEC-16 限流/边界 | P1 | ✅ PASS | `test_shared_runtime.py::test_rate_limit_counter_is_shared_across_sessions`、`test_mysql_concurrency.py::test_real_mysql_shared_rate_limit_and_cache_are_cross_session`、`test_security_hardening.py::test_upload_publish_and_preview_creation_share_action_limits`；`test_auth.py::test_login_is_rate_limited_after_five_failures`、`test_public.py::test_preview_route_headers_binding_rate_limit_and_no_token_logging` | 共享限流/缓存已落地；unpublish 已接入 action limit |
 | AC-SEC-17 审计字段/事件 | P1 | ✅ PASS | `test_audit.py::test_audit_context_covers_denial_public_read_and_preview`、`::test_public_audit_sampling_can_disable_success_and_error_writes`、`test_security_hardening.py::test_management_responses_are_not_cacheable`；`backend/app/audit.py` 统一写 `actor_role/client_ip/user_agent/request_id` | 公开读取审计按 `public_audit_sample_percent` 采样（M-3 已处理），需容量监控 |
 | AC-SEC-18 保留/完整性/去敏 | P1 | ✅ PASS（代码层） | `test_audit.py::test_audit_retention_enforces_180_day_floor_and_removes_older_rows`、`test_mysql_concurrency.py::test_real_mysql_audit_app_account_is_append_only`；`scripts/purge_audit_logs.py`（`audit_cleanup_database_url` + 分批）、`scripts/audit_grants.sql` | 生产 DB 只追加授权仍需 DBA 复验（本地已留证，第 9.3 节）；`audit_grants.sql` 表级 REVOKE 不覆盖 DB 级权限（LOW），文档已要求 SHOW GRANTS 核对 |
-| AC-SEC-19 CSP/安全头 | P1 | ⚠️ PARTIAL | `test_public.py::test_public_reads_only_active_release_and_sets_security_headers`、`::test_preview_route_headers_binding_rate_limit_and_no_token_logging`；本地部署（item 89）：`smoke/header-matrix.txt`、`smoke/public-site.referrer-count.txt`、`smoke/preview.referrer-count.txt`、`smoke/admin-root.txt`、`smoke/admin-me.headers.txt`、`smoke/admin-docs.status.txt`、`13-nginx-templates.txt` | 本地已通过：站点/静态 CSP/HSTS/nosniff/Permissions/strict-origin、`/public/v1` 与 `/preview` 单份 `no-referrer`、管理端 no-store + CSP + X-Frame-Options + `/docs`/`/openapi.json` 404。仍 PARTIAL：管理端 Nginx 模板与 `admin-security-headers.conf` 尚未入 main（PR #44）；生产 HTTPS/HSTS 与 CDN 覆盖未实测；部署模板需同步 `CMS_ADMIN_MEDIA_ORIGIN`；`/srv/cms/current` 路径未统一。`img-src` 的 `data:`/`blob:` 已按 AC-SEC-19 第 5 条复核为本地预览例外（PR #47） |
+| AC-SEC-19 CSP/安全头 | P1 | ⚠️ PARTIAL | R2 本地部署（item 89，`evidence-r2/`）：`11-admin-csp-triple.txt`、`smoke/admin-root.txt`、`smoke/admin-thumbnail-browser.json`、`smoke/media-thumbnail.txt`、`smoke/preview.headers.txt`、`smoke/public-site.referrer-count.txt`、`smoke/admin-*.status.txt`、`12-pointer-final.txt`、`13-rollback-drill.txt`、`11-nginx-templates-default.txt` | 本地 8 项 PASS：管理端模板入仓并加载；CSP 响应头/meta/_headers 三处逐字一致、`img-src` 显式媒体域无通配；管理头 HSTS/Permissions/XFO/nosniff/no-store 齐全；媒体缩略图在管理端上下文实际加载（Playwright `violations=[]`）；`/docs`/`/redoc`/`/openapi.json` 404、未登录 401；公开端头与 `/public/v1`、`/preview` 单份 `no-referrer`；current 与 publish_slots 一致 + v2→v1→v2 回滚；模板自检 `--docker` 通过。仍 PARTIAL：生产 HTTPS/TLS/HSTS 实际行为、真实域名/CDN 头保留、生产构建变量（`CMS_ENV=prod`、媒体域 origin、Secure Cookie）、管理端真实 UI（当前 mock） |
 | AC-SEC-20 管理面收敛 | P1 | ✅ PASS | `test_security_hardening.py::test_management_responses_are_not_cacheable`、`::test_production_disables_docs_and_rejects_default_database_credentials`；`test_errors.py::test_error_details_are_filtered_by_allowlist`、`::test_unexpected_error_returns_internal_error_without_leak` | 无 |
-| AC-SEC-21 CI 安全扫描 | P1 | ✅ PASS | `main` `ci.yml` 的 `sast` job（bandit 1.8.6，`ci-gate` 必需项，上传 `sast-evidence`）；main run 46855360369：SAST、gitleaks、Python dependency audit、SBOM 均通过 | 如需豁免，按 `# nosec` 记录理由与到期日；当前无豁免 |
+| AC-SEC-21 CI 安全扫描 | P1 | ✅ PASS | `main` `ci.yml` 的 `sast` job（bandit 1.8.6，`ci-gate` 必需项，上传 `sast-evidence`）；main run 46871252938：SAST、gitleaks、Python dependency audit、SBOM 均通过 | 如需豁免，按 `# nosec` 记录理由与到期日；当前无豁免 |
 | AC-SEC-22 依赖与供应链 | P1 | ✅ PASS | `requirements.lock`；CI `supply_chain` job 按锁文件 audit 并生成/上传 CycloneDX SBOM；`test_security_hardening.py::test_supply_chain_gate_and_audit_grants_are_least_privilege`；Actions SHA/Dependabot | 锁文件未生成 hash、后端安装仍用 pyproject 范围为 LOW |
 | AC-SEC-23 启动期配置校验 | P1 | ✅ PASS | `test_config.py` 全量通过；`test_security_hardening.py::test_production_rejects_encoded_or_case_variant_default_credentials`、`::test_production_allows_non_default_database_credentials`；`config.py` 使用 `make_url` 解析 user/password | 无 |
 | AC-SEC-24 媒体删除/引用保护 | P1 | ✅ PASS | `test_media.py::test_media_referenced_by_article_cannot_be_deleted`、`::test_media_reference_with_query_and_fragment_still_blocks_delete`；区块媒体引用保存时登记 | 无 |
@@ -70,7 +70,7 @@
 
 | 项 | 缺口 | 需完成 |
 | --- | --- | --- |
-| AC-SEC-19 | 管理端 Nginx 配置为本地临时配置，未入仓（PR #44 在途）；生产 HTTPS/HSTS、CDN 覆盖与 `/srv/cms/current` 路径未统一；部署模板需同步显式媒体域；预览 200 响应的 CSP 未由本次烟雾直接留证。管理端 CSP 由 PR #47（待合并）统一 meta/_headers 来源，`data:`/`blob:` 例外已复核（第 9.6 节） | 将管理端 Nginx 模板/头片段合入 main（PR #44）并同步 `CMS_ADMIN_MEDIA_ORIGIN`；在部署/预发 HTTPS 环境按 `docs/deployment.md` 9.2.1 验证 CSP/HSTS/Permissions/Referrer/nosniff；确认 CDN 不覆盖 `/public/v1`、`/preview` 的 `no-referrer`；统一 current 路径 |
+| AC-SEC-19 | 本地 8 项已由 R2 证据关闭；仅生产 HTTPS/TLS/HSTS 实际行为、真实域名/CDN 头保留、生产构建变量（`CMS_ENV=prod`、媒体域 origin、Secure Cookie）与管理端真实 UI（当前 mock）待复验（第 9.7 节） | 生产/预发 HTTPS 环境按 `docs/deployment.md` 9.2.1 验证 CSP/HSTS/Permissions/Referrer/nosniff；确认 CDN 不覆盖 `/public/v1`、`/preview` 的 `no-referrer`；用生产变量重建管理端并复验真实 UI |
 | 部署：真实 IP/可信反代 | 本地已留证 Nginx 以 `$remote_addr` 覆盖 XFF、伪造 XFF 未进入审计；生产仍需在真实代理链复验 | 部署流水线强制可信代理覆盖 XFF；完成真实 IP 证据 |
 | 部署：审计 DB 授权 | 本地已留证应用账号 `audit_logs` 仅 SELECT/INSERT、cleanup 仅 SELECT/DELETE、UPDATE/DELETE 被拒；生产账号/主机仍需 DBA 执行 | 在生产 DB 执行 `scripts/audit_grants.sql` 并用 `SHOW GRANTS` 归档；验证 cleanup 账号可分批清理 |
 | LOW：manifest/内容 ID | `content.json` 已去 tag ID，但 `manifest.json` 重新包含 resource_id/revision_id，`channel_id`/site/channel ID 仍在 | 确认 manifest 最小化口径；若 M5 要求去除内部 ID，需补齐（不阻断） |
@@ -78,26 +78,26 @@
 
 ## 5. 证据可追溯性
 
-- `docs/traceability.json`（`main` @ `10d0e8a`）仍未 covered：`AC-010`、`AC-020`、`AC-029`、`AC-030`（均 P1，`pending_milestone`，均非 AC-SEC 安全项）；`AC-023`、`AC-027` 为 `gate` 状态，已绑定 CI 脚本。**M5 “证据可追溯”条件仍未完全满足。**
-- **PR #36** 已 squash 合并为 `main` @ `40d43c7`（原 head 24147b8）；**PR #38** 已合并为 `main` @ `9788763`；**PR #43** 已合并为 `main` @ `10d0e8a`；`docs/traceability.json` 与 `scripts/check_traceability.py` 的冲突已解决。
-- **AC-SEC-14/19 部署层证据边界**：PR #35 的 web E2E 使用 `web/tests/e2e/support.ts` 自建静态/媒体服务器，其响应头由测试服务器提供，**不能代表 deploy/nginx 模板已生效**；PR #42 的 `scripts/check_nginx_templates.sh --docker` 只在本地 `nginx:1.28-alpine` 容器验证模板，也**不是真实部署环境**。第 9 节的本地部署测试（item 89）提供了真实 Nginx 运行证据：AC-SEC-14 据此关闭；AC-SEC-19 仅关闭本地可验证部分，管理端模板入仓与生产 HTTPS/CDN 复验仍未完成。
+- `docs/traceability.json`（`main` @ `cdc3c98`）仍未 covered：`AC-010`、`AC-020`、`AC-029`、`AC-030`（均 P1，`pending_milestone`，均非 AC-SEC 安全项）；`AC-023`、`AC-027` 为 `gate` 状态，已绑定 CI 脚本。**M5 “证据可追溯”条件仍未完全满足。**
+- **PR #36** 已 squash 合并为 `main` @ `40d43c7`（原 head 24147b8）；**PR #38** 已合并为 `main` @ `9788763`；**PR #43** 已合并为 `main` @ `10d0e8a`；**PR #44/#47** 已合并（`cdc3c98` / `88c704c`）；`docs/traceability.json` 与 `scripts/check_traceability.py` 的冲突已解决。
+- **AC-SEC-14/19 部署层证据边界**：PR #35 的 web E2E 使用 `web/tests/e2e/support.ts` 自建静态/媒体服务器，其响应头由测试服务器提供，**不能代表 deploy/nginx 模板已生效**；PR #42 的 `scripts/check_nginx_templates.sh --docker` 只在本地 `nginx:1.28-alpine` 容器验证模板，也**不是真实部署环境**。第 9 节的本地部署测试（item 89）提供了真实 Nginx 运行证据：AC-SEC-14 据此关闭；AC-SEC-19 本地 8 项已由 R2 证据关闭，仅生产 HTTPS/CDN 与生产变量/真实 UI 待复验。
 
 ## 6. M5 退出结论
 
 | 条件 | 结果 |
 | --- | --- |
-| required check 全绿 | ✅（`main` @ `10d0e8a` run 46855360369：8/8 + `ci-gate`） |
-| P0/P1 无未关闭项 | ❌（P0：无；P1：AC-SEC-19；生产 HTTPS/CDN/管理端模板与真实 IP/审计 DB 授权复验） |
+| required check 全绿 | ✅（`main` @ `cdc3c98` run 46871252938：8/8 + `ci-gate`） |
+| P0/P1 无未关闭项 | ❌（P0：无；P1：AC-SEC-19 仅生产 HTTPS/TLS/HSTS、CDN 与生产变量/真实 UI 待复验；另真实 IP/审计 DB 授权生产复验） |
 | 证据可追溯 | ⚠️（本记录已映射测试；`traceability.json` 的 AC-010/020/029/030 仍为 `pending_milestone`） |
 
-**结论：M5 安全验收未通过，不得据此上线。** 软件侧安全实现与 CI 门禁已完成（AC-SEC-10/23、M-2/M-3、SAST 等均已关闭），AC-SEC-14 已由本地部署证据关闭；剩余安全阻断为 AC-SEC-19（管理端 Nginx 模板入仓、生产 HTTPS/HSTS 与 CDN 覆盖、部署模板同步显式媒体域、current 路径统一）及真实 IP/审计 DB 授权的生产复验，另有 `traceability.json` 的 4 条 P1 非安全条目同步。完成第 4 节与第 9 节复验项后重新执行本验收。
+**结论：M5 安全验收未通过，不得据此上线。** 软件侧与本地部署层已完成：AC-SEC-10/23、M-2/M-3、SAST 等已关闭，AC-SEC-14 已关闭，AC-SEC-19 本地 8 项已由 R2 证据关闭。剩余安全阻断仅为 AC-SEC-19 的生产 HTTPS/TLS/HSTS 实际行为、真实域名/CDN 头保留、生产构建变量与管理端真实 UI 复验，以及真实 IP/审计 DB 授权的生产复验；另有 `traceability.json` 的 4 条 P1 非安全条目同步。完成第 4 节与第 9.7 节生产复验后重新执行本验收。
 
 ## 7. 软件侧完成 / 部署后补证边界
 
 | 项目 | 软件侧状态 | 部署后需补证 |
 | --- | --- | --- |
 | AC-SEC-14 媒体交付 | 解码限制、nosniff/PDF attachment 配置与模板已提交；本地部署实测通过（第 9.1 节） | 生产复验真实媒体域名/TLS/CDN 是否保留 `Content-Disposition`/`nosniff`，统一媒体存储与 current 路径 |
-| AC-SEC-19 安全响应头 | 页面/静态 `strict-origin-when-cross-origin`、`/public/v1` 与 `/preview` `no-referrer` 已实现；本地部署头验证通过（第 9.2 节）；管理端 CSP 由 PR #47（待合并）统一 meta/_headers 来源，`data:`/`blob:` 例外已复核（第 9.6 节） | 管理端 Nginx 模板入仓并同步显式媒体域；生产 HTTPS/HSTS 与 CDN 覆盖下逐路径 `curl -I` 复验；统一 current 路径 |
+| AC-SEC-19 安全响应头 | 页面/静态 `strict-origin-when-cross-origin`、`/public/v1` 与 `/preview` `no-referrer` 已实现；R2 本地部署 8 项 PASS（第 9.7 节）；管理端 CSP 三处一致、模板与 current 路径入仓，`data:`/`blob:` 例外已复核（第 9.6 节） | 生产 HTTPS/TLS/HSTS 与 CDN 覆盖下逐路径 `curl -I` 复验；用生产变量重建管理端并复验真实 UI |
 | AC-SEC-18 审计 DB | 保留/清理/去敏/只追加代码与测试通过；本地 `SHOW GRANTS` 与拒绝写已留证（第 9.3 节） | 生产 DB 由 DBA 执行 `scripts/audit_grants.sql`，`SHOW GRANTS` 归档；验证独立 cleanup 账号 |
 | 真实 IP/可信反代 | 本地 Nginx 以 `$remote_addr` 覆盖 XFF，伪造 XFF 未进入审计（第 9.3 节） | 生产部署流水线强制可信代理覆盖 XFF；完成真实 IP 证据 |
 | 追踪链 | 安全 AC 均已绑定测试 | `AC-010/020/029/030` 四条 P1 非安全条目的 `pending_milestone` 同步 |
@@ -110,7 +110,7 @@
 2. 验证媒体交付：图片内联、PDF `Content-Disposition: attachment`、未知类型 `application/octet-stream` 与 `X-Content-Type-Options: nosniff`。
 3. 执行 `scripts/audit_grants.sql` 并归档 `SHOW GRANTS`；验证 `audit_cleanup_database_url` 独立账号可分批清理。
 4. 同步 `docs/traceability.json` 中 `AC-010/020/029/030` 的测试绑定与状态，确保 `scripts/check_traceability.py` 通过。
-5. 重新执行本验收；AC-SEC-19 只有管理端 Nginx 模板入仓并在生产/预发 HTTPS 环境完成 CSP/CDN 复验后才能从 PARTIAL 改为 PASS；AC-SEC-14 的生产复验属边界确认。
+5. 重新执行本验收；AC-SEC-19 本地 8 项已 PASS，只有生产/预发 HTTPS 环境完成 CSP/CDN 与生产变量/真实 UI 复验后才能从 PARTIAL 改为 PASS；AC-SEC-14 的生产复验属边界确认。
 
 ## 9. 本地部署证据复评（2026-12-02）
 
@@ -125,24 +125,25 @@
 - 结论：AC-SEC-14 由 PARTIAL 改为 ✅ PASS（本地部署证据）。
 - 生产复验（边界）：真实媒体域名/TLS/CDN 是否保留 `Content-Disposition`/`nosniff`；生产媒体存储路径；独立域名/路径的最终拓扑。
 
-### 9.2 AC-SEC-19：本地部署层 PARTIAL
+### 9.2 AC-SEC-19：本地部署层 8 项 PASS，生产边界保留
 
-本地通过：
+R2 本地部署（item 89，`main` @ cdc3c98，`evidence-r2/`）在以下本地可验证项全部通过：
 
-- 站点页面/静态（`/`、`/sitemap.xml`、`/robots.txt`、`/assets/*`）：CSP、HSTS、nosniff、`strict-origin-when-cross-origin`、Permissions 齐全；`script-src 'self'` 无 `unsafe-inline`/`unsafe-eval`；`img-src` 未使用 `https:` 通配。
-- `/public/v1/site`：`Referrer-Policy: no-referrer` 恰好 1 份、`cache-control: no-store`、CSP/HSTS/nosniff/Permissions 齐全。
-- `/preview`：`no-referrer` 1 份、`no-store`、nosniff、`X-Robots-Tag`；预览 HTML CSP（`default-src 'none'`）由 `scripts/check_nginx_templates.sh --docker` 模板校验与应用测试覆盖；本次 preview curl 为 401（`PREVIEW_INVALID`），未直接留证 200 HTML CSP。
-- 管理端：`no-store`、CSP（`frame-ancestors 'none'`）、`X-Frame-Options: DENY`、HSTS、Permissions（含 `payment=()`）、nosniff；`/docs`、`/openapi.json`、`/media/*` 边缘 404；未登录 `/api/v1/auth/me` 401 + no-store。
-- HSTS 头在 HTTP 回环响应中存在，但 HTTP 下浏览器不会执行 HSTS。
+1. 管理端模板入仓并实际加载：`deploy/nginx/admin.conf.example` 与 `admin-security-headers.conf` 来自 main；`nginx -T` 可见（`12-nginx-T.txt`、`nginx-config/DIFFS.txt`）。
+2. 管理端 CSP：响应头、构建期 meta、`_headers` 三处逐字一致（`11-admin-csp-triple.txt`）；`img-src 'self' https://127.0.0.1:18443 data: blob:`，显式媒体 origin，无 `https:`/`*` 通配；`script-src 'self'`。
+3. 管理端安全头：HSTS、nosniff、strict-origin、X-Frame-Options DENY、Permissions（含 `payment=()`）、no-store 齐全（`smoke/admin-root.txt`）。
+4. 管理端媒体缩略图：真实 API 返回媒体域 URL，`curl` 200 `image/png` + nosniff（`smoke/media-thumbnail.txt`）；Playwright 在管理端页面上下文加载成功，`violations=[]`（`smoke/admin-thumbnail-browser.json`）。
+5. 管理面收敛：`/docs`、`/redoc`、`/openapi.json` 404；未登录 `/api/v1/auth/me` 401 + no-store（`smoke/admin-*.status.txt`、`smoke/admin-me.headers.txt`）。
+6. 公开端：页面/静态 CSP/HSTS/Permissions/nosniff/strict-origin；`/public/v1` 与 `/preview` 各 1 份 `no-referrer`；预览 200 且 CSP `default-src 'none'`（`smoke/home.txt`、`smoke/public-site.referrer-count.txt`、`smoke/preview.headers.txt`）。
+7. current 路径统一：仓库模板与运行时均使用 `/srv/cms/releases/current`；current 与 `publish_slots` 一致；v2→v1→v2 回滚通过（`12-pointer-final.txt`、`13-rollback-drill.txt`）。
+8. 模板自检：`scripts/check_nginx_templates.sh --docker`（默认媒体域）全部 ok（`11-nginx-templates-default.txt`）。
 
-保持 PARTIAL 的原因：
+保持 PARTIAL 的原因（仅生产/预发边界）：
 
-1. 管理端 Nginx 配置为本地临时配置；`main` 与 `deploy-blockers` 分支均无 `deploy/nginx/admin.conf.example`，管理端部署头不可从仓库复现（`evidence/nginx-config/conf.d/admin.conf` 为未提交临时文件）。
-2. 本地仅 HTTP，未验证 HTTPS/TLS、证书链与 HSTS 实际行为；`CMS_ENV=dev`（生产要求 https/secure cookie）。
-3. 未验证 CDN/边缘是否重写/叠加 CSP、Referrer、HSTS；`/public/v1` 与 `/preview` 的 `no-referrer` 只证明本地 Nginx 单份。
-4. 管理端 CSP 由 PR #47（待合并）统一为单一来源（`ADMIN_CONTENT_SECURITY_POLICY`，构建期 meta 与 `_headers` 逐字一致）；`img-src` 的 `data:`/`blob:` 经复核为本地预览例外（第 9.6 节）。部署模板尚未同步显式媒体域（PR #44）。
-5. `site.conf.example` root `/srv/cms/current` 与代码/Worker `/srv/cms/releases/current` 未统一；本次按代码路径。
-6. 生产真实 IP/可信反代与审计 DB 授权需复验（本地证据见 9.3）。
+1. 本地站点/管理端仍 HTTP；未验证 HTTPS/TLS、证书链与浏览器 HSTS 实际行为（HSTS 仅头部存在）。
+2. 媒体域为 `https://127.0.0.1:18443`（自签），非真实域名；未验证 CDN 是否保留/剥离 CSP、HSTS、Referrer、Content-Disposition。
+3. 生产构建变量未验证：`CMS_ENV=prod`、`CMS_ADMIN_MEDIA_ORIGIN` 设为真实媒体域 origin、Secure Cookie。
+4. 管理端当前为 M2 mock；本轮用真实 API `media.url` 验证 CSP 放行，生产需在接入真实 API 的 UI 复验。
 
 ### 9.3 其他本地证据（AC-SEC-18 / 真实 IP）
 
@@ -152,13 +153,20 @@
 
 ### 9.4 偏离项（本地相对 runbook）
 
-1. HTTP 而非 HTTPS；2. `CMS_ENV=dev`；3. 路径本地化（`/tmp/cms-local-deploy`，端口 18000/18080-18082）；4. 管理端 Nginx 模板缺失；5. 站点 base URL 为 `https://cms.e2e.test`；6. 字体子集重生成（已恢复）；7. 部署产物与 Worker 产物并列（runbook 附录 B #4 未定稿）；8. MySQL 8.4 备份账号改用 `REPLICATION CLIENT`；9. PyMySQL 临时安装 `cryptography`；10. 回滚演练用文件系统 `current` 切换，未走 API rollback。
+1. 本地站点/管理端 HTTP（无 TLS）；媒体 server 自签 TLS 以满足 `CMS_ADMIN_MEDIA_ORIGIN` 的 https 校验。
+2. `CMS_ENV=dev`（生产要求 Secure Cookie 与 https 媒体/预览 URL）。
+3. 端口/路径本地化（MySQL 13306、API 18000、站点 18080、管理端 18081、媒体 18443；`/srv/cms/*` → `/tmp/cms-local-deploy/*`）。
+4. 媒体域使用回环 IP `https://127.0.0.1:18443` 代替生产域名；CSP 契约仍为显式 origin，未放宽通配。
+5. 字体子集重新生成（已恢复，未提交）。
+6. 模板检查器按默认占位媒体域运行；部署时需以实际 `CMS_ADMIN_MEDIA_ORIGIN` 替换片段并保持与构建期一致。
+7. 管理端当前为 M2 mock；用真实 API `media.url` 验证缩略图加载。
+8. 旧 release `activation_state` 仍为 `active`（指针以 `publish_slots` 为准；不影响 AC-SEC-19）。
 
 ### 9.5 对 M5 结论的影响
 
 - AC-SEC-14 关闭，P0 无未关闭项。
-- AC-SEC-19 仍 PARTIAL（管理端模板入仓、生产 HTTPS/HSTS、CDN 覆盖、部署模板同步显式媒体域、current 路径统一）；`data:`/`blob:` 例外本身已复核通过。
-- M5 仍为 NOT PASS；剩余安全阻断仅 AC-SEC-19 及生产复验项。
+- AC-SEC-19 本地 8 项 PASS；仅生产 HTTPS/TLS/HSTS、真实域名/CDN、生产构建变量与管理端真实 UI 待复验。
+- M5 仍为 NOT PASS；剩余安全阻断仅 AC-SEC-19 的生产复验项及非安全 traceability 跟踪项。
 
 ### 9.6 管理端 CSP `data:`/`blob:` 例外复核（PR #47）
 
@@ -168,4 +176,14 @@
 - 单一来源：`web/admin/src/security-headers.ts::ADMIN_CONTENT_SECURITY_POLICY`；构建期 meta、`dist/_headers` 与 README/Nginx 示例逐字一致，`security-headers.test.ts` 断言。
 - 生产配置：构建时用 `CMS_ADMIN_MEDIA_ORIGIN` 指定真实 https origin；默认 `https://media.example.com` 只是示例域，生产不得沿用。
 - 移除条件：M4 接入服务端媒体地址后评估移除 `data:`/`blob:`；移除前重新安全复核；新增图片来源必须显式配置媒体域。
-- 未完成：PR #47 尚未合并；部署模板 PR #44 的 `admin-security-headers.conf` 仍需同步 `img-src 'self' <explicit media> data: blob:`。
+- 已合入：PR #47（admin CSP 媒体域与 meta/_headers 单一来源）与 PR #44（`admin.conf.example`、`admin-security-headers.conf`、`/srv/cms/releases/current`）均已合入 main（cdc3c98）。
+- 已完成：部署轨道 R2 用仓库模板重跑本地部署，AC-SEC-19 本地 8 项 PASS（第 9.7 节）。
+- 未完成：生产 HTTPS/TLS/HSTS、真实域名/CDN、生产构建变量与管理端真实 UI 复验。
+
+### 9.7 R2 本地部署复测证据（2026-12-02）
+
+- 基线 `main` @ `cdc3c98`（PR #44/#47 已合）；报告 `local-deploy-test/evidence-r2/LOCAL-DEPLOY-REPORT-R2.md`，76 个证据文件。
+- 本轮使用仓库 `admin.conf.example`、`admin-security-headers.conf`、`site.conf.example`，仅做部署参数本地化；管理端构建 `CMS_ADMIN_MEDIA_ORIGIN=https://127.0.0.1:18443`，媒体域自签 TLS。
+- 关键证据：`11-admin-csp-triple.txt`（响应头/meta/nginx CSP 逐字一致）、`smoke/admin-root.txt`、`smoke/admin-thumbnail-browser.json`（`loaded=true`、`violations=[]`）、`smoke/media-thumbnail.txt`、`smoke/public-site.referrer-count.txt`、`smoke/preview.headers.txt`（200 + `default-src 'none'`）、`smoke/admin-*.status.txt`（404）、`12-pointer-final.txt`、`13-rollback-drill.txt`、`11-nginx-templates-default.txt`。
+- 与 R1 差异：R1 使用本地临时管理端配置、CSP 双来源、current 路径不一致；R2 已改为仓库模板、单一 CSP 来源、`/srv/cms/releases/current` 统一路径。
+- 结论：AC-SEC-19 本地 8 项 PASS；生产边界见 9.2，未关闭项仅生产环境复验。
