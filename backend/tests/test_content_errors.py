@@ -357,3 +357,37 @@ def test_navigation_depth_and_uuid_format_are_enforced(
         },
     )
     assert invalid_page.status_code == 422
+
+
+def test_empty_uuid_strings_are_rejected_before_service_logic(
+    authenticated: Callable[[str], TestClient],
+) -> None:
+    editor = authenticated("editor")
+    channel = editor.post(
+        "/api/v1/channels",
+        json={"name": "UUID", "slug": "uuid"},
+    ).json()
+    page = editor.post(
+        "/api/v1/pages",
+        json={"channel_id": channel["id"], "title": "UUID page", "slug": "uuid-page"},
+    ).json()
+    assert (
+        editor.patch(
+            f"/api/v1/pages/{page['id']}",
+            json={"channel_id": "", "revision": 1},
+        ).status_code
+        == 422
+    )
+    assert (
+        editor.post(
+            "/api/v1/articles",
+            json={
+                "channel_id": channel["id"],
+                "title": "Empty cover",
+                "slug": "empty-cover",
+                "body_html": "<p>Body</p>",
+                "cover_media_id": "",
+            },
+        ).status_code
+        == 422
+    )

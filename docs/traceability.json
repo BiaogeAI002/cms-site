@@ -15,7 +15,9 @@
         "AC-001",
         "AC-006",
         "AC-007",
-        "AC-034"
+        "AC-034",
+        "AC-040",
+        "AC-041"
       ]
     },
     {
@@ -2183,7 +2185,8 @@
       "tests": [
         "backend/tests/test_auth.py::test_role_matrix_and_logout_revocation",
         "backend/tests/test_auth.py::test_author_cannot_read_or_update_another_authors_draft",
-        "backend/tests/test_auth.py::test_role_permission_sets_match_spec"
+        "backend/tests/test_auth.py::test_role_permission_sets_match_spec",
+        "backend/tests/test_auth.py::test_endpoint_permission_matrix_representatives"
       ]
     },
     {
@@ -2206,7 +2209,8 @@
       "test_status": "covered",
       "tests": [
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update",
-        "backend/tests/test_content.py::test_image_src_filter_uses_parsed_attributes"
+        "backend/tests/test_content.py::test_image_src_filter_uses_parsed_attributes",
+        "backend/tests/test_content.py::test_richtext_whitelist_payload_matrix"
       ]
     },
     {
@@ -2245,7 +2249,8 @@
         "backend/tests/test_auth.py::test_login_sets_secure_attributes_and_me_returns_session",
         "backend/tests/test_auth.py::test_invalid_and_unknown_login_are_indistinguishable",
         "backend/tests/test_auth.py::test_login_is_rate_limited_after_five_failures",
-        "backend/tests/test_auth.py::test_login_rotates_prior_cookie_and_rejects_untrusted_origin"
+        "backend/tests/test_auth.py::test_login_rotates_prior_cookie_and_rejects_untrusted_origin",
+        "backend/tests/test_auth.py::test_login_ip_limit_blocks_email_rotation"
       ]
     },
     {
@@ -2293,7 +2298,8 @@
         "backend/tests/test_content.py::test_site_and_navigation_revision_updates",
         "backend/tests/test_content.py::test_page_crud_revision_and_shared_slug_namespace",
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update",
-        "backend/tests/test_media.py::test_media_upload_update_list_and_delete"
+        "backend/tests/test_media.py::test_media_upload_update_list_and_delete",
+        "backend/tests/test_content.py::test_title_only_article_update_preserves_tag_order"
       ]
     },
     {
@@ -2397,7 +2403,8 @@
         "backend/tests/test_errors.py::test_not_found_uses_unified_error_envelope",
         "backend/tests/test_errors.py::test_validation_error_hides_raw_input",
         "backend/tests/test_errors.py::test_unexpected_error_returns_internal_error_without_leak",
-        "backend/tests/test_errors.py::test_error_details_are_filtered_by_allowlist"
+        "backend/tests/test_errors.py::test_error_details_are_filtered_by_allowlist",
+        "backend/tests/test_auth.py::test_long_request_id_is_persisted_in_audit"
       ]
     },
     {
@@ -2539,7 +2546,8 @@
         "backend/tests/test_config.py::test_production_rejects_non_httponly_cookie",
         "backend/tests/test_config.py::test_samesite_none_requires_secure_cookie",
         "backend/tests/test_config.py::test_wildcard_cors_origin_is_rejected",
-        "backend/tests/test_main.py::test_dev_settings_emit_explicit_warning"
+        "backend/tests/test_main.py::test_dev_settings_emit_explicit_warning",
+        "backend/tests/test_main.py::test_production_requires_https_media_base_url"
       ]
     },
     {
@@ -2602,6 +2610,29 @@
       "tests": [
         "backend/tests/test_content.py::test_channel_tree_move_and_cascaded_paths",
         "backend/tests/test_content_errors.py::test_channel_filter_depth_and_cascade_branches"
+      ]
+    },
+    {
+      "id": "AC-040",
+      "title": "M1 JSON 与 multipart 请求体上限",
+      "feature": "F-001",
+      "priority": "P0",
+      "verification": "集成：JSON 与 multipart 请求在框架解析前按配置上限返回 413，不进入数据库或业务处理器。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_main.py::test_json_body_is_rejected_before_parsing",
+        "backend/tests/test_main.py::test_multipart_body_is_rejected_before_parser"
+      ]
+    },
+    {
+      "id": "AC-041",
+      "title": "M1 bootstrap 管理员密码安全输入",
+      "feature": "F-001",
+      "priority": "P1",
+      "verification": "集成：bootstrap 从环境变量或隐藏提示读取管理员密码，不接受命令行密码参数。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_bootstrap.py::test_bootstrap_cli_reads_password_from_environment"
       ]
     }
   ]

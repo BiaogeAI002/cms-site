@@ -73,14 +73,25 @@ def reset_auth_rate_limits() -> None:
 def _consume_attempt_rates(settings: Settings, request_ip: str, now: datetime) -> None:
     """在昂贵密码哈希前限制单 IP 与全局登录尝试速率。"""
 
-    def consume(bucket: deque[datetime], limit: int) -> None:
+    def prune(bucket: deque[datetime]) -> None:
         while bucket and now - bucket[0] >= timedelta(seconds=settings.login_rate_window_seconds):
             bucket.popleft()
+
+    def consume(bucket: deque[datetime], limit: int) -> None:
+        prune(bucket)
         if len(bucket) >= limit:
             raise ApiError(429, ErrorCode.RATE_LIMITED)
         bucket.append(now)
 
     with _rate_limit_lock:
+        for key, bucket in list(_ip_attempts.items()):
+            prune(bucket)
+            if not bucket:
+                del _ip_attempts[key]
+        for site_id, bucket in list(_global_attempts.items()):
+            prune(bucket)
+            if not bucket:
+                del _global_attempts[site_id]
         ip_bucket = _ip_attempts.setdefault((settings.site_id, request_ip), deque())
         global_bucket = _global_attempts.setdefault(settings.site_id, deque())
         consume(ip_bucket, settings.login_ip_rate_limit)

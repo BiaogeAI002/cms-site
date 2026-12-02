@@ -161,7 +161,7 @@ class ChannelView(OutputModel):
 class ChannelCreateRequest(StrictModel):
     name: str = Field(min_length=1, max_length=80)
     slug: Slug
-    parent_id: str | None = None
+    parent_id: UUID | None = None
     description: str | None = Field(default=None, max_length=500)
     sort_order: int = Field(default=0, ge=0)
     status: ChannelStatus = "enabled"
@@ -176,7 +176,7 @@ class ChannelUpdateRequest(StrictModel):
 
 
 class ChannelMoveRequest(StrictModel):
-    parent_id: str | None
+    parent_id: UUID | None
     sort_order: int = Field(ge=0)
     revision: int = Field(ge=1)
 
@@ -231,14 +231,14 @@ class PageDetail(PageSummary):
 
 
 class PageCreateRequest(StrictModel):
-    channel_id: str
+    channel_id: UUID
     title: str = Field(min_length=1, max_length=200)
     slug: Slug
     seo: SeoMeta | None = None
 
 
 class PageUpdateRequest(StrictModel):
-    channel_id: str | None = None
+    channel_id: UUID | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
     slug: Slug | None = None
     seo: SeoMeta | None = None
@@ -280,24 +280,24 @@ class ArticleDetail(ArticleSummary):
 
 
 class ArticleCreateRequest(StrictModel):
-    channel_id: str
+    channel_id: UUID
     title: str = Field(min_length=1, max_length=200)
     slug: Slug
     summary: str = Field(default="", max_length=500)
     body_html: str = Field(min_length=1, max_length=200_000)
-    cover_media_id: str | None = None
-    tag_ids: list[str] = Field(default_factory=list, max_length=30)
+    cover_media_id: UUID | None = None
+    tag_ids: list[UUID] = Field(default_factory=list, max_length=30)
     seo: SeoMeta | None = None
 
 
 class ArticleUpdateRequest(StrictModel):
-    channel_id: str | None = None
+    channel_id: UUID | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
     slug: Slug | None = None
     summary: str | None = Field(default=None, max_length=500)
     body_html: str | None = Field(default=None, min_length=1, max_length=200_000)
-    cover_media_id: str | None = None
-    tag_ids: list[str] | None = Field(default=None, max_length=30)
+    cover_media_id: UUID | None = None
+    tag_ids: list[UUID] | None = Field(default=None, max_length=30)
     seo: SeoMeta | None = None
     revision: int = Field(ge=1)
 

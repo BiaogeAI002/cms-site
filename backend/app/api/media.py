@@ -55,14 +55,14 @@ def list_media(
     status_code=201,
     dependencies=[Depends(require_permission("media.write"))],
 )
-async def upload_media(
+def upload_media(
     db: Db,
     settings: Config,
     request: Request,
     file: Annotated[UploadFile, File(...)],
     alt_text: Annotated[str | None, Form()] = None,
 ) -> MediaView:
-    content = await file.read(settings.upload_max_bytes + 1)
+    content = file.file.read(settings.upload_max_bytes + 1)
     actor: Actor = request.state.actor
     return service.upload_media(
         db,

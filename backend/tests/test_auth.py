@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from io import BytesIO
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -176,6 +178,76 @@ def test_role_permission_sets_match_spec() -> None:
         "publish.manage",
     }
     assert ROLE_PERMISSIONS["admin"] == ROLE_PERMISSIONS["editor"] | {"site.manage"}
+
+
+def test_endpoint_permission_matrix_representatives(
+    authenticated: Callable[[str], TestClient],
+) -> None:
+    clients = {role: authenticated(role) for role in ("admin", "editor", "author", "reviewer")}
+    for client in clients.values():
+        assert client.get("/api/v1/site").status_code == 200
+
+    admin_site = clients["admin"].patch(
+        "/api/v1/site",
+        json={"name": "Matrix CMS", "revision": 1},
+    )
+    assert admin_site.status_code == 200
+    for role in ("editor", "author", "reviewer"):
+        response = clients[role].patch(
+            "/api/v1/site",
+            json={"name": "Denied", "revision": 2},
+        )
+        assert response.status_code == 403
+
+    for role in ("admin", "editor"):
+        tag = clients[role].post(
+            "/api/v1/tags",
+            json={"name": f"{role} tag", "slug": f"{role}-tag"},
+        )
+        assert tag.status_code == 201
+    for role in ("author", "reviewer"):
+        assert (
+            clients[role]
+            .post(
+                "/api/v1/tags",
+                json={"name": f"{role} tag", "slug": f"{role}-tag"},
+            )
+            .status_code
+            == 403
+        )
+
+    channel = (
+        clients["editor"]
+        .post(
+            "/api/v1/channels",
+            json={"name": "Matrix", "slug": "matrix"},
+        )
+        .json()
+    )
+    page = clients["author"].post(
+        "/api/v1/pages",
+        json={"channel_id": channel["id"], "title": "Matrix page", "slug": "matrix-page"},
+    )
+    assert page.status_code == 201
+    assert clients["reviewer"].get(f"/api/v1/pages/{page.json()['id']}").status_code == 200
+
+    image_buffer = BytesIO()
+    Image.new("RGB", (1, 1)).save(image_buffer, format="PNG")
+    for role in ("admin", "editor", "author"):
+        media = clients[role].post(
+            "/api/v1/media",
+            files={"file": (f"{role}.png", image_buffer.getvalue(), "image/png")},
+        )
+        assert media.status_code == 201
+    assert (
+        clients["reviewer"]
+        .post(
+            "/api/v1/media",
+            files={"file": ("reviewer.png", image_buffer.getvalue(), "image/png")},
+        )
+        .status_code
+        == 403
+    )
 
 
 def test_author_cannot_read_or_update_another_authors_draft(

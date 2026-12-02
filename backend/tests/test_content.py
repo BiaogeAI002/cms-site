@@ -93,6 +93,11 @@ def test_channel_tree_move_and_cascaded_paths(
         json={"status": "disabled", "revision": 1},
     )
     assert disabled_parent.status_code == 200
+    stale_channel = admin.patch(
+        f"/api/v1/channels/{root.json()['id']}",
+        json={"status": "enabled", "revision": 1},
+    )
+    assert stale_channel.status_code == 409
     rejected_child = admin.post(
         "/api/v1/channels",
         json={"name": "Hidden", "slug": "hidden", "parent_id": root.json()["id"]},
@@ -288,6 +293,61 @@ def test_image_src_filter_uses_parsed_attributes(
     assert 'src="https://cdn.example/safe.png"' in body
 
 
+def test_title_only_article_update_preserves_tag_order(
+    authenticated: Callable[[str], TestClient],
+) -> None:
+    editor = authenticated("editor")
+    channel = editor.post(
+        "/api/v1/channels",
+        json={"name": "Ordered", "slug": "ordered"},
+    ).json()
+    first = editor.post(
+        "/api/v1/tags",
+        json={"name": "First", "slug": "first"},
+    ).json()
+    second = editor.post(
+        "/api/v1/tags",
+        json={"name": "Second", "slug": "second"},
+    ).json()
+    article = editor.post(
+        "/api/v1/articles",
+        json={
+            "channel_id": channel["id"],
+            "title": "Ordered article",
+            "slug": "ordered-article",
+            "body_html": "<p>Body</p>",
+            "tag_ids": [second["id"], first["id"]],
+        },
+    )
+    assert article.status_code == 201
+    assert [tag["slug"] for tag in article.json()["tags"]] == ["second", "first"]
+
+    updated = editor.patch(
+        f"/api/v1/articles/{article.json()['id']}",
+        json={"title": "Ordered article v2", "revision": 1},
+    )
+    assert updated.status_code == 200
+    assert [tag["slug"] for tag in updated.json()["tags"]] == ["second", "first"]
+
+
+def test_richtext_whitelist_payload_matrix() -> None:
+    cleaned = service.sanitize_html(
+        '<p onclick="alert(1)">safe</p>'
+        '<iframe src="https://evil.example"></iframe>'
+        '<a href="javascript:alert(1)">bad link</a>'
+        '<img src="data:image/png;base64,AAAA" onerror="alert(1)">'
+        '<table><tr><td colspan="2">cell</td></tr></table>'
+    )
+
+    assert "<p>safe</p>" in cleaned
+    assert "<iframe" not in cleaned
+    assert "javascript:" not in cleaned
+    assert "data:image" not in cleaned
+    assert "onerror" not in cleaned
+    assert "onclick" not in cleaned
+    assert 'colspan="2"' in cleaned
+
+
 def test_repository_scope_returns_not_found_for_cross_site(
     session_factory: sessionmaker[Session],
     seeded: SeedData,
@@ -328,7 +388,7 @@ def test_repository_scope_returns_not_found_for_cross_site(
             db,
             other_actor,
             PageCreateRequest(
-                channel_id=channel.id,
+                channel_id=uuid.UUID(channel.id),
                 title="B Page",
                 slug="b-page",
             ),
@@ -344,11 +404,11 @@ def test_repository_scope_returns_not_found_for_cross_site(
             db,
             other_actor,
             ArticleCreateRequest(
-                channel_id=channel.id,
+                channel_id=uuid.UUID(channel.id),
                 title="B article",
                 slug="b-article",
                 body_html="<p>Body</p>",
-                tag_ids=[tag.id],
+                tag_ids=[uuid.UUID(tag.id)],
             ),
             "scope-4",
         )

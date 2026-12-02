@@ -141,7 +141,9 @@ def _ensure_slug(slug: str) -> None:
         )
 
 
-def _parse_uuid(value: str) -> uuid.UUID:
+def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID:
+    if isinstance(value, uuid.UUID):
+        return value
     try:
         return uuid.UUID(value)
     except ValueError as exc:
@@ -908,7 +910,7 @@ def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) 
     db.commit()
 
 
-def _active_tags(db: Session, site_id: uuid.UUID, tag_ids: list[str]) -> list[Tag]:
+def _active_tags(db: Session, site_id: uuid.UUID, tag_ids: list[uuid.UUID]) -> list[Tag]:
     parsed_ids = [_parse_uuid(tag_id) for tag_id in tag_ids]
     if len(set(parsed_ids)) != len(parsed_ids):
         raise ApiError(
@@ -1087,7 +1089,9 @@ def list_articles(
     )
 
 
-def _validate_cover(db: Session, site_id: uuid.UUID, cover_id: str | None) -> uuid.UUID | None:
+def _validate_cover(
+    db: Session, site_id: uuid.UUID, cover_id: uuid.UUID | None
+) -> uuid.UUID | None:
     if not cover_id:
         return None
     parsed = _parse_uuid(cover_id)
@@ -1112,7 +1116,7 @@ def _replace_tags(
     db: Session,
     site_id: uuid.UUID,
     revision_id: uuid.UUID,
-    tag_ids: list[str],
+    tag_ids: list[uuid.UUID],
 ) -> None:
     tags = _active_tags(db, site_id, tag_ids)
     db.execute(
@@ -1217,7 +1221,7 @@ def create_article(
                 "summary": request.summary,
                 "body_html": body,
                 "cover_media_id": str(cover_id) if cover_id else None,
-                "tag_ids": request.tag_ids,
+                "tag_ids": [str(tag_id) for tag_id in request.tag_ids],
             }
         ),
         created_by=actor.membership_id,
@@ -1264,7 +1268,7 @@ def update_article(
         actor.site_id,
         request.cover_media_id
         if "cover_media_id" in request.model_fields_set
-        else (str(current.cover_media_id) if current.cover_media_id else None),
+        else current.cover_media_id,
     )
     body = sanitize_html(request.body_html) if request.body_html is not None else current.body_html
     if not body.strip():
@@ -1274,14 +1278,14 @@ def update_article(
             details={"field": "body_html", "reason": "EMPTY_AFTER_SANITIZE"},
         )
     current_tags = db.scalars(
-        select(ArticleRevisionTag.tag_id).where(
+        select(ArticleRevisionTag.tag_id)
+        .where(
             ArticleRevisionTag.site_id == actor.site_id,
             ArticleRevisionTag.article_revision_id == current.id,
         )
+        .order_by(ArticleRevisionTag.sort_order)
     ).all()
-    tag_ids = (
-        request.tag_ids if request.tag_ids is not None else [str(tag_id) for tag_id in current_tags]
-    )
+    tag_ids = request.tag_ids if request.tag_ids is not None else list(current_tags)
     _active_tags(db, actor.site_id, tag_ids)
     revision = ArticleRevision(
         site_id=actor.site_id,
@@ -1301,7 +1305,7 @@ def update_article(
                 "summary": request.summary if request.summary is not None else current.summary,
                 "body_html": body,
                 "cover_media_id": str(cover_id) if cover_id else None,
-                "tag_ids": tag_ids,
+                "tag_ids": [str(tag_id) for tag_id in tag_ids],
             }
         ),
         created_by=actor.membership_id,
