@@ -1,3 +1,28 @@
+/*
+ * 视觉回归与公开站点统一使用仓库内置的 Noto Sans SC 子集，
+ * 避免不同机器/CI 的系统字体（苹方、微软雅黑、DejaVu 等）导致字形宽度与换行差异。
+ * 字体为 OFL 1.1，许可证见 public/fonts/OFL.txt。
+ */
+@font-face {
+  font-family: "CMS Demo Sans";
+  src: url("/fonts/noto-sans-sc-regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "CMS Demo Sans";
+  src: url("/fonts/noto-sans-sc-bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+}
+
+:root {
+  --cms-font-family: "CMS Demo Sans", sans-serif;
+}
+
 *,
 *::before,
 *::after {
@@ -15,5 +40,6 @@ body {
   background: var(--cms-color-surface);
   color: var(--cms-color-text);
   font-family: var(--cms-font-family);
+  font-synthesis: none;
   line-height: var(--cms-line-height);
 }

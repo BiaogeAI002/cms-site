@@ -32,6 +32,7 @@ web/
 │   ├── ui/                   # 设计令牌 + Button 基础组件
 │   └── api-client/           # 契约类型生成脚本与已提交的生成类型
 ├── tests/visual/             # Playwright 区块视觉回归基线
+│   └── blocks.spec.ts-snapshots/ # 18 张固定 Chromium/字体基线
 ├── scripts/changed-coverage.mjs
 ├── eslint.config.js
 ├── playwright.config.ts
@@ -58,8 +59,8 @@ web/
 | `pnpm lint` | ESLint（TS + Vue） |
 | `pnpm typecheck` | `vue-tsc --noEmit`，覆盖全部应用与包（strict） |
 | `pnpm test` | Vitest（jsdom）；找不到测试时非 0 退出（`passWithNoTests: false`） |
-| `pnpm test:coverage` | Vitest coverage（v8）；blocks/ui/admin 编辑器/site 阈值各 90%，产物在 `coverage/` |
-| `pnpm coverage:changed` | 相对 `origin/main` 的变更行覆盖率（读取 `coverage/coverage-final.json`） |
+| `pnpm test:coverage` | Vitest coverage（v8）；blocks/ui/admin 编辑器/site 纳入同一组全局 90% 阈值，产物在 `coverage/` |
+| `pnpm coverage:changed` | 相对 `origin/main` 的变更行覆盖率（读取 `coverage/coverage-final.json`，含 admin/site） |
 | `pnpm test:visual` | Playwright 视觉回归（375/768/1440，六个区块） |
 | `pnpm ci:web` | 本地串联 lint / typecheck / test / coverage / build / check:api |
 | `pnpm test:visual:update` | 更新视觉回归基线 |
@@ -78,7 +79,9 @@ pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pn
 - `packages/blocks` 内置六类区块（Hero、富文本、图片、列表、导航、页脚），实例协议为
   `{ id, type, schema_version, config, slots }`。
 - 管理端 `/pages/:pageId/edit` 提供区块增删、上下移动、schema 驱动配置表单、实时预览与槽位内子区块的查看/编辑/移除；
-  已有区块可切换 type/version，切换时按目标 schema 迁移配置并提示被丢弃字段/槽位。
+  槽位存在非 deprecated 允许类型时可新增子区块。已有区块可切换 type/version：目标只列非 deprecated 版本
+  （当前版本若本身 deprecated 仅保留自身用于展示），嵌套区块还受父槽位 `allowed_types` 限制；
+  切换时按目标 schema 迁移配置并提示被丢弃字段/槽位。
   保存/加载通过 `admin/src/editor/page-document.ts` 的 `PageDocumentRepository` 边界，
   M2 实现是 localStorage mock，M4 换 API-014 / API-019。
 - 未保存修改时，路由离开弹出确认，刷新/关闭页签触发 `beforeunload` 提示；脏状态来自页面区块快照比较。
@@ -92,11 +95,31 @@ pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pn
 - 旧版 `hero_banner@1.0` 的 `button-link` 槽位有兼容定义，`image_media_id` 通过可注入
   `BlockMediaResolver` 解析；无法解析时显示可见占位而不是静默丢弃。
 
+## 覆盖率口径
+
+`vitest.config.ts` 的 90% line/branch/function/statement 阈值是**全局聚合**（blocks、ui、admin 编辑器、site 一起计算），
+不是按目录分别设阈值；`pnpm coverage:changed` 则逐文件统计相对基线的可执行变更行。当前全局
+lines 98%+、branches 90%+，blocks/ui 单独也均 ≥90%；admin 模板的防御性分支会拉低该目录的单独 branch 值，
+改动行覆盖率仍按文件统计。若 CI 需要按目录阈值，应在 CI lane 单独约定。
+
 ## 视觉回归
 
-`pnpm test:visual` 使用 `playwright.config.ts` 启动公开站点开发服务器，对导航、Hero、富文本、
-图片、列表、页脚在 375/768/1440 三个宽度截图；基线位于 `tests/visual/blocks.spec.ts-snapshots/`。
-本地默认使用系统 Chrome（`channel: 'chrome'`）；无浏览器的 CI 需先安装 Playwright Chromium。
+视觉回归固定使用 `@playwright/test@1.65.2` 自带的 Chromium（`159.0.8154.6`，revision 1255），
+不使用系统 Chrome；`playwright.config.ts` 固定 `deviceScaleFactor: 1`、viewport、`reducedMotion: 'reduce'`、
+`animations: 'disabled'`、`caret: 'hide'`，截图只做逐像素比较。公开站点字体来自
+`site/public/fonts/noto-sans-sc-{regular,bold}.woff2`（Noto Sans SC 子集，OFL 1.1，许可证同目录），
+测试在 `document.fonts.ready` 后截图；`blocks.spec.ts` 还用 `addInitScript` 固定 `Date.now` / `Math.random`。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm test:visual:install   # playwright install chromium-headless-shell（CI 安装完整 chromium）
+pnpm test:visual           # 校验
+pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwright 版本
+```
+
+基线位于 `tests/visual/blocks.spec.ts-snapshots/`，覆盖导航、Hero、富文本、图片、列表、页脚
+× 375/768/1440，共 18 张。CI（PR #7 web job）执行 `playwright install --with-deps chromium chrome`
+后运行 `pnpm test:visual`；更新基线需使用同一 Playwright/Chromium 版本，不能用系统 Chrome。
 
 ## 契约类型生成
 

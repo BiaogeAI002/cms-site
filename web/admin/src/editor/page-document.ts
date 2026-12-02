@@ -236,6 +236,41 @@ export function updateBlockConfig(
   )
 }
 
+export interface BlockSlotLocation {
+  readonly parentId: string
+  readonly parentType: string
+  readonly slotName: string
+  readonly allowedTypes?: readonly string[] | null
+}
+
+/** 找到区块所在的父槽位，用于切换类型时按 allowed_types 限制目标。 */
+export function findBlockSlot(
+  blocks: readonly BlockInstance[],
+  blockId: string,
+  registry: BlockDefinitionRegistry = defaultBlockDefinitions,
+  depth = 0,
+): BlockSlotLocation | undefined {
+  if (depth > MAX_BLOCK_DEPTH) return undefined
+
+  for (const block of blocks) {
+    const definition = registry.get(block.type, block.schema_version)
+    for (const [slotName, children] of Object.entries(block.slots)) {
+      const slotSchema = definition?.schema.slots.find((slot) => slot.name === slotName)
+      if (children.some((child) => child.id === blockId)) {
+        return {
+          parentId: block.id,
+          parentType: block.type,
+          slotName,
+          allowedTypes: slotSchema?.allowed_types ?? null,
+        }
+      }
+      const nested = findBlockSlot(children, blockId, registry, depth + 1)
+      if (nested) return nested
+    }
+  }
+  return undefined
+}
+
 export interface BlockSwitchResult {
   readonly block: BlockInstance
   readonly droppedConfigKeys: readonly string[]

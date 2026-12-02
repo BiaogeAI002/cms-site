@@ -13,6 +13,7 @@ import {
   createBlockInstance,
   findBlockById,
   findBlockDepth,
+  findBlockSlot,
   generateBlockId,
   moveBlock,
   moveBlockBy,
@@ -681,5 +682,36 @@ describe('mock 仓库存储异常分支', () => {
     })
 
     await expect(repository.save(createDemoPageDocument())).resolves.toMatchObject({ revision: 4 })
+  })
+})
+
+
+describe('findBlockSlot', () => {
+  it('返回槽位父区块、槽位名与 allowed_types', () => {
+    const button = {
+      id: 'button',
+      type: 'button_link',
+      schema_version: '1.0',
+      config: { label: '按钮', href: '/' },
+      slots: {},
+    } satisfies BlockInstance
+    const hero: BlockInstance = {
+      id: 'hero',
+      type: 'hero_banner',
+      schema_version: '1.0',
+      config: { title: '旧首页' },
+      slots: { actions: [button] },
+    }
+
+    const location = findBlockSlot([hero], 'button')
+
+    expect(location).toEqual({
+      parentId: 'hero',
+      parentType: 'hero_banner',
+      slotName: 'actions',
+      allowedTypes: ['button_link'],
+    })
+    expect(findBlockSlot([hero], 'hero')).toBeUndefined()
+    expect(findBlockSlot([hero], 'missing')).toBeUndefined()
   })
 })

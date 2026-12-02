@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url'
 /**
  * 变更行覆盖率（diff coverage）：只统计本次相对 base 分支新增/修改的可执行行。
  *
- * 用法：pnpm test:coverage && pnpm coverage:changed [--base=origin/main] [--threshold=90]
- * 依赖 vitest 生成的 coverage/coverage-final.json（json reporter）。
+ * 用法：pnpm test:coverage && pnpm coverage:changed [--base=<ref>] [--threshold=90]
+ * - base 默认取 CI_BASE_SHA（PR 事件）或 origin/main；CI 必须 fetch-depth: 0
+ *   或显式 fetch 目标分支，保证 origin/main 可作为 diff 基线。
+ * - 依赖 vitest 生成的 web/coverage/coverage-final.json（json reporter）。
  */
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = path.resolve(webDir, '..')
@@ -18,8 +20,25 @@ function readArg(name, fallback) {
   return arg ? arg.slice(prefix.length) : fallback
 }
 
-const base = readArg('base', 'origin/main')
+const requestedBase = readArg('base', process.env.CI_BASE_SHA || 'origin/main')
 const threshold = Number(readArg('threshold', '90'))
+
+function resolveBase(ref) {
+  try {
+    return execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    }).trim()
+  } catch {
+    console.error(
+      `[changed-coverage] 无法解析基线 ${ref}。CI 请使用 fetch-depth: 0，或先执行 ` +
+        `git fetch origin main；也可通过 --base=<sha> 或 CI_BASE_SHA 指定。`,
+    )
+    process.exit(1)
+  }
+}
+
+const base = resolveBase(requestedBase)
 const targetPaths = [
   'web/packages/blocks',
   'web/packages/ui',
@@ -107,7 +126,7 @@ for (const [file, changedLines] of [...changedLinesByFile.entries()].sort()) {
 }
 
 const percent = executableLines === 0 ? 100 : (coveredLines / executableLines) * 100
-console.info(`[changed-coverage] base=${base} threshold=${threshold}%`)
+console.info(`[changed-coverage] base=${requestedBase} (${base.slice(0, 12)}) threshold=${threshold}%`)
 for (const row of rows) {
   console.info(
     `  ${row.file}: ${row.covered}/${row.total} (${((row.covered / row.total) * 100).toFixed(2)}%)`,

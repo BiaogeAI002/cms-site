@@ -32,6 +32,26 @@ describe('LinkListEditor', () => {
     expect(emitted).toEqual([{ label: '关于', href: '/about' }])
   })
 
+  it('删除中间项时保留前后值和顺序', async () => {
+    const wrapper = mount(LinkListEditor, {
+      props: {
+        items: [
+          { label: '一', href: '/1' },
+          { label: '二', href: '/2' },
+          { label: '三', href: '/3' },
+        ],
+      },
+    })
+
+    await wrapper.findAll('button')[1]!.trigger('click')
+
+    const emitted = wrapper.emitted('update:items')?.[0]?.[0] as typeof items
+    expect(emitted).toEqual([
+      { label: '一', href: '/1' },
+      { label: '三', href: '/3' },
+    ])
+  })
+
   it('空列表显示提示', () => {
     const wrapper = mount(LinkListEditor, { props: { items: [] } })
 

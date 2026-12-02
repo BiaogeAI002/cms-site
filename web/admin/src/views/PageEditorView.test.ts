@@ -3,6 +3,7 @@ import { defineComponent, h } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  BlockDefinitionRegistry,
   defaultBlockDefinitions,
   type BlockDataRequest,
   type BlockDataResolver,
@@ -51,6 +52,7 @@ function mountEditor(
   extra: {
     schemaProvider?: BlockSchemaProvider
     resolver?: BlockDataResolver
+    definitions?: BlockDefinitionRegistry
   } = {},
 ) {
   return mount(PageEditorView, {
@@ -59,6 +61,7 @@ function mountEditor(
       repository,
       resolver: extra.resolver ?? resolver,
       schemaProvider: extra.schemaProvider ?? bundledProvider,
+      definitions: extra.definitions,
     },
     global: { stubs: { RouterLink: true } },
   })
@@ -240,7 +243,7 @@ describe('PageEditorView', () => {
     // Assert：legacy actions 子区块可见且通过 button_link 渲染
     expect(wrapper.findAll('[data-testid="slot-child-item"]')).toHaveLength(1)
     expect(wrapper.text()).toContain('联系我们')
-    expect(wrapper.text()).toContain('M2 支持查看、编辑与移除已有子区块')
+    expect(wrapper.text()).toContain('当前槽位没有可新增的非 deprecated 区块类型')
 
     // Act：选中子区块编辑
     const editButton = wrapper
@@ -635,4 +638,96 @@ it('保存抛出非 Error 值时仍能显示错误文本', async () => {
   await flushPromises()
 
   expect(wrapper.text()).toContain('保存失败：plain failure')
+})
+
+
+describe('切换目标过滤与槽位新增', () => {
+  it('切换下拉不提供其他 deprecated 或 button_link 目标，但保留当前 deprecated 版本', async () => {
+    const repository: PageDocumentRepository = {
+      load: async () => legacyHeroDocument(),
+      save: async (next) => next,
+    }
+    const wrapper = mountEditor(repository)
+    await flushPromises()
+
+    const values = wrapper
+      .findAll('[data-testid="switch-target"] option')
+      .map((option) => option.attributes('value'))
+
+    expect(values).toContain('hero_banner@1.1')
+    expect(values).toContain('hero_banner@1.0')
+    expect(values).not.toContain('button_link@1.0')
+  })
+
+  it('槽位子区块的切换目标受父槽位 allowed_types 限制', async () => {
+    const repository: PageDocumentRepository = {
+      load: async () => legacyHeroDocument(),
+      save: async (next) => next,
+    }
+    const wrapper = mountEditor(repository)
+    await flushPromises()
+
+    // 选中 button_link 子区块
+    const editButton = wrapper
+      .findAll('[data-testid="slot-child-item"] button')
+      .find((button) => button.text() === '编辑')!
+    await editButton.trigger('click')
+
+    const values = wrapper
+      .findAll('[data-testid="switch-target"] option')
+      .map((option) => option.attributes('value'))
+
+    expect(values).toEqual(['button_link@1.0'])
+  })
+
+  it('槽位存在非 deprecated 允许类型时提供新增 UI 并插入子区块', async () => {
+    // Arrange：自定义注册表增加一个允许 image 子区块的 section 容器。
+    const registry = new BlockDefinitionRegistry()
+    registry.registerAll(defaultBlockDefinitions.list())
+    const heroSchema = defaultBlockDefinitions.get('hero_banner', '1.1')!.schema
+    registry.register({
+      type: 'section',
+      version: '1.0',
+      defaults: {},
+      dataRequirement: null,
+      schema: {
+        ...heroSchema,
+        type: 'section',
+        schema_version: '1.0',
+        title: '容器',
+        config_schema: { type: 'object', additionalProperties: false },
+        slots: [{ name: 'children', description: '子区块', allowed_types: ['image'] }],
+      },
+      view: defaultBlockDefinitions.get('hero_banner', '1.1')!.view,
+      edit: defaultBlockDefinitions.get('hero_banner', '1.1')!.edit,
+    })
+
+    const document = createDemoPageDocument()
+    const sectionBlock: BlockInstance = {
+      id: 'section-1',
+      type: 'section',
+      schema_version: '1.0',
+      config: {},
+      slots: { children: [] },
+    }
+    const repository: PageDocumentRepository = {
+      load: async () => ({ ...document, blocks: [sectionBlock] }),
+      save: async (next) => next,
+    }
+
+    // Act
+    const wrapper = mountEditor(repository, { definitions: registry })
+    await flushPromises()
+
+    // Assert：下拉只列 image，点击后插入合法子区块
+    const options = wrapper.findAll('[data-testid="slot-add"]')
+    expect(options).toHaveLength(1)
+    await wrapper.find('[data-testid="slot-add"]').trigger('click')
+    await flushPromises()
+    // 新增后自动选中子区块；返回父区块检查槽位列表。
+    await wrapper.findAll('[data-testid="block-list-item"]')[0]!.trigger('click')
+
+    expect(wrapper.findAll('[data-testid="slot-child-item"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="slot-child-item"]').text()).toContain('image@1.0')
+  })
 })

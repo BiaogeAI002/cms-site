@@ -33,7 +33,7 @@ const DEMO_ARTICLES = [
   },
 ] as const
 
-function makeBlock(
+export function createDemoBlock(
   type: string,
   version: string,
   id: string,
@@ -51,7 +51,7 @@ function makeBlock(
 }
 
 export const DEMO_PAGE_BLOCKS: readonly BlockInstance[] = [
-  makeBlock('navigation', '1.0', 'site-nav', {
+  createDemoBlock('navigation', '1.0', 'site-nav', {
     brand: '澄明科技',
     aria_label: '主导航',
     items: [
@@ -61,14 +61,14 @@ export const DEMO_PAGE_BLOCKS: readonly BlockInstance[] = [
       { label: '联系', href: '/contact' },
     ],
   }),
-  makeBlock('hero_banner', '1.1', 'site-hero', {
+  createDemoBlock('hero_banner', '1.1', 'site-hero', {
     title: '把复杂的内容运营，交给清晰的区块',
     subtitle: '页面由受 schema 约束的区块装配，运营调整版式不再依赖发版。',
     align: 'left',
     cta_label: '了解方案',
     cta_href: '/about',
   }),
-  makeBlock('rich_text', '1.0', 'site-rich-text', {
+  createDemoBlock('rich_text', '1.0', 'site-rich-text', {
     blocks: [
       { kind: 'heading', text: '我们如何工作' },
       {
@@ -80,17 +80,17 @@ export const DEMO_PAGE_BLOCKS: readonly BlockInstance[] = [
       { kind: 'list_item', text: '渲染层统一取数，动态区块不自行发起请求' },
     ],
   }),
-  makeBlock('image', '1.0', 'site-image', {
+  createDemoBlock('image', '1.0', 'site-image', {
     src: '/media/demo-image.svg',
     alt: '团队围绕页面装配图协作',
     caption: '示意图：区块、数据与发布快照的关系。',
   }),
-  makeBlock('list', '1.0', 'site-list', {
+  createDemoBlock('list', '1.0', 'site-list', {
     title: '最新动态',
     layout: 'grid',
     empty_text: '内容正在准备中。',
   }),
-  makeBlock('footer', '1.0', 'site-footer', {
+  createDemoBlock('footer', '1.0', 'site-footer', {
     copyright: '© 2026 澄明科技',
     links: [
       { label: '隐私政策', href: '/privacy' },

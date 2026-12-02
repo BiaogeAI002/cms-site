@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { defaultBlockDefinitions, type BlockInstance } from '@cms/blocks'
 import App from '../App.vue'
-import { DEMO_PAGE_BLOCKS, loadDemoPage } from '../demo-page'
+import { createDemoBlock, DEMO_PAGE_BLOCKS, loadDemoPage } from '../demo-page'
 
 describe('公开站点页面装配', () => {
   it('演示页面加载后包含六类区块与列表 mock 数据', async () => {
@@ -70,5 +70,14 @@ describe('公开站点页面装配', () => {
     const wrapper = mount(App, { props: { blocks: [] } })
 
     expect(wrapper.text()).toContain('页面还没有区块')
+  })
+})
+
+
+describe('演示区块构造', () => {
+  it('未知类型明确报错，避免静默生成坏页面数据', () => {
+    expect(() => createDemoBlock('missing_type', '1.0', 'block-x', {})).toThrow(
+      /缺少区块定义/,
+    )
   })
 })

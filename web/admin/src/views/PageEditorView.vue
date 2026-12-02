@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import {
   BlockRenderer,
+  MAX_BLOCK_DEPTH,
   createMockBlockDataResolver,
   createMockMediaResolver,
   defaultBlockDefinitions,
   resolvePageBlockData,
   type BlockDataMap,
   type BlockDataResolver,
+  type BlockDefinition,
+  type BlockDefinitionRegistry,
   type BlockInstance,
   type BlockMediaResolver,
   type BlockSchema,
@@ -15,8 +18,12 @@ import {
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   addBlock,
+  addBlockToSlot,
   availableBlockDefinitions,
+  availableSlotDefinitions,
   findBlockById,
+  findBlockDepth,
+  findBlockSlot,
   generateBlockId,
   moveBlockBy,
   removeBlockById,
@@ -49,12 +56,14 @@ const props = withDefaults(
     resolver?: BlockDataResolver
     schemaProvider?: BlockSchemaProvider
     mediaResolver?: BlockMediaResolver
+    definitions?: BlockDefinitionRegistry
   }>(),
   {
     repository: () => createMockPageDocumentRepository(),
     resolver: () => createMockBlockDataResolver({ articles: DEMO_ARTICLES }),
     schemaProvider: () => bundledBlockSchemaProvider,
     mediaResolver: () => createMockMediaResolver({ 'media-hero': '/media/placeholder.svg' }),
+    definitions: () => defaultBlockDefinitions,
   },
 )
 
@@ -77,9 +86,11 @@ const serverSchemas = ref<ReadonlyMap<string, BlockSchema>>(new Map())
 const schemaWarnings = ref<readonly string[]>([])
 const switchTargetKey = ref('')
 const switchNotice = ref('')
+const slotAddTypes = ref<Record<string, string>>({})
+const slotError = ref('')
 
 const blocks = computed(() => page.value?.blocks ?? [])
-const available = availableBlockDefinitions(defaultBlockDefinitions)
+const available = availableBlockDefinitions(props.definitions)
 if (available[0]) addType.value = available[0].type
 
 // 脏状态比较加载/保存时的区块快照；改回原顺序也视为未修改。
@@ -101,7 +112,7 @@ const selectedIndex = computed(() =>
 const selectedIsTopLevel = computed(() => selectedIndex.value >= 0)
 const selectedDefinition = computed(() => {
   const block = selectedBlock.value
-  return block ? defaultBlockDefinitions.get(block.type, block.schema_version) : undefined
+  return block ? props.definitions.get(block.type, block.schema_version) : undefined
 })
 const selectedSchema = computed<BlockSchema | undefined>(() => {
   const block = selectedBlock.value
@@ -110,7 +121,7 @@ const selectedSchema = computed<BlockSchema | undefined>(() => {
   return serverSchemas.value.get(`${block.type}@${block.schema_version}`) ?? definition.schema
 })
 const issues = computed(() =>
-  validatePageBlocks(blocks.value, defaultBlockDefinitions, serverSchemas.value),
+  validatePageBlocks(blocks.value, props.definitions, serverSchemas.value),
 )
 const selectedIssues = computed(() =>
   selectedBlock.value
@@ -119,17 +130,37 @@ const selectedIssues = computed(() =>
 )
 const canSave = computed(() => page.value !== null && issues.value.length === 0 && !saving.value)
 
-const switchTargetOptions = computed(() =>
-  defaultBlockDefinitions
-    .list()
+const selectedParentSlot = computed(() =>
+  selectedBlock.value
+    ? findBlockSlot(blocks.value, selectedBlock.value.id, props.definitions)
+    : undefined,
+)
+
+// 新建/切换目标只列非 deprecated 版本；当前区块若本身是 deprecated，只额外保留
+// 它自己的版本用于展示。嵌套区块还要受父槽位 allowed_types 限制（AC-008）。
+const switchTargetOptions = computed(() => {
+  const candidates = new Map<string, BlockDefinition>()
+  const allowed = selectedParentSlot.value?.allowedTypes
+
+  for (const definition of props.definitions.list({ includeDeprecated: false })) {
+    if (allowed && allowed.length > 0 && !allowed.includes(definition.type)) continue
+    candidates.set(`${definition.type}@${definition.version}`, definition)
+  }
+
+  const current = selectedDefinition.value
+  if (current?.schema.deprecated) {
+    candidates.set(`${current.type}@${current.version}`, current)
+  }
+
+  return [...candidates.values()]
     .map((definition) => ({
       key: `${definition.type}@${definition.version}`,
       label: `${definition.schema.title}（${definition.type}@${definition.version}${
         definition.schema.deprecated ? ' · deprecated' : ''
       }）`,
     }))
-    .sort((left, right) => left.key.localeCompare(right.key)),
-)
+    .sort((left, right) => left.key.localeCompare(right.key))
+})
 
 const selectedSlotEntries = computed<SlotView[]>(() => {
   const schema = selectedSchema.value
@@ -142,7 +173,7 @@ const selectedSlotEntries = computed<SlotView[]>(() => {
 })
 
 function blockTitle(block: BlockInstance): string {
-  return defaultBlockDefinitions.get(block.type, block.schema_version)?.schema.title ?? '未知区块'
+  return props.definitions.get(block.type, block.schema_version)?.schema.title ?? '未知区块'
 }
 
 function blockIssues(blockId: string) {
@@ -197,7 +228,7 @@ async function loadSchemas(): Promise<void> {
     const warnings: string[] = []
     for (const schema of schemas) {
       const key = `${schema.type}@${schema.schema_version}`
-      if (defaultBlockDefinitions.has(schema.type, schema.schema_version)) {
+      if (props.definitions.has(schema.type, schema.schema_version)) {
         overrides.set(key, schema)
       } else {
         warnings.push(`服务端 schema ${key} 在前端没有对应 View/Edit，已忽略。`)
@@ -242,7 +273,7 @@ watch(
 
     const token = ++resolveToken
     try {
-      const data = await resolvePageBlockData(nextBlocks, defaultBlockDefinitions, props.resolver)
+      const data = await resolvePageBlockData(nextBlocks, props.definitions, props.resolver)
       if (token !== resolveToken) return
       previewData.value = data
       dataError.value = ''
@@ -275,6 +306,7 @@ function applyBlocks(nextBlocks: readonly BlockInstance[]): void {
 function selectBlock(blockId: string): void {
   selectedId.value = blockId
   switchNotice.value = ''
+  slotError.value = ''
 }
 
 function addSelectedBlock(): void {
@@ -319,7 +351,7 @@ function switchSelectedBlock(): void {
   if (separator <= 0) return
   const type = targetKey.slice(0, separator)
   const version = targetKey.slice(separator + 1)
-  const target = defaultBlockDefinitions.get(type, version)
+  const target = props.definitions.get(type, version)
   if (!target) return
   if (target.type === block.type && target.version === block.schema_version) return
 
@@ -332,6 +364,40 @@ function switchSelectedBlock(): void {
       ? '。请检查配置后保存。'
       : '。'
   }`
+}
+
+function slotOptions(entry: SlotView) {
+  return availableSlotDefinitions(entry.schema, props.definitions)
+}
+
+function slotTypeValue(entry: SlotView): string {
+  return slotAddTypes.value[entry.schema.name] ?? slotOptions(entry)[0]?.type ?? ''
+}
+
+function setSlotType(slotName: string, event: Event): void {
+  const target = event.target
+  if (target instanceof HTMLSelectElement) {
+    slotAddTypes.value = { ...slotAddTypes.value, [slotName]: target.value }
+  }
+}
+
+function addSlotChild(entry: SlotView): void {
+  const parent = selectedBlock.value
+  if (!parent) return
+
+  const depth = findBlockDepth(blocks.value, parent.id) ?? 0
+  if (depth >= MAX_BLOCK_DEPTH) {
+    slotError.value = `槽位嵌套已达到上限 ${MAX_BLOCK_DEPTH} 层，不能再添加子区块。`
+    return
+  }
+
+  const definition = slotOptions(entry).find((item) => item.type === slotTypeValue(entry))
+  if (!definition) return
+
+  const id = generateBlockId()
+  applyBlocks(addBlockToSlot(blocks.value, parent.id, entry.schema.name, definition, id))
+  selectedId.value = id
+  slotError.value = ''
 }
 
 function removeSlotChild(childId: string): void {
@@ -562,10 +628,29 @@ function toMessage(error: unknown): string {
                 </ul>
                 <p v-else class="page-editor__hint">槽位为空。</p>
 
-                <p class="page-editor__hint">
-                  M2 支持查看、编辑与移除已有子区块；新增子区块需等待服务端 schema 扩展。
+                <div v-if="slotOptions(entry).length > 0" class="page-editor__slot-add">
+                  <select
+                    :value="slotTypeValue(entry)"
+                    :aria-label="`${entry.schema.name} 新增区块类型`"
+                    @change="setSlotType(entry.schema.name, $event)"
+                  >
+                    <option
+                      v-for="definition in slotOptions(entry)"
+                      :key="definition.type"
+                      :value="definition.type"
+                    >
+                      {{ definition.schema.title }}（{{ definition.type }}@{{ definition.version }}）
+                    </option>
+                  </select>
+                  <button type="button" data-testid="slot-add" @click="addSlotChild(entry)">
+                    添加子区块
+                  </button>
+                </div>
+                <p v-else class="page-editor__hint">
+                  当前槽位没有可新增的非 deprecated 区块类型；已有子区块可查看、编辑或移除。
                 </p>
               </div>
+              <p v-if="slotError" class="page-editor__error" data-testid="slot-error">{{ slotError }}</p>
             </section>
           </template>
           <p v-else-if="selectedBlock" class="notice notice--danger">
@@ -582,7 +667,7 @@ function toMessage(error: unknown): string {
               v-for="block in blocks"
               :key="block.id"
               :block="block"
-              :definitions="defaultBlockDefinitions"
+              :definitions="definitions"
               :data="previewData"
               :media-resolver="mediaResolver"
               mode="admin"
@@ -760,6 +845,7 @@ function toMessage(error: unknown): string {
 .page-editor__block-actions button,
 .page-editor__add button,
 .page-editor__switch button,
+.page-editor__slot-add button,
 .page-editor__slot-children button {
   padding: var(--cms-space-1) var(--cms-space-2);
   border: 1px solid var(--cms-color-border);
@@ -776,14 +862,16 @@ function toMessage(error: unknown): string {
 }
 
 .page-editor__add,
-.page-editor__switch {
+.page-editor__switch,
+.page-editor__slot-add {
   display: grid;
   gap: var(--cms-space-1);
   font-size: var(--cms-font-size-sm);
 }
 
 .page-editor__add select,
-.page-editor__switch select {
+.page-editor__switch select,
+.page-editor__slot-add select {
   padding: var(--cms-space-2);
   border: 1px solid var(--cms-color-border);
   border-radius: var(--cms-radius-sm);
@@ -791,7 +879,8 @@ function toMessage(error: unknown): string {
 }
 
 .page-editor__add button,
-.page-editor__switch button {
+.page-editor__switch button,
+.page-editor__slot-add button {
   justify-self: start;
   color: var(--cms-color-primary);
 }
