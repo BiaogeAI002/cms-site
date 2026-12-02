@@ -4,6 +4,8 @@ import { RouterLink, RouterView } from 'vue-router'
 const navItems = [
   { to: '/', label: '概览' },
   { to: '/pages', label: '页面' },
+  { to: '/articles', label: '文章' },
+  { to: '/media', label: '媒体库' },
 ] as const
 </script>
 
@@ -16,7 +18,7 @@ const navItems = [
           {{ item.label }}
         </RouterLink>
       </nav>
-      <p class="app-sidebar__note">M2：区块编辑与预览（本地 mock）</p>
+      <p class="app-sidebar__note">M2：页面、文章与媒体库（本地 mock）</p>
     </aside>
 
     <div class="app-main">
