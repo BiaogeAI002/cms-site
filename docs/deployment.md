@@ -1,17 +1,17 @@
 # cms-site 部署方案（M4）
 
 - **文档状态**：方案设计稿，未实际部署，不包含基础设施代码
-- **基线**：`main` @ `a6f7101`（M0：范围与契约冻结、仓库脚手架）
+- **基线**：`main` @ `4393cfd`（PR #7、#8、#10、#12 已合入；PR #9 开放中、未合入）；本分支基于 `a6f7101`，仅修改本文
 - **日期**：2026-12-02
 - **关联文档**：[产品与技术规格](./spec.md)、[数据模型](./data-model.md)、[安全验收标准](./security-ac.md)、[CI 门禁](./ci-gates.md)、[验收测试计划](./acceptance-tests.md)、[API 契约](../contracts/openapi.yaml)
 
 **标记约定**：
 
 - **已实现**：当前 `main` 可验证的行为。
-- **设计中**：规格、数据模型或契约已定义，代码在 M1–M3 落地（主要是业务端点与发布 Worker）。
+- **设计中**：规格、数据模型或契约已定义，代码在 M2–M3 落地（M1 认证/内容/媒体已由 PR #8 落地；主要是发布 Worker、公开端与审核流程）。
 - **假设 D-xx**：本文推进所需、但仓库尚无实现或选型的事项；上线前必须评审确认。
 
-> M0 当前只实现 `/healthz`；除该端点外的接口按 `contracts/openapi.yaml` 设计，M1–M3 落地。本文不会把设计中的能力描述为已可用。
+> 当前 `main` 已实现 M1 认证、内容与媒体端点（PR #8）；审核、发布、预览、公开端与 SEO 等仍按 `contracts/openapi.yaml` 在 M2–M3 落地。本文不会把设计中的能力描述为已可用。
 
 ## 1. 当前实现边界与假设
 
@@ -19,13 +19,13 @@
 
 | 能力 | 当前状态 | 依据 |
 | --- | --- | --- |
-| 后端骨架 | **已实现**：`create_app`、`/healthz`、统一错误结构、`X-Request-ID`、CORS 白名单、生产配置校验 | `backend/app/main.py`、`backend/app/errors.py`、`backend/app/config.py` |
-| 业务 API | **未实现**：契约定义 61 个操作，运行时只暴露 `/healthz` | `README.md`、`contracts/openapi.yaml`、`scripts/check_contract.py` |
-| 数据库 | 引擎与会话工厂**已实现**；`0001_baseline` 为空基线，业务表按数据模型在 M1–M3 迁移 | `backend/app/db.py`、`backend/alembic/versions/0001_baseline.py`、`docs/data-model.md` |
+| 后端骨架 | **已实现**：`create_app`、`/healthz`、统一错误结构、`X-Request-ID`、CORS 白名单、请求体上限中间件、认证/CSRF 依赖、生产配置校验 | `backend/app/main.py`、`backend/app/errors.py`、`backend/app/api/body_limit.py`、`backend/app/security/`、`backend/app/config.py` |
+| 业务 API | **M1 部分实现（PR #8）**：登录/登出/当前用户、站点/导航、频道、页面、文章、标签与媒体 CRUD 已可用；审核、发布、预览、公开端与 SEO 端点仍按契约在 M2/M3 落地 | `backend/app/api/`、`contracts/openapi.yaml`、`scripts/check_contract.py` |
+| 数据库 | 引擎与会话工厂**已实现**；迁移已有 `0001_baseline` + `0002_m1_identity_content_media`（身份/内容/媒体表）；发布相关表按 data-model 在 M2/M3 迁移 | `backend/app/db.py`、`backend/alembic/versions/`、`docs/data-model.md` |
 | 发布 Worker | **未实现**，只有领域说明：不可变快照、outbox/job_runs 租约、回滚指针 | `backend/app/cms/publishing/__init__.py` |
-| 管理端 | **M0 壳**：Vue 3 + Vite，history 路由，默认部署在根路径 | `web/admin/` |
-| 公开站点 | **M0 壳**：Vite 客户端构建 + SSR 预渲染单页；整站发布归 M3 Worker | `web/site/package.json`、`web/site/scripts/prerender.mjs`、`web/README.md` |
-| CI | `quality` 与 `contract` 两个 PR/main 门禁；根 CI 尚未覆盖 `web/` | `.github/workflows/ci.yml`、`web/README.md` |
+| 管理端 | **M0 壳已实现**；PR #9（开放中）增加区块协议 v1 与页面编辑器，未合入 main | `web/admin/`、PR #9 |
+| 公开站点 | **M0 单页预渲染已实现**；PR #9（开放中）增加六类区块渲染与页面取数，并提供 18 张视觉基线；整站发布仍归 M3 Worker | `web/site/package.json`、`web/site/scripts/prerender.mjs`、PR #9 |
+| CI | **PR #7 已落地**：`quality`、`contract`、`web`、`mysql-migrations`、`secret_scan`、`dependency_audit` 并行，`ci-gate` 以 `always()` 汇总阻断；Web job 含 lint/typecheck/test/build/`check:api`，PR #9 合入后自动启用组件覆盖率与 18 张视觉基线 | `.github/workflows/ci.yml`、`docs/ci-gates.md` |
 | 部署资产 | **无** Dockerfile、Nginx 配置、部署 workflow、监控/备份配置 | 仓库检索 |
 
 ### 1.2 假设清单
@@ -45,7 +45,7 @@
 | D-11 | 多进程/多实例部署时（包括单机 `uvicorn --workers 2`），限速状态必须放在共享存储（AC-SEC-16）；共享存储选型未定。 |
 | D-12 | 当前 `CMS_SECRET_KEY` 是单密钥、没有 key ring；轮换会让现有会话与预览令牌立即失效，必须按维护窗口执行。 |
 | D-13 | 机器规格、API 进程数与发布频率未定；性能目标沿用 spec 第 12 章：公开端 p95 ≤ 100 ms、管理端普通接口 p95 ≤ 300 ms、500 页规模发布构建 ≤ 120 s。 |
-| D-14 | M0 的 `web/site` 产物是单页演示壳；M3 由发布 Worker 复用 SSR 渲染思路生成整站。生产公开产物归 Worker 管理，CI 不直接写 `current` 指针。 |
+| D-14 | M0 的 `web/site` 产物是单页演示壳；PR #9（开放中）已提供区块协议 v1、页面编辑器、六类区块与 18 张视觉基线，整站发布仍由 M3 Worker 复用 SSR 渲染生成。生产公开产物归 Worker 管理，CI 不直接写 `current` 指针。 |
 | D-15 | 本文出现的 `/srv/cms/...`、`/etc/cms/...`、`cms` 运行用户等路径与账户是建议值，实施时以主机规范为准。 |
 | D-16 | `/healthz` 保持为存活探针，不访问数据库；就绪探针 `/readyz` 与指标端点 `/metrics` 尚未实现。新增运行时路径必须先更新 OpenAPI 契约与追踪链，否则契约覆盖检查会失败。 |
 
@@ -57,15 +57,18 @@
 
 ### 1.4 M4 上线阻断项（本轮文档 PR 未实施）
 
-以下事项不能只靠上线检查表补偿；本 PR 仅修改文档，未实施代码、数据库授权或 CI workflow 改动。合入本 PR 不代表这些项已完成，M4 上线前必须逐项关闭。
+以下事项不能只靠上线检查表补偿；本 PR 仅修改文档，未实施代码或数据库授权改动。未实施清单保留 **B-01（启动硬校验代码）、B-02（spec/data-model 同步与故障注入）、B-04（DB 授权）、B-05（可用性签收）**。B-03 已由 PR #7 落地并移出清单。
 
 | 编号 | 阻断项 | 验收标准 | 责任落点 |
 | --- | --- | --- | --- |
 | B-01 | 生产数据库默认凭据启动拒绝（AC-SEC-23 第 4 条） | `CMS_ENV=prod` 且 `CMS_DATABASE_URL` 使用默认凭据对（user=`cms` 且 password=`cms`，含完整默认 URL `cms:cms@127.0.0.1:3306/cms`）时，`Settings` 抛错、进程非零退出；pytest 覆盖默认 pair 换主机/库名仍拒绝、仅用户名相同但强密码通过、仅库名相同但不同主机通过、自定义生产 URL 通过、非生产默认 URL 通过 | `backend/app/config.py`、`backend/tests/test_config.py`（本轮未改，实现要求见 4.2） |
 | B-02 | 发布激活协议统一与故障注入 | 按 3.1 的“数据库 CAS → 指针同步 → active 确认”实现；`/public/v1/*` 只暴露 `activation_state='active'` 快照；pending/unknown 有修复 SLA 与告警；故障注入覆盖指针同步失败、active 更新失败、租约丢失、并发激活 | M3 Worker/公开端；同步修订 spec 7.6 与 data-model 7.5（本轮未改） |
-| B-03 | CI required-check 汇总 job | `.github/workflows/ci.yml` 增加 `always()` 汇总 job，任何 skip/cancel/缺失均判失败（`docs/ci-gates.md` §3） | CI workflow（本轮未改，见 7.1/7.5） |
 | B-04 | 审计只追加权限 | 按 4.4 的授权模型落地；应用账号对审计表无 UPDATE/DELETE；清理任务独立账号；权限审查与测试留证 | DBA/迁移与安全测试（本轮未改） |
 | B-05 | 单机可用性偏差签收 | 产品/运维书面接受 2.2 的 MVP 单机目标，并写入 spec M4 退出条件；未签收不得上线 | 产品/运维（本轮未改） |
+
+**B-03 已落地（PR #7）**：`ci-gate` 汇总 job 已落地，`quality`、`contract`、`web`、`mysql-migrations`、`secret_scan`、`dependency_audit` 任一失败、跳过或取消都会使 `ci-gate` 失败（`docs/ci-gates.md` §3）。
+
+> 注：`docs/README.md` 的 deployment.md 索引行仍列 B-03，需文档索引轨同步为 B-01/B-02/B-04/B-05。
 
 ## 2. 目标拓扑
 
@@ -152,7 +155,7 @@ flowchart TB
 | `www.example.com /media/` | `alias /srv/cms/media/`；按扩展名/MIME 返回 Content-Type；PDF 使用 `Content-Disposition: attachment`；无扩展名或未知类型按 `application/octet-stream` 处理（见 6.3）。 |
 | `www.example.com /public/v1/` | 反向代理到 API；公开只读、仅返回已激活快照；按 3.3 配置短缓存；与公开站点同源，CSP `connect-src 'self'` 成立。 |
 | `admin.example.com /` | `root /srv/cms/admin/current`；SPA 回退 `try_files $uri /index.html`；HTML `Cache-Control: no-store`；部署只切换 `current` 符号链接，不原地覆盖。 |
-| `admin.example.com /api/v1/` | 反向代理到 `127.0.0.1:8000`；透传 `X-Request-ID`、`X-CSRF-Token`、`Idempotency-Key`；`client_max_body_size 12m`（略高于应用 10 MiB，确保应用返回统一 413；Nginx 兜底 413 JSON 见 6.3）。 |
+| `admin.example.com /api/v1/` | 反向代理到 `127.0.0.1:8000`；透传 `X-Request-ID`、`X-CSRF-Token`、`Idempotency-Key`；`client_max_body_size 12m`（略高于应用 multipart 11 MiB，确保应用返回统一 413；Nginx 兜底 413 JSON 见 6.3）。 |
 | `admin.example.com /healthz` | 反向代理到 API；也可仅供内网/探针使用。 |
 | `admin.example.com /docs`、`/redoc` | 生产环境应用已返回 404，边缘再显式拒绝。 |
 | `admin.example.com /openapi.json` | 应用仍暴露；建议 Nginx `deny all` 或仅允许内网/CI。 |
@@ -188,7 +191,7 @@ flowchart TB
 
 **前置条件**：
 
-1. **API 无状态**：会话存 `sessions` 表（`docs/data-model.md` 3.3），不在本机内存保存登录态；所有实例使用同一个 `CMS_SECRET_KEY`；限速使用共享存储（D-11），不能退化为单实例内存限速（AC-SEC-16）。
+1. **API 无状态**：会话存 `user_sessions` 表（M1 实现，对应 data-model 3.3 的会话设计），不在本机内存保存登录态；所有实例使用同一个 `CMS_SECRET_KEY`；IP/全局限速当前是进程内滑动窗口，必须切共享存储（D-11），不能退化为单实例内存限速（AC-SEC-16）。
 2. **媒体与产物外置**：媒体从本地目录切到对象存储/媒体域名（spec A-05）；发布产物上传对象存储的不可变前缀，`current` 用版本清单或前缀指针表达。
 3. **Worker 池**：多个 Worker 通过 `SELECT ... FOR UPDATE SKIP LOCKED` 与 `job_runs` 租约竞争，`lease_generation` 阻止失去租约的旧进程写回；产物目录按 `release_id` 唯一，不能共享可变目录。
 4. **数据库**：托管 MySQL 8.0+，开启自动备份与 binlog/PITR；应用连接主库。若未来引入只读副本，发布指针与发布状态必须读主库，不能读有延迟的副本。
@@ -263,7 +266,7 @@ sequenceDiagram
 
 ### 3.2 SSG 构建
 
-**当前实现（M0）**：`pnpm --filter @cms/site build` 先做 Vite 客户端构建，生成 `dist/index.html` 与静态资源；再做 Vite SSR 构建 `src/entry-server.ts`；`scripts/prerender.mjs` 用 `vue/server-renderer` 的 `renderToString` 结果替换 `<!--app-html-->`，随后删除临时 `dist/server`。产物是可静态托管的单页 HTML，客户端启动时对预渲染内容做 hydration。当前只有一个占位页面，不连接后端。
+**当前实现（main）**：`pnpm --filter @cms/site build` 先做 Vite 客户端构建，生成 `dist/index.html` 与静态资源；再做 Vite SSR 构建 `src/entry-server.ts`；`scripts/prerender.mjs` 用 `vue/server-renderer` 的 `renderToString` 结果替换 `<!--app-html-->`，随后删除临时 `dist/server`。产物是可静态托管的单页 HTML，客户端启动时对预渲染内容做 hydration。main 当前仍是占位页面；PR #9（开放中）增加六类区块渲染与页面取数，整站发布仍由 M3 Worker 接管。
 
 **M3 整站构建**：Worker 复用同一 SSR 渲染思路，为每个页面/文章生成 HTML，并生成 `sitemap.xml`、`robots.txt`、重定向规则与资源清单。构建数据来源需要明确：
 
@@ -380,8 +383,9 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | `CMS_ENV` | `dev` | `dev` / `test` / `prod`；`prod` 关闭交互式文档并触发安全校验 | 已实现 |
 | `CMS_SERVICE_NAME` | `cms-site-backend` | `/healthz` 返回的服务名 | 已实现 |
-| `CMS_API_PREFIX` | `/api/v1` | 管理端前缀；M0 路由尚未使用该值 | 已实现字段，未接线 |
-| `CMS_PUBLIC_PREFIX` | `/public/v1` | 公开端前缀；M0 路由尚未使用该值 | 已实现字段，未接线 |
+| `CMS_API_PREFIX` | `/api/v1` | 管理端前缀；路由当前硬编码 `/api/v1`，该字段尚未接线 | 已实现字段，未接线 |
+| `CMS_PUBLIC_PREFIX` | `/public/v1` | 公开端前缀；公开端尚未实现，该字段未接线 | 已实现字段，未接线 |
+| `CMS_SITE_ID` | `00000000-0000-4000-8000-000000000001` | 单站点上下文（spec A-01）；认证/内容/媒体服务按该 ID 过滤，生产应显式设置稳定值 | 已实现 |
 | `CMS_DATABASE_URL` | `mysql+pymysql://cms:cms@127.0.0.1:3306/cms` | SQLAlchemy 连接串；生产必须替换默认凭据 | 已实现 |
 | `CMS_SECRET_KEY` | 进程内随机生成 | 会话与预览令牌签名；生产必须显式设置且 ≥ 32 字符 | 已实现 |
 | `CMS_SESSION_COOKIE_NAME` | `cms_session` | 会话 Cookie 名 | 已实现 |
@@ -390,7 +394,15 @@ sequenceDiagram
 | `CMS_COOKIE_HTTPONLY` | `true` | 生产必须保持 `true` | 已实现 |
 | `CMS_COOKIE_SAMESITE` | `lax` | `lax` / `strict` / `none`；`none` 必须配合 Secure | 已实现 |
 | `CMS_PREVIEW_TOKEN_TTL_SECONDS` | `1800` | 预览令牌有效期（30 分钟） | 已实现 |
-| `CMS_UPLOAD_MAX_BYTES` | `10485760` | 上传大小上限（10 MiB）；Nginx `client_max_body_size` 应略高（建议 12m），由应用返回统一 413 | 已实现 |
+| `CMS_UPLOAD_MAX_BYTES` | `10485760` | 单文件上传上限（10 MiB）；multipart 请求体上限为该项 + `CMS_MULTIPART_OVERHEAD_BYTES`（默认 11 MiB） | 已实现 |
+| `CMS_JSON_MAX_BYTES` | `1048576` | 非 multipart 的 `/api/v1` JSON 请求体上限（1 MiB），由 `RequestBodyLimitMiddleware` 在解析前执行 | 已实现 |
+| `CMS_MULTIPART_OVERHEAD_BYTES` | `1048576` | multipart 头部/边界预留（1 MiB），与应用上传上限相加得到 11 MiB 请求体上限 | 已实现 |
+| `CMS_MEDIA_ROOT` | `media` | 本地媒体目录；生产应使用绝对路径（如 `/srv/cms/media`）并授予运行用户读写权限 | 已实现 |
+| `CMS_MEDIA_BASE_URL` | `http://localhost/media` | 媒体公开 URL 前缀；生产必须为 `https://`，否则拒绝启动 | 已实现 |
+| `CMS_LOGIN_RATE_LIMIT` | `5` | 账号级登录失败阈值（与窗口配合，超过后临时封禁） | 已实现 |
+| `CMS_LOGIN_RATE_WINDOW_SECONDS` | `60` | 登录限速窗口（秒） | 已实现 |
+| `CMS_LOGIN_IP_RATE_LIMIT` | `20` | 单 IP 登录尝试上限（进程内滑动窗口） | 已实现 |
+| `CMS_LOGIN_GLOBAL_RATE_LIMIT` | `100` | 站点全局登录尝试上限（进程内滑动窗口） | 已实现 |
 | `CMS_ALLOWED_ORIGINS` | `[]` | CORS 白名单，JSON 数组；含 `*` 时拒绝启动 | 已实现 |
 | `CMS_LOG_LEVEL` | `INFO` | 传给 `logging.basicConfig`；未做枚举校验 | 已实现 |
 
@@ -403,6 +415,7 @@ sequenceDiagram
 - `CMS_ENV=prod` 时 `CMS_COOKIE_SECURE=true`、`CMS_COOKIE_HTTPONLY=true`，否则拒绝启动。
 - `CMS_COOKIE_SAMESITE=none` 且 `CMS_COOKIE_SECURE=false` 时拒绝启动。
 - `CMS_ALLOWED_ORIGINS` 含 `*` 时拒绝启动。
+- `CMS_ENV=prod` 时 `CMS_MEDIA_BASE_URL` 必须为 `https://`，否则拒绝启动。
 - `/docs` 只在非生产环境开放，`/redoc` 始终关闭；`/openapi.json` 在生产仍保留，需由入口限制。
 - `CMS_ENV=dev` 启动时打印非生产配置警告。
 
@@ -414,7 +427,7 @@ sequenceDiagram
 | `/openapi.json` 在生产仍可访问 | 暴露接口结构 | Nginx 仅允许内网/CI 访问，或 `deny all` |
 | `CMS_LOG_LEVEL` 无枚举校验 | 配错导致启动失败或日志过少 | 部署模板固定 `INFO`，变更走评审 |
 | 生产 CORS 来源未强制 HTTPS | 误配 HTTP 来源会削弱 Cookie 保护 | 检查表核对所有来源为 `https://`；M4 前补启动校验 |
-| 限速、CSRF、认证尚未实现（M1） | M4 前无法满足 AC-SEC-15/16 与登录安全 | 按里程碑实现并接入共享限流存储；未完成不得上线 |
+| 登录 IP/全局限速使用进程内滑动窗口（账号级使用 `login_throttles` 表） | 单机多 worker 或多实例会分片，实际限速被放大；AC-SEC-16 要求共享 | D-11：M4 前切共享限流存储；当前单 worker 部署或接受近似限速 |
 
 **B-01 实现要求（AC-SEC-23 第 4 条，本轮未实施）**：
 
@@ -425,14 +438,12 @@ sequenceDiagram
 
 ### 4.3 Worker / 部署建议变量（未实现）
 
-以下变量**当前代码不存在**，仅用于 Worker 落地时统一配置；实施时必须同步 `config.py`、`.env.example`、`DEVELOPMENT.md`、测试与部署模板。
+以下变量**当前代码不存在**，仅用于 Worker 落地时统一配置；实施时必须同步 `config.py`、`.env.example`、`DEVELOPMENT.md`、测试与部署模板。`CMS_SITE_ID` 与 `CMS_MEDIA_ROOT` 已在 4.1 实现，不在此表重复。
 
 | 变量 | 建议默认值 | 用途 |
 | --- | --- | --- |
 | `CMS_RELEASES_ROOT` | `/srv/cms/releases` | 不可变发布目录根。 |
 | `CMS_CURRENT_POINTER` | `/srv/cms/current` | 线上快照符号链接/指针。 |
-| `CMS_MEDIA_ROOT` | `/srv/cms/media` | 媒体文件根目录。 |
-| `CMS_SITE_KEY` | 固定站点 UUID/短名 | 单站点上下文（spec A-01）；不得由请求参数覆盖。 |
 | `CMS_WORKER_ID` | 主机名 + PID | 写入 `job_runs.lease_owner`，便于定位执行者。 |
 | `CMS_WORKER_LEASE_SECONDS` | `60` | 租约时长；续租间隔取其 1/3。 |
 | `CMS_WORKER_POLL_INTERVAL_SECONDS` | `5` | 无任务时的轮询间隔。 |
@@ -449,7 +460,7 @@ sequenceDiagram
 2. **CI**：GitHub Actions 使用 Environment secrets 或 OIDC 换取短期凭据（D-09）；PR 工作流不接触部署密钥，fork PR 不得获得 secrets。
 3. **数据库账户**：建议分离 `cms_app`（业务 DML + 审计 INSERT/SELECT）、`cms_migrate`（DDL/迁移）、`cms_backup`（备份读取）、`cms_audit_cleanup`（仅按保留窗口删除审计）四个账户，最小权限；应用账户不持有 `GRANT`/`DROP` 权限。
 4. **轮换**：`CMS_SECRET_KEY` 当前是单密钥（D-12），轮换会使现有会话与预览令牌立即失效，需要维护窗口并提前通知；数据库密码轮换与部署流水线联动，避免应用重启后连不上。
-5. **仓库卫生**：`.gitignore` 已忽略 `.env`、`.env.*`（保留 `.env.example`）、`*.pem`、`*.key`；M1 前按 AC-SEC-21 增加 gitleaks 扫描，发现泄漏立即轮换并审计。
+5. **仓库卫生**：`.gitignore` 已忽略 `.env`、`.env.*`（保留 `.env.example`）、`*.pem`、`*.key`；Gitleaks 全历史扫描已由 PR #7 落地为 `ci-gate` required 项，发现泄漏立即轮换并审计。
 6. **日志与错误**：统一错误处理只输出白名单 `details`；日志不得记录密码、会话/CSRF/预览令牌、完整请求体或富文本正文。
 
 **审计只追加的授权模型（B-04，当前未实施）**：
@@ -478,12 +489,15 @@ CMS_COOKIE_SECURE=true
 CMS_COOKIE_HTTPONLY=true
 CMS_COOKIE_SAMESITE=lax
 CMS_ALLOWED_ORIGINS=["https://admin.example.com"]
+CMS_SITE_ID=<稳定站点 UUID>
+CMS_MEDIA_ROOT=/srv/cms/media
+CMS_MEDIA_BASE_URL=https://media.example.com
 CMS_LOG_LEVEL=INFO
 ```
 
 - `CMS_ALLOWED_ORIGINS` 只在管理端与 API 不同源时配置；同源部署可留空。绝不允许 `*`。
 - `CMS_SESSION_TTL_SECONDS=28800` 与 `CMS_PREVIEW_TOKEN_TTL_SECONDS=1800` 是默认值；如需调整，同步安全评审。
-- `CMS_UPLOAD_MAX_BYTES` 保持 10 MiB；Nginx `client_max_body_size` 设为略高（建议 12m），让 10–12 MiB 请求进入应用并由应用返回统一 413；超过 Nginx 上限的请求由 `error_page 413` 返回同样的 JSON 结构（见 6.3）。
+- `CMS_UPLOAD_MAX_BYTES` 保持 10 MiB，应用 multipart 请求体上限为 11 MiB（上传上限 + overhead）；Nginx `client_max_body_size` 设为 12m，让应用先返回统一 413；超过 Nginx 上限的请求由 `error_page 413` 返回同样的 JSON 结构（见 6.3）。
 - 生产环境由 Nginx/LB 强制 HTTPS；应用本身不监听公网。
 
 ## 5. 可观测性
@@ -596,7 +610,7 @@ add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style
 
 - `script-src` 不包含 `unsafe-inline`（首版禁止自定义 HTML/JS）；Vite 生产构建的脚本均为外部文件。若引入内联脚本，必须先做 CSP 评审。
 - `style-src` 的 `unsafe-inline` 仅用于兼容组件内联样式；若构建产物可去除内联样式，应收紧为 `'self'`。
-- `img-src` 只允许当前站点与媒体域。**内容图片白名单决策**：MVP 将富文本/区块图片限制为站内媒体路径与媒体域 `https://media.example.com`，与 AC-SEC-19 保持一致；spec 9.3 与 M2 `safeImageSrc` 需同步收紧，禁止任意 `https://` 外链图片。若业务必须允许外部图片，改为维护显式图片域名清单并同步修改 CSP 与保存校验；不得用 `https:` 通配放开。
+- `img-src` 只允许当前站点与媒体域。**内容图片白名单决策**：MVP 将富文本/区块图片限制为站内媒体路径与媒体域 `https://media.example.com`，与 AC-SEC-19 保持一致；spec 9.3 与 M2 `safeImageSrc` 需同步收紧，禁止任意 `https://` 外链图片。若业务必须允许外部图片，改为维护显式图片域名清单并同步修改 CSP 与保存校验；不得用 `https:` 通配放开。该对齐为**跨轨跟踪项**（spec 9.3 / M2 `safeImageSrc`），不阻塞本文档合并；文档按目标状态描述，由规格/M2 轨同步。
 - `connect-src` 按最终 API 域名生成：本方案公开站点与 `/public/v1/*` 同域、管理端与 `/api/v1/*` 同域，因此 `'self'` 成立；若 API 迁到独立 `api.example.com`，必须把该域加入 `connect-src` 并同步 CORS。
 - `frame-ancestors 'none'` 防止点击劫持；`base-uri`、`form-action`、`object-src` 收紧默认行为。
 - CSP 先以 `Content-Security-Policy-Report-Only` 短窗口收集违规，确认无阻断后再切强制；报告端点不要记录敏感信息。
@@ -606,10 +620,10 @@ add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style
 ### 6.3 管理面、媒体与缓存
 
 - **管理面收敛**：生产 `/docs`、`/redoc` 已关闭；`/openapi.json` 仍需在边缘拒绝公网访问（6.2）。管理端建议独立域名 + VPN/IP 白名单；管理端 `index.html` 返回 `no-store`，带哈希的资源可长缓存。
-- **管理 API 缓存**：spec 10.1 要求管理端响应 `Cache-Control: no-store`；当前 M0 尚未实现该响应头，M4 上线前必须补齐并纳入检查。
+- **管理 API 缓存**：spec 10.1 要求管理端响应 `Cache-Control: no-store`；当前 main 尚未实现该响应头，M4 上线前必须补齐并纳入检查。
 - **媒体**：只允许 JPEG/PNG/WebP/GIF/PDF；响应带 `X-Content-Type-Options: nosniff`；PDF 使用 `Content-Disposition: attachment`；禁止 SVG/HTML；存储键随机，原始文件名仅展示。媒体独立域名未定（D-04/AC-SEC 假设），同域部署时继续禁止 SVG 并保留上述响应头。
-- **媒体 MIME / PDF 处置（M2 实现要求）**：`storage_key`/公开 URL 保留受控扩展名（随机 basename + `.jpg/.png/.webp/.gif/.pdf`），Nginx `types` 按扩展名返回 Content-Type，`default_type application/octet-stream`；`location ~* \.pdf$` 追加 `Content-Disposition: attachment`，图片内联。若业务要求无扩展名 key，媒体必须改由应用/独立媒体服务按数据库 MIME 返回，不能依赖 Nginx 猜测。部署 smoke 覆盖：图片浏览器渲染、PDF 触发下载、未知扩展名返回 `application/octet-stream`。
-- **上传限制与 413**：应用 `CMS_UPLOAD_MAX_BYTES=10 MiB`；Nginx `client_max_body_size 12m`，略高于应用上限（预留 multipart/头部），让 10–12 MiB 请求进入应用并由应用返回统一 `PAYLOAD_TOO_LARGE` JSON。超过 12 MiB 的请求由 Nginx `error_page 413` 返回同样结构（`code=PAYLOAD_TOO_LARGE`、`request_id=$request_id`），不得返回 Nginx 默认 HTML。smoke 覆盖：≤10 MiB 成功、10–12 MiB 应用 413、>12 MiB Nginx 413，三者格式一致。应用侧仍按 magic number 与尺寸校验（M2）。
+- **媒体 MIME / PDF 处置（M1 已实现扩展名，部署侧配置）**：M1 媒体服务按 magic number 检测并生成受控扩展名（`.jpg/.png/.webp/.gif/.pdf`）；Nginx `types` 按扩展名返回 Content-Type，`default_type application/octet-stream`；`location ~* \.pdf$` 追加 `Content-Disposition: attachment`，图片内联。若改为无扩展名 key，媒体必须由应用/独立媒体服务按数据库 MIME 返回，不能依赖 Nginx 猜测。部署 smoke 覆盖：图片浏览器渲染、PDF 触发下载、未知扩展名返回 `application/octet-stream`。
+- **上传限制与 413**：应用 `CMS_UPLOAD_MAX_BYTES=10 MiB`，multipart 请求体上限 11 MiB（含 1 MiB overhead），由 `RequestBodyLimitMiddleware` 在解析前执行；Nginx `client_max_body_size 12m`，略高于应用上限，让请求先进入应用并返回统一 `PAYLOAD_TOO_LARGE` JSON。超过 12 MiB 的请求由 Nginx `error_page 413` 返回同样结构（`code=PAYLOAD_TOO_LARGE`、`request_id=$request_id`），不得返回 Nginx 默认 HTML。smoke 覆盖：≤10 MiB 文件成功、文件超 10 MiB 应用 413、multipart 请求体超 11 MiB 应用 413、>12 MiB Nginx 413，格式一致。应用侧已按 magic number 与尺寸校验（M1，PR #8）。
 - **Cookie / CORS / CSRF**：生产 Cookie `Secure + HttpOnly + SameSite=Lax`；CORS 只允许显式来源且禁止 `*`；管理端写请求必须携带 `X-CSRF-Token`（M1 实现）。
 - **预览**：预览令牌 HMAC 签名、短 TTL、`noindex`、不进 sitemap（M3）；预览域名/路径不要被 CDN 缓存。
 - **错误响应**：统一错误结构已实现白名单 `details`；500 不返回堆栈、SQL 或内部路径。
@@ -637,26 +651,41 @@ add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style
 
 **binlog 归档约束**：归档间隔必须 ≤ 1 分钟并持续传输到离机/异地存储；监控最近成功归档时间与传输失败，归档停滞超过 5 分钟告警。若归档间隔 > 15 分钟，RPO ≤ 15 分钟的目标不成立，必须调整目标或改进链路。恢复演练记录实际重放到的 binlog 位点。
 
-**其他要求**：备份加密、异地保存、访问审计；恢复环境使用独立凭据；定期抽样恢复单个表/单个发布目录，避免“备份从未验证”。审计日志的只追加权限与清理任务按 4.4/B-04 验证。M4 发布门禁（spec 11.8）要求完成备份/恢复演练、性能预算、安全响应头与依赖审计。
+**其他要求**：备份加密、异地保存、访问审计；恢复环境使用独立凭据；定期抽样恢复单个表/单个发布目录，避免“备份从未验证”。审计日志的只追加权限与清理任务按 4.4/B-04 验证。M4 发布门禁（spec 11.8）要求完成备份/恢复演练、性能预算、安全响应头与依赖审计；P1 安全项在 M5 安全验收前统一关闭并归档。
+
+### 6.5 安全验收时点与已落地门禁
+
+- **P1 关闭时点**：已确认统一为 **M5 安全验收前**（`docs/ci-gates.md` 2.4 明确 P0/P1 在 M5 全部有执行证据并关闭；根 README 里程碑与 `docs/README.md` 的 ci-gates 行已定义 M5 为门禁补齐与安全验收）。`docs/security-ac.md` 与 `docs/README.md` 的 security-ac 行仍写“M4 上线检查前关闭”，需安全轨一并同步为 M5；本文按 M5 口径描述。
+- **PR #7 已落地（M4 前）**：Gitleaks 全历史密钥扫描、pip-audit 2.9.0 + OSV 依赖审计、Web 门禁（lint/typecheck/test/build/`check:api`；覆盖率/视觉在 PR #9 合入后自动启用）、MySQL 8.4 迁移往返与 `ci-gate` 汇总（`main` @ `0f10ed4`）。这些是 M4 部署前已生效的 CI 门禁。
+- **CSP/安全响应头**：当前 main（PR #7 合入后）的 `docs/ci-gates.md` 已定义主干/夜间公开站点安全响应头检查；本方案 6.2/6.3 给出具体部署配置，M4 上线 smoke 用 `curl -I` 实测，M5 归档证据。核对 PR #7 的改动仅含 `.github/workflows/ci.yml`、`README.md`、`docs/ci-gates.md`，没有新增后端响应头中间件；运行时下发仍由部署层（Nginx/CDN）实现。
+- **依赖扫描**：Gitleaks 与 pip-audit/OSV 已在 `ci-gate` 的 required 集合中；M2 起如需前端依赖审计，按 7.5 扩展点加入 npm/pnpm audit。
 
 ## 7. CI/CD
 
 ### 7.1 现有 CI
 
-`.github/workflows/ci.yml` 在 PR 与 `push main` 时触发，包含两个并行 job：
+`.github/workflows/ci.yml` 在 PR 与 `push main` 时触发；PR #7（merge `0f10ed4`）已把 PR 级门禁扩展为 6 个并行 job + 1 个汇总 job。`permissions` 为 `contents: read`、`pull-requests: read`，Action 固定到 commit SHA，`concurrency` 对同一 ref 取消进行中的运行。
 
-| Job | 步骤 | 说明 |
+| Job | 内容 | 说明 |
 | --- | --- | --- |
-| `quality` | checkout → Python 3.11 → `pip install -e ".[dev]"` → ruff lint → ruff format check → mypy → pytest（`coverage.json` + JUnit）→ `check_coverage.py` | 行/分支覆盖率各 ≥ 80% 硬门禁。 |
-| `contract` | checkout → Python 3.11 → 安装依赖 → pytest 生成 JUnit → `check_contract.py` → `check_traceability.py` | 契约覆盖、锁文件逐字节一致、追踪链与 JUnit 对账。 |
+| `quality` | Python 3.11 → `pip install -e ".[dev]"` → ruff lint/format → mypy → pytest（`coverage.json` + JUnit）→ `check_coverage.py` | 后端行/分支覆盖率各 ≥ 80%。 |
+| `contract` | 安装依赖 → pytest 生成 JUnit → `check_contract.py` → `check_traceability.py` | 契约覆盖、锁文件逐字节一致、追踪链与 JUnit 对账。 |
+| `web` | `working-directory: web`；checkout `fetch-depth: 0`；pnpm 10.29.2 + Node 22.22.1；`pnpm install --frozen-lockfile` → `lint` → `typecheck` → `test` → 条件执行 `test:coverage`/`coverage:changed` → `build` → 条件执行 `test:visual` → `check:api` | 15 分钟超时。覆盖率/视觉步骤仅在 `web/package.json` 存在对应脚本时执行；main 当前（PR #9 未合入）打印 `::notice`，PR #9 合入后自动成为硬门禁。 |
+| `mysql-migrations` | MySQL 8.4 service；校验单一 head；`upgrade head → downgrade base → upgrade head → alembic check` | PR #7 落地，迁移往返与 schema 漂移检查已在 PR 级执行。 |
+| `secret_scan` | Gitleaks 全历史密钥扫描 | PR #7 落地，失败即阻断。 |
+| `dependency_audit` | pip-audit 2.9.0 + OSV | PR #7 落地，发现已知漏洞即阻断。 |
+| `ci-gate` | `if: always()`，`needs` 上述全部 job；任一结果不是 `success` 即失败 | PR #7 落地（B-03 已落地）。 |
 
-工作流 `permissions: contents: read`，action 固定到 commit SHA，`concurrency` 对同一 ref 取消进行中的运行。当前**没有**：前端 lint/typecheck/test/build、真实 MySQL 迁移往返、安全扫描（gitleaks/pip-audit）、部署 job、Dockerfile 或镜像构建；也**没有** `docs/ci-gates.md` §3 要求的 `always()` 汇总 required-check job。汇总 job 是 M4 部署前置条件（B-03），本次文档 PR 不修改 workflow；在补齐前，不能用“某个 job 绿了”代表全部 required check 通过。
+**PR #9 事实（核对时 head `e590abda`，开放中、未合入 main；head 会随 PR 更新）**：只改 `web/**`，未改 CI workflow；提供区块协议 v1、页面编辑器、六类内置区块，以及 18 张视觉基线（导航、Hero、富文本、图片、列表、页脚 × 375/768/1440）。视觉基线由 Playwright 1.65.2 自带 Chromium 159.0.8154.6 生成，站点内置 Noto Sans SC 子集字体；合入后现有 `web` job 的 `test:visual` 分支会自动执行。`test:coverage`/`coverage:changed` 脚本也在 PR #9 中，合入后 `web` job 自动启用组件覆盖率门禁。
+
+当前 CI 仍**没有**部署 job、Dockerfile 或镜像构建；部署 workflow 按 7.2 扩展。B-03 已落地（PR #7），不再列为未实施阻断项。
+
 
 ### 7.2 部署流水线建议
 
 | 阶段 | 触发 | 内容 | 门禁 / 证据 |
 | --- | --- | --- | --- |
-| PR 门禁 | 每个 PR | 现有 `quality`、`contract`；M2 起加前端五条命令与 `check:api`；M1 起加 MySQL 迁移往返与安全扫描 | 全绿才可合并；保留 CI run URL |
+| PR 门禁 | 每个 PR | 现有 `quality`、`contract`、`web`、`mysql-migrations`、`secret_scan`、`dependency_audit`，由 `ci-gate` 汇总；PR #9 合入后 `web` job 自动启用组件覆盖率与 18 张视觉基线 | 全绿才可合并；保留 CI run URL |
 | 主干部署构建 | `push main` | 重复 PR 门禁；构建不可变镜像/后端包、管理端 `dist`、公开站点 shell；生成 SBOM 与校验和 | 构建产物绑定 commit SHA；不重建 |
 | Staging 部署 | main 合并后自动 | 备份/快照 → 迁移 → 部署 API/Worker → 部署管理端 → smoke | smoke 通过；保留日志与产物摘要 |
 | 生产部署 | 手动审批 + GitHub Environment | 备份校验 → 迁移 → 滚动 API → Worker → 管理端 → CDN 刷新/静态切换 | 审批记录、迁移日志、smoke 结果 |
@@ -709,7 +738,7 @@ jobs:
 - 命令：`alembic -c backend/alembic.ini upgrade head`；完成后 `alembic current` 校验版本。M0 的 `make migrate` 已提供本地等价命令。
 - 采用 expand/contract：先加列/表并保持旧代码可读，再切代码，最后在后续版本删除旧结构；避免滚动发布期间新旧实例不兼容。
 - 破坏性变更（删列、改类型、不可逆数据修复）单独评审，并准备恢复方案；不能只依赖 `downgrade()` 作为生产回滚。
-- CI 在 M1 起按 `docs/ci-gates.md` 第 7 节，在真实 MySQL 8.x 上执行 `upgrade head → downgrade base → upgrade head → check`，并验证单 head 与 schema 无漂移。
+- CI 已由 PR #7 的 `mysql-migrations` job 落地：MySQL 8.4 service 上执行 `upgrade head → downgrade base → upgrade head → alembic check`，并验证单 head 与 schema 无漂移。
 - `publish_slots` 的种子数据必须由迁移写入（`slot_key='default'`, `version=1`），不得依赖应用启动时隐式创建（data-model 第 12 章）。
 
 ### 7.4 发布顺序与回滚
@@ -735,14 +764,14 @@ jobs:
 
 | 扩展点 | 里程碑 | 落点 |
 | --- | --- | --- |
-| MySQL service container + 迁移往返 | M1 | 新增独立 job，按 `docs/ci-gates.md` 第 7 节执行。 |
-| 前端门禁 | M2 | `pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build`；`pnpm check:api` 零漂移。 |
-| 安全扫描 | M1/M2 | gitleaks、pip-audit；M2 起 npm/pnpm audit；高危阻断并留证据（AC-SEC-21）。 |
+| MySQL service container + 迁移往返 | **已落地（PR #7）** | `mysql-migrations` job 在 MySQL 8.4 上执行迁移往返与 schema 漂移检查。 |
+| 前端门禁 | **已落地（PR #7）**；覆盖率/视觉待 PR #9 合入 | `web` job 执行 frozen install、lint、typecheck、test、build、`check:api`；PR #9 提供 `test:coverage`/`coverage:changed` 与 18 张视觉基线后自动启用。 |
+| 安全扫描 | **已落地（PR #7）**；前端审计待 M2 | Gitleaks 全历史扫描与 pip-audit/OSV 已进入 `ci-gate` required 集合；M2 起 npm/pnpm audit（AC-SEC-21）。 |
 | 发布链路 E2E | M3 | 登录 → 创建内容 → 审核 → 发布 → 公开读取 → 回滚；产物 checksum 与 HTTP 断言。 |
-| 视觉回归 | M3 | 375/768/1440 三档，关键页面与区块。 |
+| 视觉回归 | **PR #9 已提供（开放中）**；M3 扩展 | PR #9 提供六类区块 × 375/768/1440 共 18 张基线（Playwright 1.65.2 + Chromium 159.0.8154.6、内置 Noto Sans SC）；合入后 `web` job 自动执行。 |
 | 部署 workflow | M4 | 独立 `deploy.yml`，环境审批、OIDC、迁移、smoke。 |
 | 备份恢复演练 | M4 | 定时/发布前执行，记录 RPO/RTO 证据。 |
-| 汇总 required check | **当前未实现（B-03），M4 前必须补** | `always()` 汇总 job，任何 skip/cancel/缺失都判失败（ci-gates 第 3 节）；在补齐前不得把部分 job 绿视为 required set 通过。 |
+| 汇总 required check | **已落地（PR #7）** | `ci-gate` 以 `always()` 汇总全部 required job，任何 skip/cancel/缺失都判失败（ci-gates 第 3 节）。 |
 
 ## 8. 上线检查清单
 
@@ -770,14 +799,15 @@ jobs:
 - [ ] 日志含 `request_id`，敏感字段已脱敏，审计保留 180 天；应用账号对 `audit_logs` 无 UPDATE/DELETE，清理任务独立账号（B-04）。
 - [ ] 5xx、延迟、发布失败、队列积压、Worker 心跳、磁盘、备份、证书告警已配置。
 - [ ] 备份任务成功，binlog 归档间隔 ≤ 1 分钟且离机保存；完成一次隔离环境恢复演练并记录 RPO/RTO。
-- [ ] 依赖/密钥扫描通过；无高危漏洞与泄漏密钥。
+- [ ] 依赖/密钥扫描通过（PR #7 已落地）；无高危漏洞与泄漏密钥。
+- [ ] P1 安全项按 M5 关闭口径归档：CSP/安全响应头 M4 实测证据、依赖扫描 CI 结果、审计授权与可用性签收记录可追溯。
 - [ ] 管理端 `Cache-Control: no-store`；公开 HTML 短缓存、哈希资源长缓存；上传 413 与媒体 MIME/PDF smoke 通过。
 
 **CI/CD**
 
-- [ ] PR required checks 全绿，分支保护生效；`always()` 汇总 job 已实现并覆盖 skip/cancel/缺失（B-03）。
+- [ ] PR required checks 全绿，分支保护生效；`ci-gate` 已覆盖 skip/cancel/缺失（PR #7），Web 覆盖率/18 张视觉基线在 PR #9 合入后生效。
 - [ ] 部署 workflow 仅 main/手动触发，环境审批与 secrets 隔离；checkout 钉住 CI 验证的 `workflow_run.head_sha`。
-- [ ] 迁移在备份后执行，失败可中止；迁移门禁（M1 起）通过。
+- [ ] 迁移在备份后执行，失败可中止；`mysql-migrations` 门禁（PR #7）通过。
 - [ ] 部署后 smoke 与 30 分钟观察完成，回滚镜像/静态版本可用；单机可用性偏差已签收（B-05）。
 
 ## 9. 未决事项
@@ -795,4 +825,5 @@ jobs:
 9. **发布保留数量与磁盘预算**：结合 500 页构建产物大小与发布频率测算（D-10/D-13）。
 10. **是否需要多实例/只读副本**：当前应用连接主库；引入副本时必须明确发布指针与读一致性策略（2.3）。
 11. **发布激活顺序的源文档同步**：3.1 已给出统一协议（DB CAS → 指针同步 → active 确认）；spec 7.6 与 data-model 7.5 需在 M3 实现前同步修订。若评审否决该协议，必须在 B-02 记录替代方案（如显式 `serving_release_id`）及故障注入结果，不能保留两套顺序。
-12. **M4 阻断项责任与排期**：B-01（默认数据库凭据硬校验）、B-03（CI 汇总 job）、B-04（审计授权）、B-05（可用性偏差签收）需要明确负责人和完成日期；全部关闭前不得上线。
+12. **M4 阻断项责任与排期**：B-01（默认数据库凭据硬校验）、B-02（激活协议与故障注入）、B-04（审计授权）、B-05（可用性偏差签收）需要明确负责人和完成日期；全部关闭前不得上线。B-03 已落地（PR #7）。
+13. **CSP 图片白名单跨轨跟踪**：spec 9.3 与 M2 `safeImageSrc` 需和 6.2 的 `img-src` 目标态对齐；不阻塞本文档合并，由规格/M2 轨跟踪。
