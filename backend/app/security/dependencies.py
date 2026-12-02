@@ -103,7 +103,9 @@ def require_permission(permission: str) -> Callable[..., Actor]:
     """构造端点级权限依赖；路由默认拒绝，不依赖前端隐藏按钮。"""
 
     def dependency(actor: Annotated[Actor, Depends(require_session)]) -> Actor:
-        if permission == "authenticated" or permission in ROLE_PERMISSIONS[actor.role]:
+        if permission == "authenticated" or permission in ROLE_PERMISSIONS.get(
+            actor.role, frozenset()
+        ):
             return actor
         raise ApiError(
             403,

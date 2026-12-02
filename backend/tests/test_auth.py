@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
 
+from app.config import Settings
+from app.models import AuditLog
+from app.security.dependencies import ROLE_PERMISSIONS
 from tests.conftest import TEST_PASSWORD
 
 
@@ -39,6 +45,28 @@ def test_management_endpoints_require_session(client: TestClient) -> None:
     assert response.json()["error"]["code"] == "UNAUTHENTICATED"
 
 
+def test_every_runtime_management_operation_requires_session(app: FastAPI) -> None:
+    operations: list[tuple[str, str]] = []
+    for path, item in app.openapi()["paths"].items():
+        if not path.startswith("/api/v1/") or path == "/api/v1/auth/login":
+            continue
+        for method in item:
+            if method.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+                operations.append((method.upper(), path))
+    assert operations
+    with TestClient(app) as unauthenticated:
+        for method, template in operations:
+            path = template.replace("{channel_id}", str(uuid.uuid4()))
+            path = path.replace("{page_id}", str(uuid.uuid4()))
+            path = path.replace("{article_id}", str(uuid.uuid4()))
+            path = path.replace("{tag_id}", str(uuid.uuid4()))
+            path = path.replace("{media_id}", str(uuid.uuid4()))
+            response = unauthenticated.request(
+                method, path, json={} if method != "DELETE" else None
+            )
+            assert response.status_code == 401, (method, template, response.text)
+
+
 def test_invalid_and_unknown_login_are_indistinguishable(client: TestClient) -> None:
     wrong_password = client.post(
         "/api/v1/auth/login",
@@ -67,6 +95,27 @@ def test_login_is_rate_limited_after_five_failures(client: TestClient) -> None:
 
     assert blocked.status_code == 429
     assert blocked.json()["error"]["code"] == "RATE_LIMITED"
+
+
+def test_login_ip_limit_blocks_email_rotation(
+    client: TestClient,
+    settings: Settings,
+) -> None:
+    settings.login_ip_rate_limit = 2
+    for index in range(2):
+        response = client.post(
+            "/api/v1/auth/login",
+            json={
+                "email": f"unknown-{index}@example.test",
+                "password": "WrongPass123!",
+            },
+        )
+        assert response.status_code == 401
+    blocked = client.post(
+        "/api/v1/auth/login",
+        json={"email": "third@example.test", "password": "WrongPass123!"},
+    )
+    assert blocked.status_code == 429
 
 
 def test_csrf_is_required_and_mismatch_is_forbidden(
@@ -104,6 +153,29 @@ def test_role_matrix_and_logout_revocation(
     logout = admin.post("/api/v1/auth/logout")
     assert logout.status_code == 204
     assert admin.get("/api/v1/auth/me").status_code == 401
+
+
+def test_role_permission_sets_match_spec() -> None:
+    common_read = {
+        "site.read",
+        "channel.read",
+        "content.read",
+        "media.read",
+        "block.read",
+    }
+    assert ROLE_PERMISSIONS["author"] == common_read | {"content.write", "media.write"}
+    assert ROLE_PERMISSIONS["reviewer"] == common_read | {"content.review"}
+    assert ROLE_PERMISSIONS["editor"] == common_read | {
+        "channel.manage",
+        "content.write",
+        "content.review",
+        "content.publish",
+        "tag.manage",
+        "media.write",
+        "publish.read",
+        "publish.manage",
+    }
+    assert ROLE_PERMISSIONS["admin"] == ROLE_PERMISSIONS["editor"] | {"site.manage"}
 
 
 def test_author_cannot_read_or_update_another_authors_draft(
@@ -156,3 +228,19 @@ def test_login_rotates_prior_cookie_and_rejects_untrusted_origin(
         json={"email": "admin@example.test", "password": TEST_PASSWORD},
     )
     assert rejected.status_code == 403
+
+
+def test_long_request_id_is_persisted_in_audit(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+) -> None:
+    request_id = "r" * 120
+    response = client.post(
+        "/api/v1/auth/login",
+        headers={"X-Request-ID": request_id},
+        json={"email": "missing@example.test", "password": "WrongPass123!"},
+    )
+    assert response.status_code == 401
+    with session_factory() as db:
+        stored = db.scalar(select(AuditLog).where(AuditLog.request_id == request_id))
+        assert stored is not None

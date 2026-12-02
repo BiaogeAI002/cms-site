@@ -7,8 +7,10 @@ import hashlib
 import hmac
 import secrets
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -17,6 +19,10 @@ from app.config import Settings
 from app.errors import ApiError, ErrorCode
 from app.models import AuditLog, LoginThrottle, SiteMembership, User, UserSession
 from app.security.passwords import hash_password, needs_rehash, verify_password
+
+_rate_limit_lock = Lock()
+_ip_attempts: dict[tuple[uuid.UUID, str], deque[datetime]] = {}
+_global_attempts: dict[uuid.UUID, deque[datetime]] = {}
 
 
 @dataclass(frozen=True)
@@ -32,6 +38,7 @@ class Actor:
     display_name: str
     user_created_at: datetime
     expires_at: datetime
+    csrf_hash: bytes
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,30 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
+def reset_auth_rate_limits() -> None:
+    """清空进程内滑动窗口；供测试与明确的管理操作使用。"""
+    with _rate_limit_lock:
+        _ip_attempts.clear()
+        _global_attempts.clear()
+
+
+def _consume_attempt_rates(settings: Settings, request_ip: str, now: datetime) -> None:
+    """在昂贵密码哈希前限制单 IP 与全局登录尝试速率。"""
+
+    def consume(bucket: deque[datetime], limit: int) -> None:
+        while bucket and now - bucket[0] >= timedelta(seconds=settings.login_rate_window_seconds):
+            bucket.popleft()
+        if len(bucket) >= limit:
+            raise ApiError(429, ErrorCode.RATE_LIMITED)
+        bucket.append(now)
+
+    with _rate_limit_lock:
+        ip_bucket = _ip_attempts.setdefault((settings.site_id, request_ip), deque())
+        global_bucket = _global_attempts.setdefault(settings.site_id, deque())
+        consume(ip_bucket, settings.login_ip_rate_limit)
+        consume(global_bucket, settings.login_global_rate_limit)
+
+
 def csrf_token_for_session(session_id: uuid.UUID, secret_key: str) -> str:
     """从服务端密钥和会话 ID 派生可重新展示但不可伪造的 CSRF 令牌。"""
     digest = hmac.new(secret_key.encode("utf-8"), session_id.bytes, hashlib.sha256).digest()
@@ -77,6 +108,7 @@ def _actor_from_columns(
         display_name=user.display_name,
         user_created_at=user.created_at,
         expires_at=session.expires_at,
+        csrf_hash=session.csrf_hash,
     )
 
 
@@ -113,7 +145,11 @@ def authenticate_session(db: Session, site_id: uuid.UUID, raw_token: str | None)
 def verify_csrf(actor: Actor, provided: str | None, settings: Settings) -> None:
     """验证与当前会话绑定的 CSRF 令牌。"""
     expected = csrf_token_for_session(actor.session_id, settings.secret_key)
-    if not provided or not hmac.compare_digest(provided, expected):
+    if (
+        not provided
+        or not hmac.compare_digest(provided, expected)
+        or not hmac.compare_digest(_digest(provided), actor.csrf_hash)
+    ):
         raise ApiError(
             403,
             ErrorCode.FORBIDDEN,
@@ -187,6 +223,7 @@ def login(
 ) -> LoginResult:
     """执行统一失败响应的登录、限速与令牌轮换。"""
     now = datetime.now(UTC)
+    _consume_attempt_rates(settings, request_ip, now)
     normalized = normalize_email(email)
     email_hash = _digest(f"{request_ip}|{normalized}")
     throttle = _get_throttle(db, settings.site_id, email_hash)

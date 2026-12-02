@@ -22,6 +22,7 @@ from app.db import Base, get_db
 from app.main import create_app
 from app.models import Site, SiteMembership, SiteNavigation, User
 from app.security.passwords import hash_password
+from app.security.service import reset_auth_rate_limits
 
 TEST_PASSWORD = "StrongPass123!"
 
@@ -151,8 +152,9 @@ def app(
     settings: Settings,
     session_factory: sessionmaker[Session],
     seeded: SeedData,
-) -> FastAPI:
+) -> Iterator[FastAPI]:
     del seeded
+    reset_auth_rate_limits()
     application = create_app(settings)
 
     def override_db() -> Iterator[Session]:
@@ -164,7 +166,8 @@ def app(
 
     application.dependency_overrides[get_db] = override_db
     application.dependency_overrides[get_settings] = lambda: settings
-    return application
+    yield application
+    reset_auth_rate_limits()
 
 
 @pytest.fixture()

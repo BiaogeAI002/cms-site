@@ -41,7 +41,8 @@
       "acceptance": [
         "AC-002",
         "AC-018",
-        "AC-028"
+        "AC-028",
+        "AC-037"
       ]
     },
     {
@@ -54,7 +55,8 @@
       "acceptance": [
         "AC-009",
         "AC-020",
-        "AC-030"
+        "AC-030",
+        "AC-039"
       ]
     },
     {
@@ -69,7 +71,8 @@
         "AC-008",
         "AC-010",
         "AC-011",
-        "AC-031"
+        "AC-031",
+        "AC-036"
       ]
     },
     {
@@ -85,7 +88,8 @@
         "AC-011",
         "AC-024",
         "AC-029",
-        "AC-031"
+        "AC-031",
+        "AC-038"
       ]
     },
     {
@@ -98,7 +102,8 @@
       "acceptance": [
         "AC-005",
         "AC-024",
-        "AC-031"
+        "AC-031",
+        "AC-035"
       ]
     },
     {
@@ -2164,7 +2169,8 @@
       "verification": "集成测试：未登录请求各管理端点，断言 401 且 error.code=UNAUTHENTICATED；错误信息不区分资源是否存在。",
       "test_status": "covered",
       "tests": [
-        "backend/tests/test_auth.py::test_management_endpoints_require_session"
+        "backend/tests/test_auth.py::test_management_endpoints_require_session",
+        "backend/tests/test_auth.py::test_every_runtime_management_operation_requires_session"
       ]
     },
     {
@@ -2176,7 +2182,8 @@
       "test_status": "covered",
       "tests": [
         "backend/tests/test_auth.py::test_role_matrix_and_logout_revocation",
-        "backend/tests/test_auth.py::test_author_cannot_read_or_update_another_authors_draft"
+        "backend/tests/test_auth.py::test_author_cannot_read_or_update_another_authors_draft",
+        "backend/tests/test_auth.py::test_role_permission_sets_match_spec"
       ]
     },
     {
@@ -2207,7 +2214,8 @@
       "feature": "F-007",
       "priority": "P0",
       "verification": "集成：伪装扩展名/Content-Type 返回 415，超限 413，路径穿越文件名被拒；禁止 SVG；损坏或超尺寸图片拒绝；PDF 响应带 Content-Disposition: attachment；真实类型识别正确。",
-      "test_status": "covered",
+      "test_status": "pending_milestone",
+      "pending_milestone": "M3",
       "tests": [
         "backend/tests/test_media.py::test_media_rejects_unsupported_corrupt_and_unsafe_files",
         "backend/tests/test_media.py::test_media_size_limit_uses_configuration",
@@ -2266,7 +2274,8 @@
       "feature": "F-006",
       "priority": "P1",
       "verification": "集成：非法格式 422、重复 409、保留字被拒；slug 变更后旧路径进入 301 表。",
-      "test_status": "covered",
+      "test_status": "pending_milestone",
+      "pending_milestone": "M3",
       "tests": [
         "backend/tests/test_content.py::test_page_crud_revision_and_shared_slug_namespace",
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update"
@@ -2455,7 +2464,8 @@
       "feature": "F-003",
       "priority": "P1",
       "verification": "集成：站点配置 PATCH 必须携带 revision；导航最多两级、单项子节点 ≤30、url 仅允许站内相对路径或 https://（拒绝 javascript:/data:/协议相对）；配置与导航修改随下一次发布批次生效。",
-      "test_status": "covered",
+      "test_status": "pending_milestone",
+      "pending_milestone": "M3",
       "tests": [
         "backend/tests/test_content.py::test_site_and_navigation_revision_updates"
       ]
@@ -2466,7 +2476,8 @@
       "feature": "F-006",
       "priority": "P1",
       "verification": "集成：标签创建/更新/删除成功路径；名称与 slug 站点内唯一（冲突 409）；删除标签解除文章关联但保留文章；标签 slug 变更生成 301。",
-      "test_status": "covered",
+      "test_status": "pending_milestone",
+      "pending_milestone": "M3",
       "tests": [
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update"
       ]
@@ -2477,7 +2488,8 @@
       "feature": "F-004",
       "priority": "P1",
       "verification": "集成：同级按 (sort_order, id) 稳定排序；父节点与排序只能通过 move 接口调整；仅空频道可删除（否则 409）；disabled 频道不出现在公开端。",
-      "test_status": "covered",
+      "test_status": "pending_milestone",
+      "pending_milestone": "M4",
       "tests": [
         "backend/tests/test_content.py::test_channel_tree_move_and_cascaded_paths",
         "backend/tests/test_content_errors.py::test_channel_filter_depth_and_cascade_branches"
@@ -2527,6 +2539,68 @@
         "backend/tests/test_config.py::test_samesite_none_requires_secure_cookie",
         "backend/tests/test_config.py::test_wildcard_cors_origin_is_rejected",
         "backend/tests/test_main.py::test_dev_settings_emit_explicit_warning"
+      ]
+    },
+    {
+      "id": "AC-035",
+      "title": "M1 媒体上传校验与引用保护",
+      "feature": "F-007",
+      "priority": "P0",
+      "verification": "集成：magic number、大小、文件名、图片尺寸、alt、引用删除保护均可执行验证；PDF 交付响应头不在 M1 范围。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_media.py::test_media_rejects_unsupported_corrupt_and_unsafe_files",
+        "backend/tests/test_media.py::test_media_size_limit_uses_configuration",
+        "backend/tests/test_media.py::test_media_accepts_all_supported_magic_numbers",
+        "backend/tests/test_media.py::test_media_referenced_by_article_cannot_be_deleted",
+        "backend/tests/test_media.py::test_high_resolution_decompression_bomb_is_rejected_before_decode",
+        "backend/tests/test_media.py::test_media_reference_with_query_and_fragment_still_blocks_delete"
+      ]
+    },
+    {
+      "id": "AC-036",
+      "title": "M1 页面/文章 slug 格式、保留字与共享唯一性",
+      "feature": "F-005",
+      "priority": "P1",
+      "verification": "集成：非法/保留 slug 422，页面和文章共享站点内唯一命名空间；301 归档待 M3。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_content.py::test_page_crud_revision_and_shared_slug_namespace"
+      ]
+    },
+    {
+      "id": "AC-037",
+      "title": "M1 导航两级、UUID 与 URL 白名单",
+      "feature": "F-003",
+      "priority": "P1",
+      "verification": "集成：导航最多两级、NavItem UUID 格式和站内/https URL 白名单在保存时强制；随发布生效待 M3。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_content.py::test_site_and_navigation_revision_updates",
+        "backend/tests/test_content_errors.py::test_navigation_depth_and_uuid_format_are_enforced"
+      ]
+    },
+    {
+      "id": "AC-038",
+      "title": "M1 标签 CRUD 与文章关联",
+      "feature": "F-006",
+      "priority": "P1",
+      "verification": "集成：标签创建、更新、删除和文章修订关联；301 归档待 M3。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_content.py::test_article_tags_sanitization_and_update"
+      ]
+    },
+    {
+      "id": "AC-039",
+      "title": "M1 频道两级、移动、排序与删除保护",
+      "feature": "F-004",
+      "priority": "P1",
+      "verification": "集成：两级限制、移动、排序、空频道删除和非空频道 409；disabled 公开展示待 M4。",
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_content.py::test_channel_tree_move_and_cascaded_paths",
+        "backend/tests/test_content_errors.py::test_channel_filter_depth_and_cascade_branches"
       ]
     }
   ]

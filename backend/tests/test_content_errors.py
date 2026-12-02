@@ -149,6 +149,17 @@ def test_article_validation_filters_and_delete_protection(
         },
     )
     assert unknown_cover.status_code == 422
+    malformed_cover = author.post(
+        "/api/v1/articles",
+        json={
+            "channel_id": channel["id"],
+            "title": "Malformed cover",
+            "slug": "malformed-cover",
+            "body_html": "<p>Body</p>",
+            "cover_media_id": "not-a-uuid",
+        },
+    )
+    assert malformed_cover.status_code == 422
     empty_body = author.post(
         "/api/v1/articles",
         json={
@@ -266,3 +277,83 @@ def test_list_pagination_boundaries_and_envelope(
         "total": 0,
         "total_pages": 0,
     }
+
+
+def test_navigation_depth_and_uuid_format_are_enforced(
+    authenticated: Callable[[str], TestClient],
+) -> None:
+    admin = authenticated("admin")
+    top_id = str(uuid.uuid4())
+    child_id = str(uuid.uuid4())
+    valid = admin.put(
+        "/api/v1/navigation",
+        json={
+            "items": [
+                {
+                    "id": top_id,
+                    "label": "Resources",
+                    "url": "/resources",
+                    "children": [
+                        {
+                            "id": child_id,
+                            "label": "Guides",
+                            "url": "/resources/guides",
+                        }
+                    ],
+                }
+            ],
+            "revision": 1,
+        },
+    )
+    assert valid.status_code == 200
+    third_level = admin.put(
+        "/api/v1/navigation",
+        json={
+            "items": [
+                {
+                    "id": top_id,
+                    "label": "Resources",
+                    "url": "/resources",
+                    "children": [
+                        {
+                            "id": child_id,
+                            "label": "Guides",
+                            "url": "/resources/guides",
+                            "children": [
+                                {
+                                    "id": str(uuid.uuid4()),
+                                    "label": "Too deep",
+                                    "url": "/too-deep",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "revision": 2,
+        },
+    )
+    assert third_level.status_code == 422
+    invalid_id = admin.put(
+        "/api/v1/navigation",
+        json={
+            "items": [{"id": "not-a-uuid", "label": "Bad", "url": "/bad"}],
+            "revision": 2,
+        },
+    )
+    assert invalid_id.status_code == 422
+    invalid_page = admin.put(
+        "/api/v1/navigation",
+        json={
+            "items": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "label": "Bad page",
+                    "url": "/bad-page",
+                    "page_id": "not-a-uuid",
+                }
+            ],
+            "revision": 2,
+        },
+    )
+    assert invalid_page.status_code == 422

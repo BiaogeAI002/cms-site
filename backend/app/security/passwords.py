@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+from threading import BoundedSemaphore
+
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from argon2.low_level import Type
 
 _hasher = PasswordHasher(
-    time_cost=3,
-    memory_cost=65_536,
-    parallelism=4,
+    time_cost=2,
+    memory_cost=19_456,
+    parallelism=1,
     hash_len=32,
     salt_len=16,
     type=Type.ID,
 )
 _dummy_hash = _hasher.hash("cms-site-dummy-password-not-for-login")
+_verify_slots = BoundedSemaphore(value=4)
 
 
 def hash_password(password: str) -> str:
@@ -25,10 +28,11 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, password_hash: str | None) -> bool:
     """校验密码；未知账号也执行 Argon2 验证以降低时序差异。"""
     candidate_hash = password_hash or _dummy_hash
-    try:
-        return _hasher.verify(candidate_hash, password) and password_hash is not None
-    except (VerifyMismatchError, VerificationError, InvalidHashError):
-        return False
+    with _verify_slots:
+        try:
+            return _hasher.verify(candidate_hash, password) and password_hash is not None
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False
 
 
 def needs_rehash(password_hash: str) -> bool:

@@ -30,3 +30,48 @@ def test_dev_settings_emit_explicit_warning(caplog: pytest.LogCaptureFixture) ->
         create_app(settings)
 
     assert "CMS_ENV=dev" in caplog.text
+
+
+def test_json_body_is_rejected_before_parsing() -> None:
+    settings = Settings(
+        env="test",
+        secret_key="x" * 48,
+        json_max_bytes=32,
+    )
+    with TestClient(create_app(settings)) as client:
+        response = client.post(
+            "/api/v1/auth/login",
+            json={
+                "email": "body-limit@example.test",
+                "password": "LongEnoughPassword123!",
+            },
+        )
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_production_requires_https_media_base_url() -> None:
+    with pytest.raises(ValueError, match="CMS_MEDIA_BASE_URL"):
+        Settings(
+            env="prod",
+            secret_key="x" * 48,
+            cookie_secure=True,
+            media_base_url="http://media.example.test",
+        )
+
+
+def test_multipart_body_is_rejected_before_parser() -> None:
+    settings = Settings(
+        env="test",
+        secret_key="x" * 48,
+        upload_max_bytes=8,
+        multipart_overhead_bytes=0,
+    )
+    with TestClient(create_app(settings)) as client:
+        response = client.post(
+            "/api/v1/media",
+            files={"file": ("big.png", b"x" * 1024, "image/png")},
+        )
+
+    assert response.status_code == 413

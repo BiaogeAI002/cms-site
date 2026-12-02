@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import getpass
+import os
 import uuid
 from collections.abc import Sequence
 
@@ -80,11 +82,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--site-name", required=True)
     parser.add_argument("--domain", required=True)
     parser.add_argument("--admin-email", required=True)
-    parser.add_argument("--admin-password", required=True)
     parser.add_argument("--admin-display-name", default="Administrator")
     args = parser.parse_args(argv)
-    if len(args.admin_password) < 8:
-        parser.error("--admin-password 至少 8 个字符")
+    admin_password = os.environ.get("CMS_BOOTSTRAP_ADMIN_PASSWORD")
+    if admin_password is None:
+        admin_password = getpass.getpass("Admin password: ")
+    if len(admin_password) < 8:
+        parser.error("管理员密码至少 8 个字符")
     settings = get_settings()
     with get_session_factory()() as db:
         site, user = bootstrap_site_admin(
@@ -93,7 +97,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             site_name=args.site_name,
             domain=args.domain,
             admin_email=args.admin_email,
-            admin_password=args.admin_password,
+            admin_password=admin_password,
             admin_display_name=args.admin_display_name,
         )
     print(f"site={site.id} admin={user.email}")

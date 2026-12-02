@@ -175,7 +175,7 @@ def list_pages(
     request: Request,
     channel_id: uuid.UUID | None = None,
     status: Literal["draft", "pending_review", "approved", "published", "offline"] | None = None,
-    q: str | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
     page: PageNumber = 1,
     page_size: PageSize = 20,
 ) -> PageList:
@@ -243,7 +243,7 @@ def list_articles(
     channel_id: uuid.UUID | None = None,
     tag_id: uuid.UUID | None = None,
     status: Literal["draft", "pending_review", "approved", "published", "offline"] | None = None,
-    q: str | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
     page: PageNumber = 1,
     page_size: PageSize = 20,
 ) -> ArticleList:
@@ -312,7 +312,7 @@ def delete_article(article_id: uuid.UUID, db: Db, request: Request) -> Response:
 def list_tags(
     db: Db,
     request: Request,
-    q: str | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
     page: PageNumber = 1,
     page_size: PageSize = 20,
 ) -> TagList:

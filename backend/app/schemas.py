@@ -5,8 +5,16 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 SLUG_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 PATH_PATTERN = r"^/[A-Za-z0-9._~!$&()*+,;=:@%/-]*$"
@@ -106,10 +114,10 @@ NavUrl = Annotated[str, StringConstraints(max_length=255)]
 
 
 class NavItem(StrictModel):
-    id: str
+    id: UUID
     label: str = Field(min_length=1, max_length=60)
     url: NavUrl
-    page_id: str | None = None
+    page_id: UUID | None = None
     children: list[NavItem] = Field(default_factory=list, max_length=30)
 
     @field_validator("url")
@@ -118,6 +126,12 @@ class NavItem(StrictModel):
         if _NAV_URL_PATTERN.fullmatch(value) is None:
             raise ValueError("导航 URL 只允许站内路径或 https:// 地址")
         return value
+
+    @model_validator(mode="after")
+    def reject_third_level(self) -> NavItem:
+        if any(child.children for child in self.children):
+            raise ValueError("导航最多两级")
+        return self
 
 
 class NavigationView(OutputModel):

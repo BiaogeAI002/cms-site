@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Callable
+from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -174,3 +175,41 @@ def test_media_empty_file_and_long_alt_are_validation_errors(
         data={"alt_text": "x" * 201},
     )
     assert long_alt.status_code == 422
+
+
+def test_high_resolution_decompression_bomb_is_rejected_before_decode(
+    authenticated: Callable[[str], TestClient],
+) -> None:
+    editor = authenticated("editor")
+    response = editor.post(
+        "/api/v1/media",
+        files={"file": ("bomb.png", _png(10_000, 6_000), "image/png")},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["details"]["reason"] == "IMAGE_DIMENSIONS"
+
+
+def test_media_reference_with_query_and_fragment_still_blocks_delete(
+    authenticated: Callable[[str], TestClient],
+) -> None:
+    editor = authenticated("editor")
+    channel = editor.post(
+        "/api/v1/channels",
+        json={"name": "Query", "slug": "query"},
+    ).json()
+    media = editor.post(
+        "/api/v1/media",
+        files={"file": ("inline.png", _png(), "image/png")},
+    ).json()
+    article = editor.post(
+        "/api/v1/articles",
+        json={
+            "channel_id": channel["id"],
+            "title": "Query image",
+            "slug": "query-image",
+            "body_html": (f'<img src="{urlsplit(media["url"]).path}?v=2#preview" alt="Inline">'),
+        },
+    )
+    assert article.status_code == 201
+    assert editor.delete(f"/api/v1/media/{media['id']}").status_code == 409

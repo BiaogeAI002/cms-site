@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import uuid
+import warnings
 from datetime import UTC, datetime
 from typing import Literal, cast
 
@@ -25,6 +27,8 @@ _EXTENSIONS = {
     "image/gif": ".gif",
     "application/pdf": ".pdf",
 }
+Image.MAX_IMAGE_PIXELS = 50_000_000
+logger = logging.getLogger(__name__)
 
 
 def _now() -> datetime:
@@ -48,6 +52,7 @@ def _detect_mime(content: bytes) -> str | None:
 def _validate_filename(filename: str) -> None:
     if (
         not filename
+        or len(filename) > 255
         or filename in {".", ".."}
         or "/" in filename
         or "\\" in filename
@@ -62,21 +67,29 @@ def _validate_filename(filename: str) -> None:
 
 def _image_dimensions(content: bytes) -> tuple[int, int]:
     try:
-        with Image.open(io.BytesIO(content)) as image:
-            width, height = image.size
-            image.load()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(content)) as image:
+                width, height = image.size
+                if width > 12_000 or height > 12_000 or width * height > 50_000_000:
+                    raise ApiError(
+                        422,
+                        ErrorCode.VALIDATION_ERROR,
+                        details={"field": "file", "reason": "IMAGE_DIMENSIONS"},
+                    )
+                image.load()
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise ApiError(
+            422,
+            ErrorCode.VALIDATION_ERROR,
+            details={"field": "file", "reason": "IMAGE_DIMENSIONS"},
+        ) from exc
     except (UnidentifiedImageError, OSError) as exc:
         raise ApiError(
             422,
             ErrorCode.VALIDATION_ERROR,
             details={"field": "file", "reason": "IMAGE_DECODE_FAILED"},
         ) from exc
-    if width > 12_000 or height > 12_000 or width * height > 50_000_000:
-        raise ApiError(
-            422,
-            ErrorCode.VALIDATION_ERROR,
-            details={"field": "file", "reason": "IMAGE_DIMENSIONS"},
-        )
     return width, height
 
 
@@ -187,7 +200,12 @@ def upload_media(
     )
     db.add(media)
     _audit(db, actor, request_id, "media.created", media.id)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        target.unlink(missing_ok=True)
+        raise
     return _media_view(media, settings)
 
 
@@ -256,7 +274,17 @@ def update_media(
     request: MediaUpdateRequest,
     request_id: str,
 ) -> MediaView:
-    media = _media_or_404(db, actor.site_id, media_id)
+    media = db.scalar(
+        select(Media)
+        .where(
+            Media.site_id == actor.site_id,
+            Media.id == media_id,
+            Media.deleted_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if media is None:
+        raise ApiError(404, ErrorCode.NOT_FOUND)
     if media.revision != request.revision:
         raise ApiError(
             409,
@@ -299,4 +327,7 @@ def delete_media(
     db.commit()
     target = (settings.media_root.resolve() / media.storage_key).resolve()
     if settings.media_root.resolve() in target.parents:
-        target.unlink(missing_ok=True)
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("媒体对象清理失败 media_id=%s", media.id)

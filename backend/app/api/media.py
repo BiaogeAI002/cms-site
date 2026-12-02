@@ -34,7 +34,7 @@ def list_media(
     settings: Config,
     request: Request,
     kind: Literal["image", "document"] | None = None,
-    q: str | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> MediaList:

@@ -7,7 +7,9 @@ import json
 import re
 import uuid
 from datetime import UTC, datetime
+from posixpath import basename
 from typing import Any, cast
+from urllib.parse import unquote, urlsplit
 
 import nh3
 from sqlalchemy import delete, func, or_, select
@@ -69,6 +71,7 @@ RESERVED_SLUGS = frozenset(
     {"api", "public", "preview", "admin", "assets", "media", "sitemap", "robots", "healthz"}
 )
 _IMAGE_SRC_PATTERN = re.compile(r"""<img\b[^>]*\bsrc=["']([^"']+)["']""", re.IGNORECASE)
+_IMG_TAG_PATTERN = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 _ALLOWED_TAGS = frozenset(
     {
         "p",
@@ -140,7 +143,7 @@ def _parse_uuid(value: str) -> uuid.UUID:
 
 def sanitize_html(value: str) -> str:
     """按首版白名单清洗正文，危险标签、属性和 URL 一律移除。"""
-    return nh3.clean(
+    cleaned = nh3.clean(
         value,
         tags=_ALLOWED_TAGS,
         attributes=_ALLOWED_ATTRIBUTES,
@@ -148,6 +151,20 @@ def sanitize_html(value: str) -> str:
         link_rel="noopener noreferrer",
         strip_comments=True,
     )
+
+    def sanitize_img_tag(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        src_match = _IMAGE_SRC_PATTERN.search(tag)
+        if src_match is None:
+            return ""
+        source = unquote(src_match.group(1))
+        if (source.startswith("/") and not source.startswith("//")) or urlsplit(
+            source
+        ).scheme == "https":
+            return tag
+        return ""
+
+    return _IMG_TAG_PATTERN.sub(sanitize_img_tag, cleaned)
 
 
 def _pagination(page: int, page_size: int, total: int) -> Pagination:
@@ -267,7 +284,7 @@ def update_navigation(
                 "current_revision": row.revision,
             },
         )
-    row.items = [item.model_dump() for item in request.items]
+    row.items = [item.model_dump(mode="json") for item in request.items]
     row.revision += 1
     row.updated_at = _now()
     _audit(db, actor, request_id, "navigation.updated", "navigation", row.id)
@@ -1059,7 +1076,7 @@ def list_articles(
 def _validate_cover(db: Session, site_id: uuid.UUID, cover_id: str | None) -> uuid.UUID | None:
     if not cover_id:
         return None
-    parsed = uuid.UUID(cover_id)
+    parsed = _parse_uuid(cover_id)
     media = db.scalar(
         select(Media).where(
             Media.site_id == site_id,
@@ -1120,7 +1137,9 @@ def _replace_article_media_refs(
     if cover_media_id:
         refs.add((cover_media_id, "cover_media_id"))
     for src in _IMAGE_SRC_PATTERN.findall(body_html):
-        key = src.rsplit("/", 1)[-1]
+        key = basename(unquote(urlsplit(src).path))
+        if not key:
+            continue
         media = db.scalar(
             select(Media).where(
                 Media.site_id == site_id,

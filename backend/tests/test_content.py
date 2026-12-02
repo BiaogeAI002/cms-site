@@ -2,15 +2,31 @@
 
 from __future__ import annotations
 
+import io
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.cms.content import service
-from app.schemas import ChannelCreateRequest, PageCreateRequest
+from app.cms.media import service as media_service
+from app.config import Settings
+from app.errors import ApiError
+from app.schemas import (
+    ArticleCreateRequest,
+    ArticleUpdateRequest,
+    ChannelCreateRequest,
+    ChannelMoveRequest,
+    ChannelUpdateRequest,
+    MediaUpdateRequest,
+    PageCreateRequest,
+    PageUpdateRequest,
+    TagCreateRequest,
+)
 from app.security.service import Actor
 from tests.conftest import SeedData
 
@@ -192,7 +208,10 @@ def test_article_tags_sanitization_and_update(
             "slug": "welcome",
             "summary": "Summary",
             "body_html": (
-                '<p>Hello</p><script>alert(1)</script><a href="https://example.com">External</a>'
+                "<p>Hello</p><script>alert(1)</script>"
+                '<a href="https://example.com">External</a>'
+                '<img src="http://tracker.example/pixel.png" alt="tracking">'
+                '<img src="https://cdn.example/image.png" alt="secure">'
             ),
             "tag_ids": [tag_one["id"], tag_two["id"]],
         },
@@ -201,6 +220,8 @@ def test_article_tags_sanitization_and_update(
     body = article.json()["body_html"]
     assert "<script" not in body
     assert "noopener noreferrer" in body
+    assert "tracker.example" not in body
+    assert "cdn.example" in body
     assert [tag["slug"] for tag in article.json()["tags"]] == ["news-tag", "guide"]
 
     first_update = editor.patch(
@@ -238,6 +259,7 @@ def test_article_tags_sanitization_and_update(
 def test_repository_scope_returns_not_found_for_cross_site(
     session_factory: sessionmaker[Session],
     seeded: SeedData,
+    settings: Settings,
 ) -> None:
     other_actor = Actor(
         site_id=seeded.other_site_id,
@@ -249,6 +271,7 @@ def test_repository_scope_returns_not_found_for_cross_site(
         display_name="Admin B",
         user_created_at=datetime.now(UTC),
         expires_at=datetime.now(UTC),
+        csrf_hash=b"x" * 32,
     )
     actor_a = Actor(
         site_id=seeded.site_id,
@@ -260,6 +283,7 @@ def test_repository_scope_returns_not_found_for_cross_site(
         display_name="Admin",
         user_created_at=other_actor.user_created_at,
         expires_at=other_actor.expires_at,
+        csrf_hash=b"x" * 32,
     )
     with session_factory() as db:
         channel = service.create_channel(
@@ -278,9 +302,125 @@ def test_repository_scope_returns_not_found_for_cross_site(
             ),
             "scope-2",
         )
-        try:
-            service.get_page(db, actor_a, uuid.UUID(page.id))
-        except Exception as exc:
-            assert getattr(exc, "status_code", None) == 404
-        else:
-            raise AssertionError("cross-site page should not be visible")
+        tag = service.create_tag(
+            db,
+            other_actor,
+            TagCreateRequest(name="B tag", slug="b-tag"),
+            "scope-3",
+        )
+        article = service.create_article(
+            db,
+            other_actor,
+            ArticleCreateRequest(
+                channel_id=channel.id,
+                title="B article",
+                slug="b-article",
+                body_html="<p>Body</p>",
+                tag_ids=[tag.id],
+            ),
+            "scope-4",
+        )
+        png_buffer = io.BytesIO()
+        Image.new("RGB", (1, 1)).save(png_buffer, format="PNG")
+        media = media_service.upload_media(
+            db,
+            other_actor,
+            settings,
+            filename="b.png",
+            content=png_buffer.getvalue(),
+            alt_text=None,
+            request_id="scope-5",
+        )
+
+        operations: list[Callable[[], object]] = [
+            lambda: service.get_channel(db, actor_a, uuid.UUID(channel.id)),
+            lambda: service.update_channel(
+                db,
+                actor_a,
+                uuid.UUID(channel.id),
+                ChannelUpdateRequest(name="Leak", revision=1),
+                "scope-6",
+            ),
+            lambda: service.move_channel(
+                db,
+                actor_a,
+                uuid.UUID(channel.id),
+                ChannelMoveRequest(parent_id=None, sort_order=0, revision=1),
+                "scope-7",
+            ),
+            lambda: service.delete_channel(db, actor_a, uuid.UUID(channel.id), "scope-8"),
+            lambda: service.get_page(db, actor_a, uuid.UUID(page.id)),
+            lambda: service.update_page(
+                db,
+                actor_a,
+                uuid.UUID(page.id),
+                PageUpdateRequest(title="Leak", revision=1),
+                "scope-9",
+            ),
+            lambda: service.delete_page(db, actor_a, uuid.UUID(page.id), "scope-10"),
+            lambda: service.get_article(db, actor_a, uuid.UUID(article.id)),
+            lambda: service.update_article(
+                db,
+                actor_a,
+                uuid.UUID(article.id),
+                ArticleUpdateRequest(title="Leak", revision=1),
+                "scope-11",
+            ),
+            lambda: service.delete_article(db, actor_a, uuid.UUID(article.id), "scope-12"),
+            lambda: media_service.get_media(db, actor_a, settings, uuid.UUID(media.id)),
+            lambda: media_service.update_media(
+                db,
+                actor_a,
+                settings,
+                uuid.UUID(media.id),
+                MediaUpdateRequest(alt_text="Leak", revision=1),
+                "scope-13",
+            ),
+            lambda: media_service.delete_media(
+                db, actor_a, settings, uuid.UUID(media.id), "scope-14"
+            ),
+        ]
+        for operation in operations:
+            with pytest.raises(ApiError) as exc_info:
+                operation()
+            assert exc_info.value.status_code == 404
+
+        assert service.list_channels(db, actor_a, parent_id=None, page=1, page_size=100).items == []
+        assert (
+            service.list_pages(
+                db,
+                actor_a,
+                channel_id=None,
+                status=None,
+                query=None,
+                page=1,
+                page_size=100,
+            ).items
+            == []
+        )
+        assert (
+            service.list_articles(
+                db,
+                actor_a,
+                channel_id=None,
+                tag_id=None,
+                status=None,
+                query=None,
+                page=1,
+                page_size=100,
+            ).items
+            == []
+        )
+        assert service.list_tags(db, actor_a, query=None, page=1, page_size=100).items == []
+        assert (
+            media_service.list_media(
+                db,
+                actor_a,
+                settings,
+                kind=None,
+                query=None,
+                page=1,
+                page_size=100,
+            ).items
+            == []
+        )
