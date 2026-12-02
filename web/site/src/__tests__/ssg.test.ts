@@ -80,6 +80,34 @@ describe('SSG 路由与页面产物', () => {
     expect(rendered.html).toContain('保留区块')
   })
 
+  it('快照模式构建全部已发布内容（含 noindex），但 sitemap 排除 noindex', async () => {
+    const raw = cloneFixture()
+    const items = raw.items as Record<string, unknown>[]
+    // fixture 中 /about 是页面、/articles/blocks-practice 是文章；标记 noindex 后仍应生成路由。
+    ;(items[1]!.seo as Record<string, unknown>).noindex = true
+    ;(items[4]!.seo as Record<string, unknown>).noindex = true
+    const customBuild = createSiteBuild(createSnapshotSiteRepository(parseSnapshotBundle(raw)))
+
+    const routes = await customBuild.listRoutes()
+    expect(routes).toContain('/about')
+    expect(routes).toContain('/articles/blocks-practice')
+
+    const page = await customBuild.renderRoute('/about')
+    expect(page.pageData.kind).toBe('page')
+    expect(page.head).toContain('content="noindex,follow"')
+
+    const article = await customBuild.renderRoute('/articles/blocks-practice')
+    expect(article.pageData.kind).toBe('article')
+    expect(article.head).toContain('content="noindex,follow"')
+
+    // content.json 快照模式包含 noindex 页面，但 sitemap 与可索引集合仍排除它们。
+    const sitemap = await customBuild.renderSitemap()
+    expect(sitemap).not.toContain('https://cms.example.com/about')
+    expect(sitemap).not.toContain('https://cms.example.com/articles/blocks-practice')
+    expect(sitemap).toContain('https://cms.example.com/contact')
+    expect(await customBuild.renderRobots()).toContain('Sitemap: https://cms.example.com/sitemap.xml')
+  })
+
   it('草稿内容不进入路由与产物', async () => {
     const raw = cloneFixture()
     const items = raw.items as Record<string, unknown>[]

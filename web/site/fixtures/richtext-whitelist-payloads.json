@@ -1,0 +1,175 @@
+{
+  "source": {
+    "backend": "backend/app/cms/content/service.py::sanitize_html",
+    "backend_test": "backend/tests/test_content.py::test_richtext_whitelist_payload_matrix",
+    "spec": "docs/spec.md#93-富文本-xss-白名单",
+    "note": "AC-SEC-10 同源载荷集：后端白名单与测试矩阵的只读镜像，变更后端时同步更新。"
+  },
+  "allowed_tags": [
+    "p",
+    "br",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "h2",
+    "h3",
+    "h4",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "a",
+    "img",
+    "figure",
+    "figcaption",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "code",
+    "pre",
+    "hr"
+  ],
+  "allowed_attributes": {
+    "a": [
+      "href",
+      "title",
+      "target"
+    ],
+    "img": [
+      "src",
+      "alt",
+      "width",
+      "height"
+    ],
+    "th": [
+      "colspan",
+      "rowspan"
+    ],
+    "td": [
+      "colspan",
+      "rowspan"
+    ]
+  },
+  "allowed_link_schemes": [
+    "http",
+    "https",
+    "mailto",
+    "site-relative"
+  ],
+  "allowed_image_schemes": [
+    "https",
+    "site-relative"
+  ],
+  "payloads": [
+    {
+      "name": "后端白名单矩阵（test_richtext_whitelist_payload_matrix）",
+      "html": "<p onclick=\"alert(1)\">safe</p><iframe src=\"https://evil.example\"></iframe><a href=\"javascript:alert(1)\">bad link</a><img src=\"data:image/png;base64,AAAA\" onerror=\"alert(1)\"><table><tr><td colspan=\"2\">cell</td></tr></table>",
+      "mustContain": [
+        "<p>safe</p>",
+        "bad link",
+        "<td colspan=\"2\">cell</td>"
+      ],
+      "mustNotContain": [
+        "onclick",
+        "onerror",
+        "<iframe",
+        "javascript:",
+        "data:image"
+      ]
+    },
+    {
+      "name": "允许的链接 scheme 与属性",
+      "html": "<p><a href=\"http://example.com/a\">http</a><a href=\"https://example.com/b\">https</a><a href=\"mailto:hi@example.com\">mail</a><a href=\"/about\" title=\"站内\" target=\"_blank\">relative</a></p>",
+      "mustContain": [
+        "<a href=\"http://example.com/a\" rel=\"noopener noreferrer\">http</a>",
+        "<a href=\"https://example.com/b\" rel=\"noopener noreferrer\">https</a>",
+        "<a href=\"mailto:hi@example.com\">mail</a>",
+        "<a href=\"/about\" rel=\"noopener noreferrer\" title=\"站内\" target=\"_blank\">relative</a>"
+      ],
+      "mustNotContain": []
+    },
+    {
+      "name": "危险链接 scheme 被拒绝但文本保留",
+      "html": "<p><a href=\"javascript:alert(1)\">js</a><a href=\"data:text/html,base64,xx\">data</a><a href=\"vbscript:msgbox(1)\">vb</a><a href=\"//evil.example/x\">protocol</a><a href=\"file:///etc/passwd\">file</a></p>",
+      "mustContain": [
+        "<p><a>js</a><a>data</a><a>vb</a><a>protocol</a><a>file</a></p>"
+      ],
+      "mustNotContain": [
+        "javascript:",
+        "data:text",
+        "vbscript:",
+        "//evil.example",
+        "file:///"
+      ]
+    },
+    {
+      "name": "图片只允许 https 与站内路径",
+      "html": "<p><img src=\"https://cdn.example.com/a.png\" alt=\"https\"><img src=\"/media/b.png\" alt=\"relative\"><img src=\"http://tracker.example/c.png\" alt=\"http\"><img src=\"//evil.example/d.png\" alt=\"protocol\"><img src=\"data:image/png;base64,xx\" alt=\"data\"><img src=\"https://user:pass@cdn.example.com/e.png\" alt=\"credential\"><img src=\"https://cdn.example.com/%5Cevil.png\" alt=\"encoded-backslash\"></p>",
+      "mustContain": [
+        "src=\"https://cdn.example.com/a.png\"",
+        "src=\"/media/b.png\"",
+        "<img alt=\"encoded-backslash\">"
+      ],
+      "mustNotContain": [
+        "tracker.example",
+        "//evil.example",
+        "data:image",
+        "user:pass",
+        "%5C"
+      ]
+    },
+    {
+      "name": "允许的表格与图片数字属性，其余属性被剥离",
+      "html": "<table><thead><tr><th colspan=\"2\" rowspan=\"500\" onclick=\"x\" class=\"h\">表头</th></tr></thead><tbody><tr><td colspan=\"1.5\" style=\"color:red\" data-x=\"1\">单元格</td></tr></tbody></table><img src=\"/media/a.png\" alt=\"图\" width=\"12\" height=\"12px\" onerror=\"x\">",
+      "mustContain": [
+        "<th colspan=\"2\" rowspan=\"100\">表头</th>",
+        "<td>单元格</td>",
+        "<img src=\"/media/a.png\" alt=\"图\" width=\"12\">"
+      ],
+      "mustNotContain": [
+        "onclick",
+        "onerror",
+        "class=\"h\"",
+        "style=\"color:red\"",
+        "data-x",
+        "height="
+      ]
+    },
+    {
+      "name": "未知标签剥壳、危险标签连内容移除",
+      "html": "<div class=\"wrap\"><section><p>保留</p></section></div><script>alert(1)</script><svg><text>svg</text></svg><math><mi>x</mi></math><template><p>tpl</p></template><p>后续</p>",
+      "mustContain": [
+        "<p>保留</p>",
+        "<p>后续</p>"
+      ],
+      "mustNotContain": [
+        "class=\"wrap\"",
+        "<div class=\"wrap\"",
+        "<section",
+        "alert(1)",
+        "<svg",
+        "svg",
+        "<math",
+        "tpl"
+      ]
+    },
+    {
+      "name": "注释、声明与实体按安全方式处理",
+      "html": "<!-- 注释 --><!doctype html><?xml version=\"1.0\"?><p>1 &lt; 2 &amp; 3&nbsp;4</p>",
+      "mustContain": [
+        "<p>1 &lt; 2 &amp; 3 4</p>"
+      ],
+      "mustNotContain": [
+        "<!--",
+        "<!doctype",
+        "<?xml"
+      ]
+    }
+  ]
+}

@@ -27,6 +27,10 @@ web/
 │   └── vite.config.ts
 ├── site/                     # 公开站点（Vite 构建 + 构建期预渲染 + 区块装配）
 │   ├── scripts/prerender.mjs # 按发布快照输出页面、page-data、sitemap、robots 与 redirects
+│   ├── scripts/build-fonts.py    # 按真实内容生成 Noto Sans SC 子集（OFL）
+│   ├── scripts/font-coverage.mjs # 构建期校验可见文本字形覆盖
+│   ├── scripts/serve-dist.mjs    # 视觉回归用的 dist 静态服务器
+│   ├── scripts/release-manifest.mjs # M3 manifest 与 page-data/HTML 一致性校验
 │   ├── src/data/             # 发布快照解析、仓储与公开 API 适配
 │   ├── src/pages/            # 频道、文章与 404 页面视图
 │   ├── src/ssg/              # 路由、页面数据与站点构建
@@ -36,8 +40,9 @@ web/
 │   ├── blocks/               # 区块协议、六个区块、定义注册表、取数接口与降级渲染
 │   ├── ui/                   # 设计令牌 + Button 基础组件
 │   └── api-client/           # 契约类型生成脚本与已提交的生成类型
-├── tests/visual/             # Playwright 区块视觉回归基线
-│   └── blocks.spec.ts-snapshots/ # 18 张固定 Chromium/字体基线
+├── tests/visual/             # Playwright 视觉回归基线（对 site/dist 构建产物）
+│   ├── blocks.spec.ts-snapshots/ # 18 张区块基线
+│   └── pages.spec.ts-snapshots/  # 9 张页面基线（首页/文章/频道 × 375/768/1440）
 ├── scripts/changed-coverage.mjs
 ├── eslint.config.js
 ├── playwright.config.ts
@@ -66,9 +71,11 @@ web/
 | `pnpm test` | Vitest（jsdom）；找不到测试时非 0 退出（`passWithNoTests: false`） |
 | `pnpm test:coverage` | Vitest coverage（v8）；blocks/ui/admin 编辑器/site 纳入同一组全局 90% 阈值，产物在 `coverage/` |
 | `pnpm coverage:changed` | 相对 `origin/main` 的变更行覆盖率（读取 `coverage/coverage-final.json`，含 admin 全量/site） |
-| `pnpm test:visual` | Playwright 视觉回归（375/768/1440，六个区块） |
+| `pnpm test:visual` | 构建 `site/dist` 后做 Playwright 视觉回归（375/768/1440，六个区块 + 三种页面） |
 | `pnpm ci:web` | 本地串联 lint / typecheck / test / coverage / build / check:api |
-| `pnpm test:visual:update` | 更新视觉回归基线 |
+| `pnpm test:visual:update` | 更新视觉回归基线（需先构建，命令会自动构建） |
+| `pnpm --filter @cms/site verify:release-manifest --manifest <manifest.json> --dist <dist>` | 校验 M3 manifest 与构建产物的路径/kind/完整性 |
+| `cd site && python3 scripts/build-fonts.py` | 按当前内容重新生成 Noto Sans SC 子集（需 fonttools[woff]） |
 | `pnpm build` | 递归构建 admin 与 site；site 使用演示快照（`CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`），仅供本地/CI 验证 |
 | `pnpm --filter @cms/site build:release` | 生产站点构建：必须提供 `CMS_SITE_SNAPSHOT`，缺失即失败，不回退演示快照 |
 | `pnpm generate:api` | 从 `contracts/openapi.lock.json` 生成类型 |
@@ -125,24 +132,45 @@ pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pn
 `web/admin/src`）。当前全局 lines 98%+、branches 91%+；admin 模板的防御性分支会拉低该目录的单独 branch 值，
 改动行覆盖率仍按文件统计。若 CI 需要按目录阈值，应在 CI lane 单独约定。
 
-## 视觉回归
+## 视觉回归（构建产物）
 
 视觉回归固定使用 `@playwright/test@1.65.2` 自带的 Chromium（`159.0.8154.6`，revision 1255），
-不使用系统 Chrome；`playwright.config.ts` 固定 `deviceScaleFactor: 1`、viewport、`reducedMotion: 'reduce'`、
-`animations: 'disabled'`、`caret: 'hide'`，截图只做逐像素比较。公开站点字体来自
-`site/public/fonts/noto-sans-sc-{regular,bold}.woff2`（Noto Sans SC 子集，OFL 1.1，许可证同目录），
-测试在 `document.fonts.ready` 后截图；`blocks.spec.ts` 还用 `addInitScript` 固定 `Date.now` / `Math.random`。
+不使用系统 Chrome。测试不再访问 dev server，而是先执行 `pnpm --filter @cms/site build`
+（演示快照），由 `site/scripts/serve-dist.mjs` 托管 `site/dist`：截图覆盖 SSR HTML、
+`page-data.json`、生产 CSS 与内置字体，且 `/about` 这类无尾斜杠路径按 Nginx
+`try_files $uri $uri/index.html` 规则解析，避免 Vite preview 回退到首页。
+
+`playwright.config.ts` 固定 `deviceScaleFactor: 1`、viewport、`colorScheme: light`、
+`forcedColors: none`、`reducedMotion: 'reduce'`、`animations: 'disabled'`、`caret: 'hide'`；
+测试在 `page.goto` 后等待 `networkidle` 与 `document.fonts.ready`，并用 `addInitScript`
+固定 `Date.now` / `Math.random`。截图只做逐像素比较（`maxDiffPixelRatio: 0`）。
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm test:visual:install   # playwright install chromium-headless-shell（CI 安装完整 chromium）
-pnpm test:visual           # 校验
+pnpm test:visual           # 构建 dist + 静态服务器 + 校验 27 张基线
 pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwright 版本
 ```
 
-基线位于 `tests/visual/blocks.spec.ts-snapshots/`，覆盖导航、Hero、富文本、图片、列表、页脚
-× 375/768/1440，共 18 张。CI（main 的 web job）执行 `playwright install --with-deps chromium chrome`
-后运行 `pnpm test:visual`；更新基线需使用同一 Playwright/Chromium 版本，不能用系统 Chrome。
+基线覆盖六个区块 × 375/768/1440（18 张）与首页/文章/频道 × 375/768/1440（9 张），共 27 张。
+CI（main 的 web job）执行 `playwright install --with-deps chromium chrome` 后运行
+`pnpm test:visual`；更新基线需使用同一 Playwright/Chromium 版本，不能用系统 Chrome。
+本地更新后应连续执行两次 `pnpm test:visual` 确认干净环境稳定。
+
+### 字体子集与字形覆盖
+
+- `site/public/fonts/noto-sans-sc-regular.woff2` 与 `noto-sans-sc-bold.woff2` 由
+  `site/scripts/build-fonts.py` 从系统 Noto Sans CJK SC（OFL 1.1）按真实内容生成；
+  当前各约 **178 KiB / 181 KiB**（800 个码位：509 个内容/文案字符 + ASCII/中英文标点基线集合）。
+  许可证见 `site/public/fonts/OFL.txt`。
+- 生成输入：`site/fixtures/demo-release.json` 全部字符串 + 已构建 `site/dist` 的可见文本
+  （HTML 文本节点与 page-data 字符串）+ `site/src` 与区块/共享组件 `View.vue` 的模板/字符串
+  字面量（覆盖空列表、空页面等 demo 未触发的文案）；不扫描注释与测试文件。
+- **构建期门禁**：`prerender.mjs` 在写完产物后调用 `scripts/font-coverage.mjs`，读取
+  dist/fonts 下两个字重的 cmap，逐一校验所有可见文本字符；任何缺字让构建失败并提示
+  重新执行 `python3 scripts/build-fonts.py`。发布快照新增字符时同样必须重新生成子集。
+- 子集化只依赖 `fonttools[woff]`（含 brotli），不进入 `pnpm ci:web`；CI 使用已提交的
+  woff2 与 `font-coverage.mjs` 的构建期校验。
 
 ## 契约类型生成
 
@@ -182,20 +210,100 @@ CMS_SITE_BASE_URL=https://www.example.com \
 
 `build:release` 不会在失败时清理已有 `dist`：缺少快照时会在配置加载阶段退出，旧产物原样保留；快照 JSON 非法或结构校验失败时，Vite 构建已经完成，`dist` 会残留部分产物。因此构建前必须清理 `dist`（或在干净工作区构建），且只上传本次成功构建的产物。
 
-## 公开站点构建与公开 API 模式（M4）
+## 公开站点构建与公开 API 模式（M4/M5）
 
 - 整站 SSG 使用发布快照：`CMS_SITE_SNAPSHOT=<content.json> pnpm --filter @cms/site build:release`。
   `build:release` 缺少快照会直接失败；`pnpm build` 仅用于演示/CI，脚本显式设置
   `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true` 后才使用内置演示快照。
-- **公开 API 模式为实验性**：设置 `CMS_PUBLIC_API_BASE_URL` 后走 `/public/v1/*` 仓储，仅适用于
+- **公开 API 模式仍为实验性**：设置 `CMS_PUBLIC_API_BASE_URL` 后走 `/public/v1/*` 仓储，仅适用于
   小站点或动态/按需页面，不用于整站 SSG：
-  - 后端 `public_rate_limit` 默认 **120 次/分钟**；逐路由构建 500 页级站点会触发 429。
-    构建专用 token 或限流豁免列入 M5 跟进。
-  - API 模式的路由来源是 `/public/v1/sitemap`，而 sitemap 已排除 noindex 内容，因此 noindex
-    页面/文章不会进入 SSG 产物；需要构建 noindex 页面时必须使用 content.json 快照。
-    补充 noindex 路由来源列入 M5 跟进。
+  - 后端 `public_rate_limit` 默认 **120 次/分钟**（按客户端 IP），且当前**没有**构建 token
+    校验或限流豁免；逐路由构建 500 页级站点会触发 429。构建专用 token 与限流豁免仍是
+    **M5/后端跟进项**，前端不伪造该能力。
+  - **生产护栏**：`vite build` 检测到 `CMS_PUBLIC_API_BASE_URL` 时，必须同时显式提供
+    `CMS_PUBLIC_API_ALLOW_PRODUCTION=true` 或 `CMS_PUBLIC_API_BUILD_TOKEN`，否则在配置
+    加载阶段直接失败（非 0），错误信息说明限流原因、快照模式替代方案与 opt-in 方式。
+    `CMS_PUBLIC_API_BUILD_TOKEN` 只是操作性 opt-in，后端尚未校验该 token，不会真正豁免限流；
+    上线前必须由后端补齐。开发服务器（`vite serve`）不受该护栏限制。
+  - 生产构建即使启用 API 模式，仍必须提供 `CMS_SITE_SNAPSHOT` 通过既有的快照 fail-fast
+    （配置层先校验 API 护栏，再校验快照）。
+  - 实现：`site/src/config/public-api-mode.ts`；测试：
+    `site/src/__tests__/public-api-mode.test.ts` 与 `public-api-mode-config.test.ts`
+    （覆盖 fail-fast、opt-in 与 token 路径）。
+- **路由来源与 noindex 策略**：
+  - 快照模式（`content.json`）：构建**全部已发布内容，包括 `seo.noindex=true`** 的页面/文章；
+    sitemap 与 `listIndexableContentPaths()` 只包含可索引内容，`noindex` 页面仍可通过详情
+    路由访问且输出 `noindex,follow`。测试：`ssg.test.ts` 的“快照模式构建全部已发布内容”。
+  - API 模式：路由来源是 `/public/v1/sitemap`，后端 sitemap 已排除 noindex 内容，因此
+    `listRoutes()` 不包含 noindex 页面/文章；但详情端点仍可按 slug 取到它们（不进入 SSG）。
+    测试：`public-api-repository.test.ts` 的“API 模式路由来自 sitemap”。
+  - 若未来必须在 API 模式构建 noindex 页面，需要**新增路由来源端点或改回 content.json
+    快照**；这属于 M5/后续后端契约缺口，前端不在 sitemap 之外猜测路由。
 - 构建期 sitemap 校验：provided sitemap 必须与可索引内容路由一致；sitemap 出现 noindex 条目会被
   拒绝，缺失可索引条目会让构建失败。
+
+## M3 manifest.json 与 page-data.json 消费约定
+
+M3 Worker 的 `SimpleTemplateRenderer` 产出 `manifest.json`，结构为
+`{release_id, items:[{resource_type, resource_id, revision_id, path}]}`；`items` 与
+`release_items` 冻结快照一一对应，`path` 是站点内规范化路径。前端约定：
+
+| 产物 | 路径 | 约定 |
+| --- | --- | --- |
+| HTML | `index.html`（`/`）或 `<path>/index.html` | 每个 manifest item 必须有；在 `release_artifacts` 中登记为 `artifact_type=html` |
+| page-data | `/page-data.json` 或 `<path>/page-data.json` | 由 `web/site` 预渲染写出，内容为 `PageRenderData`（`kind/path/title/blocks/data`，文章/频道页另有 `article/channel/articles`）；`path` 必须等于 manifest 的 `path`，`kind` 必须与 `resource_type` 对应（page+`/`→home、page→page、article→article） |
+| manifest | `manifest.json` | 自身在 `release_artifacts` 中登记为 `artifact_type=manifest`，是部署前路径清单的事实来源 |
+| 频道页 | `<channel.path>/index.html` + page-data | 由站点 `channels` 派生，不属于 `release_items`/manifest，允许作为额外 page-data 存在 |
+| sitemap/robots/redirects | 根目录 | M3 登记为 `sitemap`/`robots`/`redirects`；后两者在 `docs/data-model.md` 的枚举中尚未列出，属 M3 文档缺口 |
+
+校验器（部署前必须执行）：
+
+```bash
+pnpm --filter @cms/site verify:release-manifest --manifest dist/manifest.json --dist dist
+```
+
+失败条件：manifest 条目缺少 HTML 或 page-data、page-data 的 `path` 与 manifest 不符、
+`kind` 与 `resource_type` 不符、manifest 之外出现普通页面 page-data、重复路径、
+manifest 字段缺失/路径非法。校验器不修改 M3 产物；`page-data.json` 目前不是 M3 渲染器
+产物，也未被 `release_artifacts` 的 `artifact_type` 枚举覆盖，部署层需将其作为构建产物登记
+（建议新增 `page-data` 类型或扩展 M3 manifest），这是 M5/后续契约缺口。测试：
+`site/scripts/__tests__/release-manifest.test.mjs`。
+
+## 管理端安全响应头（AC-SEC-19 / AC-SEC-20）
+
+管理端构建（`pnpm --filter @cms/admin build`）由 `admin/vite.config.ts` 的
+`adminSecurityHeaders()` 在 `index.html` 注入 CSP meta：
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob:; font-src 'self'; connect-src 'self';
+object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
+
+- `frame-ancestors` 在 meta 中会被浏览器忽略，**托管层必须输出同名响应头**；完整策略见
+  `admin/public/_headers`（Netlify/Cloudflare Pages）与下方 Nginx 片段。
+- 若管理 API 部署在独立域名，托管层 `connect-src` 需追加该 origin；当前 CORS 白名单由后端
+  `CMS_ALLOWED_ORIGINS` 控制。
+- 缓存：管理端 HTML 入口 `Cache-Control: no-store`（避免旧壳引用已删除 chunk），
+  `/assets/*` 为 `public, max-age=31536000, immutable`；管理 API 的 `no-store` 由后端按
+  spec 10.1 输出，前端不可覆盖。
+
+Nginx 示例（部署层落地，仓库不修改 Nginx 配置）：
+
+```nginx
+location = /admin/index.html {
+  add_header Cache-Control "no-store" always;
+  add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+  add_header X-Content-Type-Options "nosniff" always;
+  add_header X-Frame-Options "DENY" always;
+}
+location /admin/assets/ {
+  add_header Cache-Control "public, max-age=31536000, immutable" always;
+}
+```
+
+测试：`admin/src/security-headers.test.ts` 断言 CSP 指令、构建注入的 meta 与
+`public/_headers` 的缓存/CSP 行一致。
 
 ## M2 边界与假设
 

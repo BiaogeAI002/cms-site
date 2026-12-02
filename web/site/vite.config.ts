@@ -2,6 +2,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, type Plugin } from 'vite'
+import { resolvePublicApiMode } from './src/config/public-api-mode'
 import { resolveSnapshotSource } from './src/data/snapshot-source'
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url))
@@ -45,6 +46,15 @@ function cmsSitePageData(): Plugin {
 }
 
 export default defineConfig(({ command }) => {
+  // 生产构建 + CMS_PUBLIC_API_BASE_URL 且无显式 opt-in/token 时在配置阶段失败，
+  // 避免实验性 API 模式绕过 120 次/分钟限流直接进入发布产物。
+  const apiMode = resolvePublicApiMode({
+    command,
+    apiBaseUrl: process.env.CMS_PUBLIC_API_BASE_URL,
+    allowExperimentalProduction: process.env.CMS_PUBLIC_API_ALLOW_PRODUCTION === 'true',
+    buildToken: process.env.CMS_PUBLIC_API_BUILD_TOKEN,
+  })
+
   // 生产构建缺 CMS_SITE_SNAPSHOT 时直接失败；演示构建需显式放行。
   const snapshotSource = resolveSnapshotSource({
     command,
@@ -58,7 +68,7 @@ export default defineConfig(({ command }) => {
     define: {
       __CMS_SITE_SNAPSHOT_JSON__: JSON.stringify(snapshotSource),
       __CMS_SITE_BASE_URL__: JSON.stringify(process.env.CMS_SITE_BASE_URL?.trim() ?? ''),
-      __CMS_PUBLIC_API_BASE_URL__: JSON.stringify(process.env.CMS_PUBLIC_API_BASE_URL?.trim() ?? ''),
+      __CMS_PUBLIC_API_BASE_URL__: JSON.stringify(apiMode.apiBaseUrl ?? ''),
     },
     server: { port: 5174 },
     preview: { port: 4174 },

@@ -1,15 +1,13 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
-const scriptPath = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../scripts/prerender.mjs',
-)
+const siteDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const scriptPath = path.join(siteDir, 'scripts/prerender.mjs')
 
 const TEMPLATE = [
   '<!doctype html>',
@@ -130,6 +128,36 @@ describe('SSG 预渲染脚本', () => {
 
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('localhost')
+  })
+
+  it('构建产物可见文本缺字时以非 0 退出', async () => {
+    const dir = await createTempSite({
+      template: TEMPLATE,
+      serverModule: fakeServerModule().replace('正文 ', '龘正文 '),
+    })
+    // 龘（U+9F98）不在当前内容子集中；复制真实字体后触发字形门禁。
+    await cp(path.join(siteDir, 'public/fonts'), path.join(dir, 'fonts'), { recursive: true })
+
+    const result = runPrerender(dir)
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('字体子集不覆盖构建产物可见文本')
+    expect(result.stderr).toContain('U+9F98')
+  })
+
+  it('字体覆盖齐全时构建通过', async () => {
+    // 测试桩正文只使用子集覆盖的字符（页面/未找到），避免用演示文案之外的字形触发门禁。
+    const serverModule = fakeServerModule()
+      .replaceAll('正文', '页面')
+      .replaceAll('单引号', '页面')
+      .replace('localhost 只是页面词', 'localhost')
+    const dir = await createTempSite({ template: TEMPLATE, serverModule })
+    await cp(path.join(siteDir, 'public/fonts'), path.join(dir, 'fonts'), { recursive: true })
+
+    const result = runPrerender(dir)
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('字体覆盖校验通过')
   })
 
   it('模板缺失时以非 0 退出', async () => {

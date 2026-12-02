@@ -315,7 +315,7 @@ describe('公开 API 仓储', () => {
     expect(rendered.head).toContain('rel="canonical" href="https://cms.example.com/"')
   })
 
-  it('API 模式路由来自 sitemap，已排除的 noindex 页面不会进入构建', async () => {
+  it('API 模式路由来自 sitemap，已排除的 noindex 页面/文章不会进入构建', async () => {
     const hiddenPage = {
       ...pagePayload,
       title: '隐藏页面',
@@ -323,17 +323,31 @@ describe('公开 API 仓储', () => {
       path: '/hidden',
       seo: { noindex: true },
     }
+    const hiddenArticle = {
+      ...articlePayload,
+      title: '隐藏文章',
+      slug: 'hidden-article',
+      path: '/articles/hidden-article',
+      seo: { noindex: true },
+    }
     const { repository } = await createRepository({
       ...defaultRoutes,
       [`${BASE}/public/v1/pages/hidden`]: { body: hiddenPage },
+      [`${BASE}/public/v1/articles/hidden-article`]: { body: hiddenArticle },
     })
     const build = createSiteBuild(repository)
 
-    // 详情端点可以按 slug 取到页面，但路由清单来自 sitemap，因此该 noindex 页面不会被 SSG。
+    // 详情端点仍可按 slug 取到 noindex 内容，但路由清单来自 sitemap，
+    // 因此 noindex 页面/文章不会进入 SSG 产物；需要构建时改用 content.json 快照。
     expect((await repository.findPageByPath('/hidden'))?.path).toBe('/hidden')
+    expect((await repository.findArticleByPath('/articles/hidden-article'))?.path).toBe(
+      '/articles/hidden-article',
+    )
     expect(await repository.listContentPaths()).toEqual(['/', '/about'])
     expect(await repository.listIndexableContentPaths()).toEqual(['/', '/about'])
-    expect(await build.listRoutes()).not.toContain('/hidden')
+    const routes = await build.listRoutes()
+    expect(routes).not.toContain('/hidden')
+    expect(routes).not.toContain('/articles/hidden-article')
   })
 
   it('首页接口 404、非 404 失败或 path 不是 / 时构建显式失败', async () => {

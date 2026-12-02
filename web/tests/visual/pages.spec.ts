@@ -25,13 +25,12 @@ for (const width of VIEWPORTS) {
 
         await page.goto(keyPage.path)
         await page.waitForSelector('.site-shell')
+        await page.waitForLoadState('networkidle')
         await page.evaluate(async () => {
           // 等内置字形加载完成，避免截图落在系统字体 fallback 上。
           await Promise.all([
             document.fonts.load('400 16px "CMS Demo Sans"'),
             document.fonts.load('700 16px "CMS Demo Sans"'),
-            document.fonts.load('400 16px "CMS Demo Sans Extended"'),
-            document.fonts.load('700 16px "CMS Demo Sans Extended"'),
           ])
           await document.fonts.ready
         })

@@ -1,8 +1,10 @@
-import { safeHref, safeImageSrc } from '@cms/blocks'
 import { h, type VNode } from 'vue'
 
-/** 与后端正文清洗白名单一致（spec 9.3）；首版不允许自定义 HTML/JS。 */
-const ALLOWED_TAGS = new Set([
+/**
+ * 与后端正文清洗白名单一致（spec 9.3 / backend/app/cms/content/service.py）。
+ * AC-SEC-10 的一致性测试会读取后端源码与共享载荷 fixture，任何一侧扩缩白名单都会失败。
+ */
+export const ALLOWED_TAGS: ReadonlySet<string> = new Set([
   'p',
   'br',
   'strong',
@@ -32,6 +34,14 @@ const ALLOWED_TAGS = new Set([
   'pre',
   'hr',
 ])
+
+/** 允许的属性集合同样与后端 `_ALLOWED_ATTRIBUTES` 对齐；其余属性一律丢弃。 */
+export const ALLOWED_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  a: Object.freeze(['href', 'title', 'target']),
+  img: Object.freeze(['src', 'alt', 'width', 'height']),
+  th: Object.freeze(['colspan', 'rowspan']),
+  td: Object.freeze(['colspan', 'rowspan']),
+})
 
 const VOID_TAGS = new Set(['br', 'img', 'hr'])
 /** 这些危险标签自身没有闭合标签与内容，不能按“丢弃整段”处理。 */
@@ -213,9 +223,9 @@ function openElement(stack: MutableElement[], token: OpenTag): void {
     return
   }
 
+  // 不安全 URL 只移除对应属性，保留白名单标签本身：
+  // 与后端 nh3 的输出一致（标签允许、属性被拒绝），避免两侧拒绝集合出现差异。
   const props = allowedProps(name, token.attrs)
-  if (name === 'img' && !props.src) return
-  if (name === 'a' && !props.href) return
 
   const element: MutableElement = { tag: name, props, children: [] }
   parent.children.push(element)
@@ -228,14 +238,18 @@ function allowedProps(tag: string, attrs: Readonly<Record<string, string>>): Rec
   const props: Record<string, string> = {}
 
   if (tag === 'a') {
-    const href = safeHref(attrs.href)
+    const href = safeRichTextHref(attrs.href)
     if (href) {
       props.href = href
-      if (/^https:\/\//i.test(href)) props.rel = 'noopener noreferrer'
+      // 外部链接与 target=_blank 补 noopener/noreferrer，防止新窗口反向控制原页面。
+      if (isExternalHttpHref(href) || attrs.target?.trim() === '_blank') {
+        props.rel = 'noopener noreferrer'
+      }
     }
     if (attrs.title) props.title = attrs.title
+    if (attrs.target?.trim()) props.target = attrs.target.trim()
   } else if (tag === 'img') {
-    const src = safeImageSrc(attrs.src)
+    const src = safeRichTextImageSrc(attrs.src)
     if (src) props.src = src
     if (attrs.alt) props.alt = attrs.alt
     const width = positiveInteger(attrs.width)
@@ -250,6 +264,69 @@ function allowedProps(tag: string, attrs: Readonly<Record<string, string>>): Rec
   }
 
   return props
+}
+
+/**
+ * 正文链接与后端 nh3 的 `url_schemes={http,https,mailto}` 对齐：
+ * 允许站内单斜杠相对路径、http(s) 与 mailto；javascript/data/协议相对地址一律拒绝。
+ * 区块配置链接仍使用更严格的 `@cms/blocks` safeHref（仅 https/站内），两者边界不同。
+ */
+export function safeRichTextHref(value: string | undefined): string | undefined {
+  const trimmed = value?.trim() ?? ''
+  if (!trimmed || hasUnsafeUrlCharacters(trimmed)) return undefined
+  if (trimmed.startsWith('//')) return undefined
+  if (trimmed.startsWith('/')) return trimmed
+
+  try {
+    const url = new URL(trimmed)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'mailto:') {
+      return undefined
+    }
+    return trimmed
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 正文图片与后端 `attribute_filter` 对齐：仅站内路径与 https 绝对地址；
+ * 拒绝 http、data、协议相对地址、带凭证与非 https scheme 的 src。
+ */
+export function safeRichTextImageSrc(value: string | undefined): string | undefined {
+  const trimmed = value?.trim() ?? ''
+  if (!trimmed || hasUnsafeUrlCharacters(trimmed)) return undefined
+
+  let decoded = trimmed
+  try {
+    decoded = decodeURIComponent(trimmed)
+  } catch {
+    // 非法百分号编码按原始值继续校验，解析失败不会放行任何 scheme。
+  }
+  // 后端先 unquote 再判定：解码后的反斜杠、控制字符与协议相对地址都必须拒绝。
+  if (hasUnsafeUrlCharacters(decoded) || decoded.startsWith('//')) return undefined
+  if (decoded.startsWith('/')) return trimmed
+
+  try {
+    const url = new URL(decoded)
+    if (url.protocol !== 'https:' || !url.hostname) return undefined
+    if (url.username || url.password) return undefined
+    return trimmed
+  } catch {
+    return undefined
+  }
+}
+
+/** 反斜杠与控制字符可能在不同 URL 解析器里改变实际目标，直接拒绝。 */
+function hasUnsafeUrlCharacters(value: string): boolean {
+  if (value.includes('\\')) return true
+  for (const character of value) {
+    if (character.codePointAt(0)! < 0x20) return true
+  }
+  return false
+}
+
+function isExternalHttpHref(value: string): boolean {
+  return /^https?:\/\//i.test(value)
 }
 
 function positiveInteger(value: string | undefined): number | undefined {

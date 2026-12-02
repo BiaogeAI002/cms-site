@@ -9,6 +9,7 @@ export default defineConfig({
       'packages/*/src/__tests__/**/*.test.ts',
       'admin/src/**/*.test.ts',
       'site/src/**/*.test.ts',
+      'site/scripts/**/*.test.mjs',
     ],
     // 与 ci-gates 一致：找不到测试必须以非 0 退出，不能用 0 掩盖 include 配错。
     passWithNoTests: false,
