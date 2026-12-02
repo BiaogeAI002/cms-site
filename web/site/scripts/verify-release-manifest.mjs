@@ -14,23 +14,56 @@ import {
  * 每个条目都有 HTML 与 page-data，且没有 manifest 之外的残留内容。
  */
 
-async function listPageDataFiles(dir, result = []) {
+async function listFiles(dir, predicate, result = []) {
   const entries = await readdir(dir, { withFileTypes: true })
   for (const entry of entries) {
     const entryPath = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      await listPageDataFiles(entryPath, result)
-    } else if (entry.name === 'page-data.json') {
+      await listFiles(entryPath, predicate, result)
+    } else if (predicate(entry.name)) {
       result.push(entryPath)
     }
   }
   return result
 }
 
+async function listPageDataFiles(dir) {
+  return listFiles(dir, (name) => name === 'page-data.json')
+}
+
+async function listHtmlFiles(dir) {
+  return listFiles(dir, (name) => name.endsWith('.html'))
+}
+
 /** 把 page-data.json 的磁盘位置换算成站点路由：dist/page-data.json → /。 */
 export function routePathFromFile(distDir, filePath) {
   const relative = path.relative(distDir, path.dirname(filePath)).split(path.sep).join('/')
   return relative === '' ? '/' : `/${relative}`
+}
+
+/**
+ * 把 HTML 文件换算成站点路由：index.html → /、about/index.html → /about；
+ * 404.html 是特殊错误页，不参与 manifest 校验；其他 .html 原样返回，让校验器按残留 HTML 拒绝。
+ */
+export function htmlRouteFromFile(distDir, filePath) {
+  const relative = path.relative(distDir, filePath).split(path.sep).join('/')
+  if (relative === '404.html') return undefined
+  if (relative === 'index.html') return '/'
+  if (relative.endsWith('/index.html')) {
+    return `/${relative.slice(0, -'/index.html'.length)}`
+  }
+  return `/${relative}`
+}
+
+/** 扫描 dist 中全部 HTML 路由，排除根目录 404.html。 */
+export async function collectBuiltHtmlRoutes(distDir) {
+  const files = await listHtmlFiles(distDir)
+  const routes = new Set()
+  for (const filePath of files) {
+    const route = htmlRouteFromFile(distDir, filePath)
+    if (route) routes.add(route)
+  }
+  return [...routes].sort()
 }
 
 export async function collectBuiltEntries(distDir) {
@@ -65,7 +98,8 @@ export async function verifyReleaseDirectory({ manifestPath, distDir }) {
   const raw = JSON.parse(await readFile(manifestPath, 'utf8'))
   const manifest = parseReleaseManifest(raw)
   const entries = await collectBuiltEntries(distDir)
-  const summary = verifyBuiltManifest(manifest, entries)
+  const htmlRoutes = await collectBuiltHtmlRoutes(distDir)
+  const summary = verifyBuiltManifest(manifest, entries, { htmlRoutes })
   return { releaseId: manifest.releaseId, ...summary }
 }
 

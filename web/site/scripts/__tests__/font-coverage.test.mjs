@@ -139,6 +139,8 @@ describe('字体覆盖门禁', () => {
       const coverage = await readFontCoverage(path.join(siteDir, 'public/fonts', fileName))
       const missing = [...codepoints].filter((code) => !coverage.has(code))
       expect(missing, `${fileName} 缺字`).toEqual([])
+      // README 记录子集为 800 个码位；低于该值说明重新生成时丢了基础字符集合。
+      expect(coverage.size, `${fileName} 码位不足`).toBeGreaterThanOrEqual(800)
     }
   })
 })

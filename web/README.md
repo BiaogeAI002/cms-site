@@ -149,13 +149,16 @@ pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pn
 pnpm install --frozen-lockfile
 pnpm test:visual:install   # playwright install chromium-headless-shell（CI 安装完整 chromium）
 pnpm test:visual           # 构建 dist + 静态服务器 + 校验 27 张基线
+pnpm test:visual:stable    # 连续两次完整视觉回归（每次都会重建 dist）
 pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwright 版本
 ```
 
 基线覆盖六个区块 × 375/768/1440（18 张）与首页/文章/频道 × 375/768/1440（9 张），共 27 张。
 CI（main 的 web job）执行 `playwright install --with-deps chromium chrome` 后运行
 `pnpm test:visual`；更新基线需使用同一 Playwright/Chromium 版本，不能用系统 Chrome。
-本地更新后应连续执行两次 `pnpm test:visual` 确认干净环境稳定。
+“连续两次稳定”的口径是：更新基线后在干净 `site/dist`（每次 `test:visual` 都会先重建）
+连续执行两次完整回归且 27 张全部逐像素通过；本地用 `pnpm test:visual:stable` 执行，
+CI 仍只跑一次 `pnpm test:visual`。
 
 ### 字体子集与字形覆盖
 
@@ -226,7 +229,9 @@ CMS_SITE_BASE_URL=https://www.example.com \
     `CMS_PUBLIC_API_BUILD_TOKEN` 只是操作性 opt-in，后端尚未校验该 token，不会真正豁免限流；
     上线前必须由后端补齐。开发服务器（`vite serve`）不受该护栏限制。
   - 生产构建即使启用 API 模式，仍必须提供 `CMS_SITE_SNAPSHOT` 通过既有的快照 fail-fast
-    （配置层先校验 API 护栏，再校验快照）。
+    （配置层先校验 API 护栏，再校验快照）。两者职责不同：`CMS_SITE_SNAPSHOT` 是
+    `build:release` 的构建输入与失败语义，API 模式只替换渲染期的取数仓储，不能替代快照；
+    若要支持“纯 API、无快照”的构建，需要新增独立构建命令并重新定义路由/失败语义，属后续项。
   - 实现：`site/src/config/public-api-mode.ts`；测试：
     `site/src/__tests__/public-api-mode.test.ts` 与 `public-api-mode-config.test.ts`
     （覆盖 fail-fast、opt-in 与 token 路径）。
@@ -253,7 +258,7 @@ M3 Worker 的 `SimpleTemplateRenderer` 产出 `manifest.json`，结构为
 | HTML | `index.html`（`/`）或 `<path>/index.html` | 每个 manifest item 必须有；在 `release_artifacts` 中登记为 `artifact_type=html` |
 | page-data | `/page-data.json` 或 `<path>/page-data.json` | 由 `web/site` 预渲染写出，内容为 `PageRenderData`（`kind/path/title/blocks/data`，文章/频道页另有 `article/channel/articles`）；`path` 必须等于 manifest 的 `path`，`kind` 必须与 `resource_type` 对应（page+`/`→home、page→page、article→article） |
 | manifest | `manifest.json` | 自身在 `release_artifacts` 中登记为 `artifact_type=manifest`，是部署前路径清单的事实来源 |
-| 频道页 | `<channel.path>/index.html` + page-data | 由站点 `channels` 派生，不属于 `release_items`/manifest，允许作为额外 page-data 存在 |
+| 频道页 | `<channel.path>/index.html` + page-data | 由站点 `channels` 派生，不属于 `release_items`/manifest，允许作为额外产物存在，但**必须同时具备 HTML 与 page-data** |
 | sitemap/robots/redirects | 根目录 | M3 登记为 `sitemap`/`robots`/`redirects`；后两者在 `docs/data-model.md` 的枚举中尚未列出，属 M3 文档缺口 |
 
 校验器（部署前必须执行）：
@@ -263,8 +268,11 @@ pnpm --filter @cms/site verify:release-manifest --manifest dist/manifest.json --
 ```
 
 失败条件：manifest 条目缺少 HTML 或 page-data、page-data 的 `path` 与 manifest 不符、
-`kind` 与 `resource_type` 不符、manifest 之外出现普通页面 page-data、重复路径、
-manifest 字段缺失/路径非法。校验器不修改 M3 产物；`page-data.json` 目前不是 M3 渲染器
+`kind` 与 `resource_type` 不符、manifest 之外出现普通页面 page-data **或残留 HTML**
+（含没有 page-data 的旧 `index.html` / 非路由 `.html`）、频道页缺少 HTML、重复路径、
+manifest 字段缺失/路径非法。根目录 `404.html` 是错误页，不参与内容路由校验。
+校验器会扫描 dist 中全部 `page-data.json` 与 `.html`，因此 manifest 外的残留 HTML 也会失败；
+它不修改 M3 产物；`page-data.json` 目前不是 M3 渲染器
 产物，也未被 `release_artifacts` 的 `artifact_type` 枚举覆盖，部署层需将其作为构建产物登记
 （建议新增 `page-data` 类型或扩展 M3 manifest），这是 M5/后续契约缺口。测试：
 `site/scripts/__tests__/release-manifest.test.mjs`。
@@ -280,30 +288,46 @@ img-src 'self' data: blob:; font-src 'self'; connect-src 'self';
 object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ```
 
-- `frame-ancestors` 在 meta 中会被浏览器忽略，**托管层必须输出同名响应头**；完整策略见
+- `frame-ancestors`、HSTS 与 `Permissions-Policy` 无法通过 meta 生效（`frame-ancestors` 会被
+  浏览器忽略，HSTS 只认 HTTPS 响应头），**托管层必须输出这些响应头**；完整策略见
   `admin/public/_headers`（Netlify/Cloudflare Pages）与下方 Nginx 片段。
+- 安全头基线：`Strict-Transport-Security: max-age=31536000; includeSubDomains`、
+  `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()`、
+  `X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、
+  `X-Frame-Options: DENY` 与 CSP。
 - 若管理 API 部署在独立域名，托管层 `connect-src` 需追加该 origin；当前 CORS 白名单由后端
   `CMS_ALLOWED_ORIGINS` 控制。
 - 缓存：管理端 HTML 入口 `Cache-Control: no-store`（避免旧壳引用已删除 chunk），
   `/assets/*` 为 `public, max-age=31536000, immutable`；管理 API 的 `no-store` 由后端按
   spec 10.1 输出，前端不可覆盖。
 
-Nginx 示例（部署层落地，仓库不修改 Nginx 配置）：
+Nginx 示例（部署层落地，仓库不修改 Nginx 配置）。注意 `add_header` **不会从上层 location
+继承**：只要某个 location 自己定义了 `add_header`，就必须在该 location 重复全部安全头
+（或抽到 `include` 片段）。以下两个 location 都复用同一片段，避免 `/admin/assets/*`
+丢失 nosniff/HSTS/CSP：
 
 ```nginx
+# /etc/nginx/snippets/cms-admin-security-headers.conf（可选，供 include 复用）
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header X-Frame-Options "DENY" always;
+add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+
 location = /admin/index.html {
   add_header Cache-Control "no-store" always;
-  add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
-  add_header X-Content-Type-Options "nosniff" always;
-  add_header X-Frame-Options "DENY" always;
+  include /etc/nginx/snippets/cms-admin-security-headers.conf;
 }
 location /admin/assets/ {
   add_header Cache-Control "public, max-age=31536000, immutable" always;
+  include /etc/nginx/snippets/cms-admin-security-headers.conf;
 }
 ```
 
-测试：`admin/src/security-headers.test.ts` 断言 CSP 指令、构建注入的 meta 与
-`public/_headers` 的缓存/CSP 行一致。
+测试：`admin/src/security-headers.test.ts` 断言 CSP/HSTS/Permissions-Policy 常量、
+构建注入的 meta、`public/_headers` 的两个规则块（`/*` 与 `/assets/*`）均含全套安全头，
+并校验 README 的 Nginx 片段在 assets location 也重复了这些头。
 
 ## M2 边界与假设
 

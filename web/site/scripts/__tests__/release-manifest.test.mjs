@@ -11,6 +11,7 @@ import {
   ReleaseManifestError,
   verifyBuiltManifest,
 } from '../release-manifest.mjs'
+import { collectBuiltHtmlRoutes, htmlRouteFromFile } from '../verify-release-manifest.mjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const cliPath = path.resolve(scriptDir, '../verify-release-manifest.mjs')
@@ -50,6 +51,7 @@ const entries = [
   { routePath: '/articles', pageDataPath: '/articles', kind: 'channel', hasHtml: true },
   { routePath: '/articles/hello', pageDataPath: '/articles/hello', kind: 'article', hasHtml: true },
 ]
+const htmlRoutes = ['/', '/about', '/articles', '/articles/hello']
 
 async function createDist() {
   const dir = await mkdtemp(path.join(tmpdir(), 'cms-release-manifest-'))
@@ -63,6 +65,7 @@ async function createDist() {
     'articles/page-data.json': JSON.stringify({ kind: 'channel', path: '/articles' }),
     'articles/hello/index.html': '<title>文章</title>',
     'articles/hello/page-data.json': JSON.stringify({ kind: 'article', path: '/articles/hello' }),
+    '404.html': '<title>404</title>',
   }
   for (const [relative, content] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(dir, relative)), { recursive: true })
@@ -146,10 +149,39 @@ describe('M3 manifest 解析', () => {
 
 describe('构建产物与 manifest 交叉校验', () => {
   it('manifest 条目齐全时通过，频道页作为派生产物允许存在', () => {
-    const summary = verifyBuiltManifest(parseReleaseManifest(validManifest), entries)
+    const summary = verifyBuiltManifest(parseReleaseManifest(validManifest), entries, {
+      htmlRoutes,
+    })
 
     expect(summary.itemCount).toBe(3)
     expect(summary.channelPaths).toEqual(['/articles'])
+  })
+
+  it('manifest 之外的残留 HTML 即使没有 page-data 也会失败', () => {
+    expect(() =>
+      verifyBuiltManifest(parseReleaseManifest(validManifest), entries, {
+        htmlRoutes: [...htmlRoutes, '/stale'],
+      }),
+    ).toThrow(/manifest 之外的 HTML：\/stale/)
+
+    // 带扩展名的非路由 HTML 同样视为残留。
+    expect(() =>
+      verifyBuiltManifest(parseReleaseManifest(validManifest), entries, {
+        htmlRoutes: [...htmlRoutes, '/stale.html'],
+      }),
+    ).toThrow(/manifest 之外的 HTML：\/stale\.html/)
+  })
+
+  it('频道页 page-data 缺少 HTML 时失败', () => {
+    expect(() =>
+      verifyBuiltManifest(
+        parseReleaseManifest(validManifest),
+        entries.map((entry) =>
+          entry.routePath === '/articles' ? { ...entry, hasHtml: false } : entry,
+        ),
+        { htmlRoutes: htmlRoutes.filter((route) => route !== '/articles') },
+      ),
+    ).toThrow(/频道页 \/articles 缺少 index\.html/)
   })
 
   it('缺少 page-data 或 HTML 时失败', () => {
@@ -157,6 +189,7 @@ describe('构建产物与 manifest 交叉校验', () => {
       verifyBuiltManifest(
         parseReleaseManifest(validManifest),
         entries.filter((entry) => entry.routePath !== '/about'),
+        { htmlRoutes },
       ),
     ).toThrow(/\/about 缺少 page-data\.json/)
 
@@ -166,6 +199,7 @@ describe('构建产物与 manifest 交叉校验', () => {
         entries.map((entry) =>
           entry.routePath === '/articles/hello' ? { ...entry, hasHtml: false } : entry,
         ),
+        { htmlRoutes },
       ),
     ).toThrow(/缺少 articles\/hello\/index\.html/)
   })
@@ -177,6 +211,7 @@ describe('构建产物与 manifest 交叉校验', () => {
         entries.map((entry) =>
           entry.routePath === '/about' ? { ...entry, pageDataPath: '/team' } : entry,
         ),
+        { htmlRoutes },
       ),
     ).toThrow(/path 与 manifest 不一致/)
   })
@@ -188,20 +223,24 @@ describe('构建产物与 manifest 交叉校验', () => {
         entries.map((entry) =>
           entry.routePath === '/articles/hello' ? { ...entry, kind: 'page' } : entry,
         ),
+        { htmlRoutes },
       ),
     ).toThrow(/kind 与 manifest 不一致/)
   })
 
   it('manifest 之外的普通页面残留时失败，重复产物也失败', () => {
     expect(() =>
-      verifyBuiltManifest(parseReleaseManifest(validManifest), [
-        ...entries,
-        { routePath: '/stale', pageDataPath: '/stale', kind: 'page', hasHtml: true },
-      ]),
+      verifyBuiltManifest(
+        parseReleaseManifest(validManifest),
+        [...entries, { routePath: '/stale', pageDataPath: '/stale', kind: 'page', hasHtml: true }],
+        { htmlRoutes: [...htmlRoutes, '/stale'] },
+      ),
     ).toThrow(/manifest 之外的 page-data：\/stale/)
 
     expect(() =>
-      verifyBuiltManifest(parseReleaseManifest(validManifest), [...entries, entries[1]]),
+      verifyBuiltManifest(parseReleaseManifest(validManifest), [...entries, entries[1]], {
+        htmlRoutes,
+      }),
     ).toThrow(/重复出现 page-data/)
   })
 })
@@ -243,6 +282,33 @@ describe('verify-release-manifest CLI', () => {
     const missing = runCli(['--manifest', manifestPath, '--dist', distDir])
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain('缺少 page-data.json')
+  })
+
+  it('manifest 之外的残留 HTML 让 CLI 失败，404.html 不参与校验', async () => {
+    const distDir = await createDist()
+    const manifestPath = path.join(distDir, 'manifest.json')
+    await writeFile(manifestPath, JSON.stringify(validManifest), 'utf8')
+
+    // 404.html 是构建产物的一部分，但不应被当作内容路由。
+    expect(await collectBuiltHtmlRoutes(distDir)).toEqual([
+      '/',
+      '/about',
+      '/articles',
+      '/articles/hello',
+    ])
+    expect(htmlRouteFromFile(distDir, path.join(distDir, '404.html'))).toBeUndefined()
+
+    await mkdir(path.join(distDir, 'stale'), { recursive: true })
+    await writeFile(path.join(distDir, 'stale/index.html'), '<title>旧页面</title>', 'utf8')
+    const stale = runCli(['--manifest', manifestPath, '--dist', distDir])
+    expect(stale.status).toBe(1)
+    expect(stale.stderr).toContain('manifest 之外的 HTML：/stale')
+
+    await rm(path.join(distDir, 'stale'), { recursive: true, force: true })
+    await rm(path.join(distDir, 'articles/index.html'))
+    const channelMissingHtml = runCli(['--manifest', manifestPath, '--dist', distDir])
+    expect(channelMissingHtml.status).toBe(1)
+    expect(channelMissingHtml.stderr).toContain('频道页 /articles 缺少 index.html')
   })
 
   it('缺少参数时给出用法', () => {
