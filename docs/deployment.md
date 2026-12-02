@@ -954,7 +954,7 @@ sha256sum "/backup/cms/releases/releases-${TS}.tar.gz" \
 
 - **P1 关闭时点**：已确认统一为 **M5 安全验收前**（`docs/ci-gates.md` 2.4 明确 P0/P1 在 M5 全部有执行证据并关闭；根 README 里程碑与 `docs/README.md` 的 ci-gates 行已定义 M5 为门禁补齐与安全验收）。本文与 `docs/security-ac.md`、`docs/README.md` 已统一按 M5 口径描述。
 - **PR #7 与 M1–M4 已落地**：Gitleaks 全历史密钥扫描、pip-audit 2.9.0 + OSV 依赖审计、Web 门禁（lint/typecheck/test/build/`check:api`，覆盖率与 18 张视觉基线已启用）、MySQL 8.4 迁移往返与 `ci-gate` 汇总。这些是部署前已生效的 CI 门禁。
-- **CSP/安全响应头（AC-SEC-19）**：应用层只对 `/public/v1/*` 与 `/preview/*` 注入 `no-store`、`X-Content-Type-Options`、`Referrer-Policy`；完整 CSP/HSTS/Permissions-Policy 仍由部署层下发。本分支新增 `deploy/nginx/security-headers.conf` 与 `deploy/nginx/site.conf.example`，但未在真实 Nginx 上 `nginx -t`/`curl -sI` 实测；部署后按 9.2 验收，本轮不伪造响应头证据。
+- **CSP/安全响应头（AC-SEC-19）**：应用层只对 `/public/v1/*` 与 `/preview/*` 注入 `no-store`、`X-Content-Type-Options`、`Referrer-Policy`；完整 CSP/HSTS/Permissions-Policy 仍由部署层下发。本分支新增 `deploy/nginx/security-headers.conf`、`deploy/nginx/preview-headers.conf` 与 `deploy/nginx/site.conf.example`（含 `/preview/` 反代与头部分层），但未在真实 Nginx 上 `nginx -t`/`curl -sI` 实测；部署后按 9.2 验收，本轮不伪造响应头证据。
 - **媒体交付（AC-SEC-14）**：媒体由 Nginx 静态域提供，应用只生成 `CMS_MEDIA_BASE_URL` 下的 URL；PDF 下载头、nosniff 与独立媒体域均在 `deploy/nginx/site.conf.example` 落地，部署后按 9.2 验收。
 - **审计只追加（AC-SEC-18/B-04）**：授权模型见 4.4 与 9.2.4，账号划分与 SQL 已给出；数据库权限落地与 `SHOW GRANTS` 证据属于部署后验收。
 - **依赖扫描**：Gitleaks 与 pip-audit/OSV 已在 `ci-gate` 的 required 集合中；前端依赖审计（npm/pnpm audit）仍按 7.5 扩展点。
