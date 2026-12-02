@@ -3,6 +3,7 @@
 - 验收日期：2026-12-02
 - 验收基线：`main` @ `9788763`（PR #38 合并后；包含 #35、#36、#38、#41、#42 的 M5 工作）
 - CI 证据：[main ci run 46853096721](https://github.com/BiaogeAI002/cms-site/actions/runs/46853096721)（8/8 + `ci-gate`，含 `security / SAST (bandit)`、`security / supply chain (SBOM)`、`mysql migrations`、`web`）；[PR #36 ci run 46851812037](https://github.com/BiaogeAI002/cms-site/actions/runs/46851812037)（8/8 + `ci-gate`）
+- CI artifacts（run 46853096721）：`backend-evidence`、`web-evidence`、`mysql-migration-evidence`、`sast-evidence`、`dependency-audit-evidence`、`gitleaks-results.sarif`、`sbom-cyclonedx`
 - 验收依据：`docs/security-ac.md` AC-SEC-01…24；`docs/spec.md`；`docs/ci-gates.md` 2.4
 - 验收方式：静态审查 + 既有 pytest 节点 + CI 运行/artifact 证据；本轮只更新验收文档，不改业务代码
 
