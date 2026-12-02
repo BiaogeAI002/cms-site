@@ -59,6 +59,9 @@ const defaultFetch: ApiFetch = async (url) => fetch(url, { headers: { accept: 'a
  * 公开端 API 仓储（实验性）：`/public/v1/*` 就绪后通过 `CMS_PUBLIC_API_BASE_URL` 启用。
  * 端点只返回 active 发布快照，草稿与预览内容不会出现在这里。
  * 首页通过 M4 PR #26 的 `GET /public/v1/home` 解析；频道过滤值使用频道 path。
+ *
+ * 限流注意：后端 `public_rate_limit` 默认 120 次/分钟，逐路由 SSG 构建会超限（500 页级站点
+ * 会直接 429）。整站构建应使用 content.json 发布快照；API 模式仅用于小站点/动态按需页面。
  */
 export async function createPublicApiSiteRepository(
   options: PublicApiRepositoryOptions,
@@ -82,6 +85,16 @@ export async function createPublicApiSiteRepository(
   const loadSitemap = async (): Promise<PublicSitemapPayload> => {
     sitemapPromise ??= requestJson<PublicSitemapPayload>(request, baseUrl, '/public/v1/sitemap')
     return sitemapPromise
+  }
+
+  const loadSitemapPaths = async (): Promise<readonly string[]> => {
+    const sitemap = await loadSitemap()
+    const paths = new Set<string>()
+    for (const entry of sitemap.entries) {
+      const path = safePathname(entry.loc)
+      if (path) paths.add(path)
+    }
+    return Object.freeze([...paths].sort())
   }
 
   /** 首页独立端点：404 说明站点未配置 home_page_id，构建期显式失败。 */
@@ -182,13 +195,11 @@ export async function createPublicApiSiteRepository(
       throw new Error(`公开 API 文章分页超过 ${maxPages} 页，拒绝继续构建`)
     },
     async listContentPaths() {
-      const sitemap = await loadSitemap()
-      const paths = new Set<string>()
-      for (const entry of sitemap.entries) {
-        const path = safePathname(entry.loc)
-        if (path) paths.add(path)
-      }
-      return Object.freeze([...paths].sort())
+      return loadSitemapPaths()
+    },
+    async listIndexableContentPaths() {
+      // 公开端 sitemap 已按后端规则排除 noindex 内容，可索引集合与它一致。
+      return loadSitemapPaths()
     },
     async getSitemap(): Promise<SitemapDocument> {
       const sitemap = await loadSitemap()

@@ -13,7 +13,12 @@ export interface SiteDataSourceOptions {
 }
 
 /**
- * 数据来源选择：公开 API 可用时走 HTTP 仓储，否则读取构建期发布快照。
+ * 数据来源选择：整站 SSG 默认读取构建期发布快照（content.json），
+ * 配置 `CMS_PUBLIC_API_BASE_URL` 时切换到 HTTP 仓储。
+ *
+ * 构建策略：后端公开端限流为 120 次/分钟，逐路由请求 API 构建大型站点会触发 429；
+ * 因此整站构建以 content.json 快照为准，公开 API 模式标记为实验性，
+ * 仅适用于小站点或动态/按需页面，不用于 500 页级整站 SSG。
  * 页面层只依赖 SiteRepository，切换来源不需要改动渲染与 SEO 逻辑。
  */
 export async function createSiteRepository(options: SiteDataSourceOptions = {}): Promise<SiteRepository> {

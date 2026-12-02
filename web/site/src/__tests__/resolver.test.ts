@@ -37,6 +37,7 @@ function createRepository(listArticles: SiteRepository['listArticles']): SiteRep
     listPages: async () => [],
     listArticles,
     listContentPaths: async () => [],
+    listIndexableContentPaths: async () => [],
     getSitemap: async () => undefined,
     listRedirects: async () => [],
   }

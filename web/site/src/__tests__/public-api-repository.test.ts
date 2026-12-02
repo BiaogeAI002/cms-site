@@ -340,6 +340,7 @@ describe('公开 API 仓储', () => {
     const { repository } = await createRepository()
 
     expect(await repository.listContentPaths()).toEqual(['/', '/about'])
+    expect(await repository.listIndexableContentPaths()).toEqual(['/', '/about'])
     const sitemap = await repository.getSitemap()
     expect(sitemap?.siteUrl).toBe('https://cms.example.com')
     expect(sitemap?.entries).toHaveLength(2)
