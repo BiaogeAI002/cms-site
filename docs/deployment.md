@@ -26,7 +26,7 @@
 | 管理端 | **M2 已实现**：区块协议 v1、页面/文章编辑器、媒体库与内容列表 | `web/admin/`、`web/packages/blocks/` |
 | 公开站点 | **M4 已实现**：六类区块渲染、公开站点 SSG、sitemap/robots/redirects 与公开 API 取数；`build:release` 为唯一生产构建路径 | `web/site/`、`web/site/scripts/prerender.mjs`、`.github/workflows/ci.yml` |
 | CI | **PR #7 已落地并随 M1–M4 扩展**：`quality`、`contract`、`web`、`mysql-migrations`、`secret_scan`、`dependency_audit` 并行，`ci-gate` 以 `always()` 汇总阻断；Web job 已执行覆盖率与 18 张视觉基线 | `.github/workflows/ci.yml`、`docs/ci-gates.md` |
-| 部署资产 | **M5 新增 dry-run workflow 与 Nginx 安全头模板**：`.github/workflows/deploy.yml`、`deploy/nginx/security-headers.conf`、`deploy/nginx/site.conf.example`；仍无 Dockerfile、真实目标主机、监控/备份自动化 | 仓库文件、本文 6.2/7.2 |
+| 部署资产 | **M5 新增 dry-run workflow 与 Nginx 安全头模板**：`.github/workflows/deploy.yml`、`deploy/nginx/security-headers.conf`、`deploy/nginx/public-api-headers.conf`、`deploy/nginx/site.conf.example`；仍无 Dockerfile、真实目标主机、监控/备份自动化 | 仓库文件、本文 6.2/7.2 |
 
 ### 1.2 假设清单
 
@@ -164,7 +164,7 @@ flowchart TB
 | `www.example.com /` | `root /srv/cms/current`；`try_files $uri $uri/index.html =404`；HTML 短缓存，带哈希静态资源长缓存。 |
 | `media.example.com /`（推荐） | `root /srv/cms/media/`；按扩展名/MIME 返回 Content-Type；PDF 使用 `Content-Disposition: attachment`；无扩展名或未知类型按 `application/octet-stream` 处理；所有响应带 `X-Content-Type-Options: nosniff`（见 6.3、`deploy/nginx/site.conf.example`）。 |
 | `www.example.com /media/`（临时同域回退） | `alias /srv/cms/media/`；响应头与独立媒体域一致；不能因为同域而省略 nosniff/PDF 下载头；媒体域可用后移除该 location。 |
-| `www.example.com /public/v1/` | 反向代理到 API；公开只读、仅返回已激活快照；按 3.3 配置短缓存；与公开站点同源，CSP `connect-src 'self'` 成立。代理层先隐藏 API 的 `X-Content-Type-Options`/`Referrer-Policy`，再由安全头片段统一注入，避免同名头叠加。 |
+| `www.example.com /public/v1/` | 反向代理到 API；公开只读、仅返回已激活快照；按 3.3 配置短缓存；与公开站点同源，CSP `connect-src 'self'` 成立。代理层先隐藏 API 的 `X-Content-Type-Options`/`Referrer-Policy`，再由 `/public/v1/` 专用片段（`deploy/nginx/public-api-headers.conf`）统一注入：每个响应只保留一份同名头，且 `Referrer-Policy` 固定为 `no-referrer`；不能使用标准片段，否则 `strict-origin-when-cross-origin` 会放宽 API 策略。 |
 | `www.example.com /preview/` | 反向代理到 API，供 `CMS_PREVIEW_BASE_URL=https://www.example.com/preview` 使用；不落在静态根。预览响应由 API 下发严格 CSP、`no-store`、`no-referrer`、`nosniff`；Nginx 只补 HSTS/Permissions-Policy/`X-Robots-Tag`，不重复 CSP（见 6.2/6.3）。 |
 | `admin.example.com /` | `root /srv/cms/admin/current`；SPA 回退 `try_files $uri /index.html`；HTML `Cache-Control: no-store`；部署只切换 `current` 符号链接，不原地覆盖。 |
 | `admin.example.com /api/v1/` | 反向代理到 `127.0.0.1:8000`；透传 `X-Request-ID`、`X-CSRF-Token`、`Idempotency-Key`；`client_max_body_size 12m`（略高于应用 multipart 11 MiB，确保应用返回统一 413；Nginx 兜底 413 JSON 见 6.3）。 |
@@ -742,6 +742,7 @@ CMS_TRUST_PROXY_HEADERS=true
 按 AC-SEC-19，管理端、公开站点与 API 响应统一注入；静态站点由 Nginx 配置，应用响应由 Nginx 统一补齐。仓库内提供了可直接引用的模板：
 
 - `deploy/nginx/security-headers.conf`：公开站点与管理端的安全头 include 片段，包含 CSP、HSTS、`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`。
+- `deploy/nginx/public-api-headers.conf`：公开只读 API `/public/v1/` 专用片段；在 `proxy_hide_header` 隐藏上游同名头后注入完整安全头，`Referrer-Policy` 固定为 `no-referrer`，不得用于静态页面或预览。
 - `deploy/nginx/preview-headers.conf`：预览路由专用片段，只补 API 未下发的 HSTS、Permissions-Policy 与 `X-Robots-Tag`，不重复 CSP/Referrer-Policy/nosniff。
 - `deploy/nginx/site.conf.example`：公开站点、`/public/v1/` 与 `/preview/` 反代、独立媒体域的 server/location 示例，演示在每个自行声明 `add_header` 的 location 重复 include，避免继承丢失。
 
@@ -764,9 +765,9 @@ add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style
   - 若业务必须允许外部图片，代码白名单与 CSP 必须使用同一份显式域名清单并同步评审，不能只改其中一侧。
 - `connect-src` 按最终 API 域名生成：本方案公开站点与 `/public/v1/*` 同域、管理端与 `/api/v1/*` 同域，因此 `'self'` 成立；若 API 迁到独立 `api.example.com`，必须把该域加入 `connect-src` 并同步 CORS。若设置 `CMS_PUBLIC_API_BASE_URL` 指向独立 API 域，构建产物会从该域取数，CSP 必须同步放行。
 - `frame-ancestors 'none'` 防止点击劫持；`base-uri`、`form-action`、`object-src` 收紧默认行为。
-- CSP 强制上线流程：① 先注释强制 CSP、启用 `Content-Security-Policy-Report-Only`，用 9.2.1 确认只返回 report-only；② 观察 24–72 小时，修正 `safeImageSrc` 外链、JSON-LD 或第三方资源违规；③ 无阻断后切强制 CSP，保留报告端点一个短窗口；④ 归档报告样例与 `curl -sI` 输出。报告端点不要记录 Cookie、查询串或表单内容。
+- CSP 强制上线流程：① 先注释强制 CSP、启用 `Content-Security-Policy-Report-Only`（`security-headers.conf` 与 `public-api-headers.conf` 必须同步切换），用 9.2.1 确认只返回 report-only；② 观察 24–72 小时，修正 `safeImageSrc` 外链、JSON-LD 或第三方资源违规；③ 无阻断后切强制 CSP，保留报告端点一个短窗口；④ 归档报告样例与 `curl -sI` 输出。报告端点不要记录 Cookie、查询串或表单内容。
 - 管理端与公开站点都必须配置；CDN 回源与边缘响应头需一致，避免 CDN 覆盖或剥离安全头。
-- **预览响应头分层**：`CMS_PREVIEW_BASE_URL=https://www.example.com/preview` 时，Nginx 必须提供 `location /preview/` 反代；否则预览链接会落入静态根并 404。预览 HTML 由 API 自带严格 CSP（`default-src 'none'`）、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`，因此该 location 只 include `preview-headers.conf`，不得再 include 标准安全头片段或添加第二个 CSP；否则会出现重复 CSP 或覆盖更严格的预览策略。`/public/v1/` 同理：先 `proxy_hide_header` 掉 API 已设置的 `X-Content-Type-Options`/`Referrer-Policy`，再 include 标准片段。
+- **预览响应头分层**：`CMS_PREVIEW_BASE_URL=https://www.example.com/preview` 时，Nginx 必须提供 `location /preview/` 反代；否则预览链接会落入静态根并 404。预览 HTML 由 API 自带严格 CSP（`default-src 'none'`）、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`，因此该 location 只 include `preview-headers.conf`，不得再 include 标准安全头片段或添加第二个 CSP；否则会出现重复 CSP 或覆盖更严格的预览策略。`/public/v1/` 同样先 `proxy_hide_header` 掉 API 已设置的 `X-Content-Type-Options`/`Referrer-Policy`，但必须 include `public-api-headers.conf`（`Referrer-Policy: no-referrer`），不能 include 标准片段；否则 `strict-origin-when-cross-origin` 会把 API 的 `no-referrer` 放宽，并叠加出两份同名头。
 - **Nginx `add_header` 继承陷阱**：任一 `location` 内再次使用 `add_header` 后，server 级响应头不会自动继承，`/media/`、`/assets/`、`/preview/` 等 location 可能丢失 HSTS/CSP/Referrer-Policy。`site.conf.example` 在每个相关 location 重复 include；上线时用 9.2.1 的 `curl -sI` 命令对 `/`、`/assets/<file>`、媒体域、`/public/v1/site`、`/preview/<resource_type>/<id>` 逐项验证。
 - HSTS 只在 HTTPS server 下发，`includeSubDomains` 要求所有子域已启用 HTTPS；`preload` 需单独评审（提交后难以撤回）。
 - 安全头的部署后验证命令与期望值见 9.2.1（AC-SEC-19），本轮不伪造真实响应头证据。
@@ -954,7 +955,7 @@ sha256sum "/backup/cms/releases/releases-${TS}.tar.gz" \
 
 - **P1 关闭时点**：已确认统一为 **M5 安全验收前**（`docs/ci-gates.md` 2.4 明确 P0/P1 在 M5 全部有执行证据并关闭；根 README 里程碑与 `docs/README.md` 的 ci-gates 行已定义 M5 为门禁补齐与安全验收）。本文与 `docs/security-ac.md`、`docs/README.md` 已统一按 M5 口径描述。
 - **PR #7 与 M1–M4 已落地**：Gitleaks 全历史密钥扫描、pip-audit 2.9.0 + OSV 依赖审计、Web 门禁（lint/typecheck/test/build/`check:api`，覆盖率与 18 张视觉基线已启用）、MySQL 8.4 迁移往返与 `ci-gate` 汇总。这些是部署前已生效的 CI 门禁。
-- **CSP/安全响应头（AC-SEC-19）**：应用层只对 `/public/v1/*` 与 `/preview/*` 注入 `no-store`、`X-Content-Type-Options`、`Referrer-Policy`；完整 CSP/HSTS/Permissions-Policy 仍由部署层下发。本分支新增 `deploy/nginx/security-headers.conf`、`deploy/nginx/preview-headers.conf` 与 `deploy/nginx/site.conf.example`（含 `/preview/` 反代与头部分层），但未在真实 Nginx 上 `nginx -t`/`curl -sI` 实测；部署后按 9.2 验收，本轮不伪造响应头证据。
+- **CSP/安全响应头（AC-SEC-19）**：应用层只对 `/public/v1/*` 与 `/preview/*` 注入 `no-store`、`X-Content-Type-Options`、`Referrer-Policy`；完整 CSP/HSTS/Permissions-Policy 仍由部署层下发。Nginx 模板包含 `deploy/nginx/security-headers.conf`、`deploy/nginx/public-api-headers.conf`（`/public/v1/` 固定 `Referrer-Policy: no-referrer`）、`deploy/nginx/preview-headers.conf` 与 `deploy/nginx/site.conf.example`（含 `/preview/` 反代与头部分层），但未在真实 Nginx 上 `nginx -t`/`curl -sI` 实测；部署后按 9.2 验收，本轮不伪造响应头证据。
 - **媒体交付（AC-SEC-14）**：媒体由 Nginx 静态域提供，应用只生成 `CMS_MEDIA_BASE_URL` 下的 URL；PDF 下载头、nosniff 与独立媒体域均在 `deploy/nginx/site.conf.example` 落地，部署后按 9.2 验收。
 - **审计只追加（AC-SEC-18/B-04）**：授权模型见 4.4 与 9.2.4，账号划分与 SQL 已给出；数据库权限落地与 `SHOW GRANTS` 证据属于部署后验收。
 - **依赖扫描**：Gitleaks 与 pip-audit/OSV 已在 `ci-gate` 的 required 集合中；前端依赖审计（npm/pnpm audit）仍按 7.5 扩展点。
@@ -1088,7 +1089,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 - [ ] `CMS_COOKIE_SECURE=true`、`CMS_COOKIE_HTTPONLY=true`、`CMS_COOKIE_SAMESITE=lax`。
 - [ ] `CMS_ALLOWED_ORIGINS` 仅包含显式 HTTPS 来源，不含 `*`。
 - [ ] `/docs` 返回 404；`/openapi.json` 仅内网/CI 可访问。
-- [ ] TLS 证书有效，80 重定向 443；用 9.2 的 `curl -sI` 验证 `/`、`/assets/<file>`、`media.example.com/<file>`、`/api/v1/healthz`、`/public/v1/site` 均带 HSTS/CSP/Referrer-Policy/nosniff（含 `add_header` 继承陷阱）。
+- [ ] TLS 证书有效，80 重定向 443；用 9.2 的 `curl -sI` 验证 `/`、`/assets/<file>`、`media.example.com/<file>`、`/api/v1/healthz`、`/public/v1/site` 均带 HSTS/CSP/Referrer-Policy/nosniff（含 `add_header` 继承陷阱）；其中 `/public/v1/site` 的 `Referrer-Policy` 必须是 `no-referrer` 且只出现一次。
 - [ ] `CMS_PREVIEW_BASE_URL` 指向的 `/preview/` 已反代到 API，未落入静态根；预览响应只有一份 CSP（`default-src 'none'`），且带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`X-Robots-Tag: noindex, nofollow`、HSTS/Permissions-Policy（9.2.1）。
 - [ ] 媒体独立域名（或独立 `/media/` 路径）已生效：PDF 返回 `Content-Disposition: attachment` 与 `X-Content-Type-Options: nosniff`；图片返回正确 `Content-Type`；管理端不同域执行媒体脚本（AC-SEC-14）。
 - [ ] `CMS_TRUST_PROXY_HEADERS=true` 只在 API 仅经可信入口代理可达时设置；入口代理用 `$remote_addr` 覆盖 `X-Forwarded-For`，Uvicorn `--forwarded-allow-ips` 不含 `*`；伪造 XFF 的直连请求不能改变限流键（AC-SEC-16）。
@@ -1137,7 +1138,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 | AC-SEC-16 | 登录/公开/预览限流共享存储；真实 IP 与可信代理链 | 4.6、7.2；`deploy/nginx/site.conf.example` 的 `X-Forwarded-For $remote_addr`；Uvicorn `--forwarded-allow-ips` | 9.2.3 | 现有 XFF/429 行为由 `backend/tests/test_public.py::test_preview_route_headers_binding_rate_limit_and_no_token_logging` 在 PR CI 覆盖；共享存储、双 worker、伪造 XFF 与故障降级**部署后验收** |
 | AC-SEC-17 | 审计字段与事件覆盖 | 5.2、4.4；`backend/app/models.py` 的 `AuditLog` | 9.2.4 | 事件写入由 `test_review_action_matrix_audits_transition`、`test_long_request_id_is_persisted_in_audit` 在 PR CI 覆盖；**当前 `audit_logs` 没有 `ip`/`user_agent` 列，AC-SEC-17 未关闭**，需后续迁移与代码变更（不在本 PR 范围） |
 | AC-SEC-18 / B-04 | 审计只追加、180 天保留、最小权限账号 | 4.4、9.2.4；DBA 执行授权 | 9.2.4 | 授权 SQL 已给出；`SHOW GRANTS`、UPDATE/DELETE 拒绝与清理任务**部署后验收** |
-| AC-SEC-19 | CSP、HSTS、Permissions-Policy、nosniff，覆盖公开端/管理端/各 location 与预览路由 | 6.2/6.3；`deploy/nginx/security-headers.conf`；`deploy/nginx/preview-headers.conf`；`deploy/nginx/site.conf.example` | 9.2.1 | 安全头模板已提交并通过静态检查；预览 `/preview/` 反代与单份 CSP 检查已写入 9.2.1；真实响应头与 Report-Only 违规样本**部署后验收** |
+| AC-SEC-19 | CSP、HSTS、Permissions-Policy、nosniff，覆盖公开端/管理端/各 location 与预览路由 | 6.2/6.3；`deploy/nginx/security-headers.conf`；`deploy/nginx/public-api-headers.conf`；`deploy/nginx/preview-headers.conf`；`deploy/nginx/site.conf.example` | 9.2.1 | 安全头模板已提交并通过静态检查；预览 `/preview/` 反代、单份 CSP 与 `/public/v1/` 的 `Referrer-Policy: no-referrer` 检查已写入 9.2.1；真实响应头与 Report-Only 违规样本**部署后验收** |
 
 ### 9.2 部署后 smoke 命令与期望输出
 
@@ -1175,7 +1176,28 @@ for url in \
 done
 ```
 
-期望：每个 URL 至少返回 `content-security-policy`、`x-content-type-options: nosniff`、`referrer-policy`、`permissions-policy`；`/assets/` 与媒体域这类声明了 `add_header` 的 location 不得因继承陷阱丢失安全头。
+期望：每个 URL 至少返回 `content-security-policy`、`x-content-type-options: nosniff`、`referrer-policy`、`permissions-policy`；`/assets/` 与媒体域这类声明了 `add_header` 的 location 不得因继承陷阱丢失安全头。其中 `/public/v1/site` 的 `referrer-policy` 必须是 `no-referrer`，不能被放宽为 `strict-origin-when-cross-origin`。
+
+```bash
+# 公开 API：Referrer-Policy 必须保留 API 的 no-referrer，且只能出现一次
+curl -s -D - -o /dev/null "https://www.example.com/public/v1/site" \
+  | grep -iE '^(HTTP/|content-security-policy:|strict-transport-security:|x-content-type-options:|referrer-policy:|permissions-policy:)'
+curl -s -D - -o /dev/null "https://www.example.com/public/v1/site" \
+  | grep -ci '^referrer-policy:'
+```
+
+期望输出（顺序可不同；第二条命令的计数必须为 `1`）：
+
+```text
+HTTP/2 200
+content-security-policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://media.example.com; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+strict-transport-security: max-age=31536000; includeSubDomains
+x-content-type-options: nosniff
+referrer-policy: no-referrer
+permissions-policy: camera=(), microphone=(), geolocation=()
+```
+
+若返回 `referrer-policy: strict-origin-when-cross-origin`，说明 `/public/v1/` 误用了标准安全头片段；若计数为 `2`，说明上游与 Nginx 各下发了一份 Referrer-Policy。两种情况都按 `deploy/nginx/public-api-headers.conf` 的用法修正后重跑。
 
 ```bash
 # 若采用 Report-Only 灰度，确认报告头存在且强制 CSP 尚未同时启用
@@ -1406,6 +1428,12 @@ if grep -q 'Content-Security-Policy' deploy/nginx/preview-headers.conf; then
   echo "::error::预览片段不得添加 CSP，否则会与 API 响应叠加"; exit 1
 fi
 grep -n 'X-Robots-Tag' deploy/nginx/preview-headers.conf
+# 公开 API 必须使用固定 no-referrer 的专用片段，且不得回退到标准片段
+grep -n 'Referrer-Policy "no-referrer"' deploy/nginx/public-api-headers.conf
+grep -n 'cms-public-api-headers\.conf' deploy/nginx/site.conf.example
+if awk '/location \/public\/v1\/ \{/,/^    \}/' deploy/nginx/site.conf.example | grep -q 'cms-security-headers.conf'; then
+  echo "::error::/public/v1/ 必须使用专用片段，不能 include 标准片段"; exit 1
+fi
 
 # 5) 工作区无空白错误
 git diff --check
@@ -1425,9 +1453,11 @@ sha256sum -c /tmp/site-dist.sha256 | tail -1
 
 本轮实际结果（2026-12-02，M5 分支）：`build:release` 退出码 0，SSG 产出 9 个页面与 404/sitemap/robots/redirects；每个 `index.html` 都有同目录 `page-data.json`（共 9 个 `page-data.json`）；生成 31 个文件，`sha256sum -c` 全部 `OK`。该产物来自 `sample` 快照，**只能证明构建链与校验步骤可执行，不能当作生产内容或上线证据**。
 
+本轮还针对 `/public/v1/` 的 Referrer-Policy 修复做了本地 Nginx 行为验证（2026-12-02）：用 `nginx:1.28-alpine` 加载按 `deploy/nginx/site.conf.example` 改造的回环配置（仅替换监听地址、证书与 upstream 端口；upstream 用 mock 返回与 API 相同的 `Referrer-Policy: no-referrer`/`X-Content-Type-Options: nosniff`），`nginx -t` 通过；`curl -sI http://127.0.0.1:18080/public/v1/site` 返回 `Referrer-Policy: no-referrer` 且该头计数为 `1`，`/` 对照仍返回 `strict-origin-when-cross-origin`。该验证只证明模板的 `add_header` 继承、`proxy_hide_header` 去重与专用片段取值，不替代 9.2.1 对真实 API 响应的部署后验收。
+
 本轮还用本地 bash 模拟了生产预检与快照文件名逻辑：`deploy_mode=production` + `CMS_DEPLOY_ENABLED` 未设置时 exit 1，设置为 `true` 时通过；artifact 只有 `other.json` 时 `matches=0` 失败，两个 `release-snapshot.json` 时 `matches=2` 失败，恰好一个时通过。快照 run 来源校验使用 GitHub API 元数据（`repository.full_name` / `head_branch` / `status` / `conclusion`），本轮用 `main` 上成功的 run `46844345269` 与 `m5/deploy` 上的 run `46842934192` 验证了正/反例字段。
 
-**证据边界**：以上只证明文件存在、语法可解析、关键配置项齐全、构建链可执行、脚本分支逻辑可模拟，不证明 Nginx 实际加载、响应头真实下发、数据库权限已生效、共享限流已运行。9.2 的服务端命令必须在部署/预发环境执行并归档输出；PR 的 `ci-gate` 只覆盖现有测试与文档/构建门禁。
+**证据边界**：以上只证明文件存在、语法可解析、关键配置项齐全、构建链可执行、脚本分支逻辑可模拟，以及本地 Nginx 对模板的加载与响应头行为；不证明生产部署环境的 Nginx 实际加载、真实 API 响应头下发、数据库权限已生效、共享限流已运行。9.2 的服务端命令必须在部署/预发环境执行并归档输出；PR 的 `ci-gate` 只覆盖现有测试与文档/构建门禁。
 
 ## 10. 未决事项
 
