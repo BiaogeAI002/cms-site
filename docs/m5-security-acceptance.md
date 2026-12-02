@@ -166,5 +166,6 @@
 - 用途：`blob:` 用于媒体库、选图弹窗与文章封面在 mock 上传后展示当前会话缩略图（`web/admin/src/content/mock-media-repository.ts::createObjectUrl`）；`data:` 为同类本地预览例外（当前代码未使用，保留为同类方案；M4 评估移除时优先删除）。
 - 边界：只允许出现在 `img-src`，各出现一次；不得出现在 `script-src`/`connect-src` 等其他指令；其余图片来源仅 `'self'` + 显式 `CMS_ADMIN_MEDIA_ORIGIN`；禁止 `https:`、`*` 或域名通配。
 - 单一来源：`web/admin/src/security-headers.ts::ADMIN_CONTENT_SECURITY_POLICY`；构建期 meta、`dist/_headers` 与 README/Nginx 示例逐字一致，`security-headers.test.ts` 断言。
+- 生产配置：构建时用 `CMS_ADMIN_MEDIA_ORIGIN` 指定真实 https origin；默认 `https://media.example.com` 只是示例域，生产不得沿用。
 - 移除条件：M4 接入服务端媒体地址后评估移除 `data:`/`blob:`；移除前重新安全复核；新增图片来源必须显式配置媒体域。
 - 未完成：PR #47 尚未合并；部署模板 PR #44 的 `admin-security-headers.conf` 仍需同步 `img-src 'self' <explicit media> data: blob:`。
