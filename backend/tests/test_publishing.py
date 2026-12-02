@@ -32,7 +32,9 @@ from app.models import (
     ReleaseArtifact,
     ReleaseItem,
     Site,
+    User,
 )
+from app.security.service import Actor
 from tests.conftest import SeedData
 
 
@@ -1293,6 +1295,194 @@ def test_soft_deleted_content_is_not_resurrected_by_rollback(
         assert page.status != "published"
     sitemap = (worker_settings.release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
     assert "page-rollback-deleted" not in sitemap
+
+
+def test_delete_before_unpublish_worker_does_not_break_removal(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    editor = authenticated("editor")
+    page_id = _create_approved_page(
+        editor,
+        session_factory,
+        seeded,
+        slug="delete-before-unpublish-worker",
+    )
+    _create_release(editor, key="release-key-delete-before-worker")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        release_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-a")
+        assert release_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, release_claim, worker_settings) is True
+
+    assert editor.post(f"/api/v1/pages/{page_id}/unpublish").status_code == 200
+    assert editor.delete(f"/api/v1/pages/{page_id}").status_code == 204
+
+    with session_factory() as db:
+        unpublish_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-b")
+        assert unpublish_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, unpublish_claim, worker_settings) is True
+
+    sitemap = (worker_settings.release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
+    assert "page-delete-before-unpublish-worker" not in sitemap
+    with session_factory() as db:
+        page = db.get(Page, (seeded.site_id, uuid.UUID(page_id)))
+        assert page is not None and page.deleted_at is not None
+
+
+def test_confirm_rechecks_slot_version_after_stage(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    editor = authenticated("editor")
+    page_id = _create_approved_page(
+        editor,
+        session_factory,
+        seeded,
+        slug="stage-confirm-barrier",
+    )
+    _create_release(editor, key="release-key-stage-confirm-initial")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        initial_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-a")
+        assert initial_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, initial_claim, worker_settings) is True
+
+    initial_target = (worker_settings.release_root / "current").resolve()
+    _create_release(editor, key="release-key-stage-confirm-barrier")
+    with session_factory() as db:
+        claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-b")
+        assert claim is not None
+        release = db.get(Release, (seeded.site_id, claim.release_id))
+        assert release is not None
+        item = db.scalar(
+            select(ReleaseItem).where(
+                ReleaseItem.site_id == seeded.site_id,
+                ReleaseItem.release_id == release.id,
+            )
+        )
+        assert item is not None
+        artifacts = SimpleTemplateRenderer().render(
+            release_id=str(release.id),
+            site=release.snapshot_manifest["site"],
+            items=[
+                {
+                    "resource_type": item.resource_type,
+                    "resource_id": str(item.resource_id),
+                    "revision_id": str(item.revision_id),
+                    "path": item.path,
+                    "snapshot": item.snapshot,
+                }
+            ],
+        )
+        artifact_root = f"{release.id}/attempt-1-generation-1"
+        final_dir = worker_settings.release_root / artifact_root
+        final_dir.mkdir(parents=True)
+        worker._write_artifacts(final_dir, artifacts)
+        worker._stage_activation(
+            db,
+            claim,
+            artifact_root=artifact_root,
+            artifacts=artifacts,
+        )
+
+    assert editor.post(f"/api/v1/pages/{page_id}/unpublish").status_code == 200
+    with session_factory() as db, pytest.raises(worker.StaleActivation):
+        worker._confirm_activation(db, claim, worker_settings)
+    assert (worker_settings.release_root / "current").resolve() == initial_target
+
+
+def test_manual_process_fails_when_unpublish_interposes_before_confirm(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    editor = authenticated("editor")
+    page_id = _create_approved_page(
+        editor,
+        session_factory,
+        seeded,
+        slug="stage-interposition",
+    )
+    _create_release(editor, key="release-key-interposition-initial")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        initial_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-a")
+        assert initial_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, initial_claim, worker_settings) is True
+    initial_target = (worker_settings.release_root / "current").resolve()
+
+    manual = _create_release(editor, key="release-key-interposition-manual")
+    with session_factory() as db:
+        manual_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-b")
+        assert manual_claim is not None
+        assert manual_claim.release_id == uuid.UUID(str(manual["id"]))
+
+    original_confirm = worker._confirm_activation
+
+    def interposed_confirm(
+        db: Session,
+        claim: worker.ReleaseJobClaim,
+        current_settings: Settings,
+    ) -> datetime:
+        with session_factory() as action_db:
+            user = action_db.get(User, seeded.users["editor"])
+            assert user is not None
+            now = datetime.now(UTC)
+            actor = Actor(
+                site_id=seeded.site_id,
+                session_id=uuid.uuid4(),
+                membership_id=seeded.memberships["editor"],
+                user_id=user.id,
+                role="editor",
+                email=user.email,
+                display_name=user.display_name,
+                user_created_at=user.created_at,
+                expires_at=now + timedelta(hours=1),
+                csrf_hash=b"c" * 32,
+            )
+            publishing_service.unpublish_page(
+                action_db,
+                actor,
+                uuid.UUID(page_id),
+                None,
+                str(uuid.uuid4()),
+            )
+        return original_confirm(db, claim, current_settings)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "_confirm_activation", interposed_confirm)
+        with session_factory() as db:
+            assert worker.process_claimed_release(db, manual_claim, worker_settings) is False
+
+    with session_factory() as db:
+        failed = db.get(Release, (seeded.site_id, manual_claim.release_id))
+        page = db.get(Page, (seeded.site_id, uuid.UUID(page_id)))
+        assert failed is not None and failed.status == "failed"
+        assert page is not None and page.status == "offline"
+    assert (worker_settings.release_root / "current").resolve() == initial_target
+
+    with session_factory() as db:
+        unpublish_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-c")
+        assert unpublish_claim is not None
+        assert unpublish_claim.release_id != manual_claim.release_id
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, unpublish_claim, worker_settings) is True
+    sitemap = (worker_settings.release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
+    assert "page-stage-interposition" not in sitemap
 
 
 def test_failed_release_can_be_retried_with_a_new_job_generation(

@@ -340,7 +340,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 - 任何人不得审核自己创建或最后提交的内容（四眼原则），违反返回 403。
 - 已发布内容被编辑后状态回到 `draft`，但线上快照继续服务旧版本，直到新批次发布成功。
 - 下线只改变内容状态并触发一次移除发布；历史快照不删除，回滚可恢复。
-- 下线/删除推进 publish slot version，使既有排队普通发布失效；Worker 激活前还会复查 ReleaseItem 对应资源未删除且非 offline（rollback 仅允许恢复 offline）。
+- 下线推进 publish slot version，使既有排队普通发布失效；删除不推进屏障以避免破坏已排队 unpublish，但 Worker stage/confirm 都会复查 ReleaseItem 对应资源未删除且非 offline（rollback 仅允许恢复 offline）。
 - 已发布（`published_revision` 非空）的内容不能硬删除，必须先下线。
 - 每次状态迁移写入审计记录：操作者、动作、前后状态、意见、request_id、时间。
 

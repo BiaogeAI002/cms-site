@@ -834,6 +834,7 @@ def unpublish_page(
     note: str | None,
     request_id: str,
 ) -> PageDetail:
+    slot = _ensure_slot(db, actor.site_id)
     page, revision, registry = content_service._page_row(
         db,
         actor.site_id,
@@ -842,7 +843,6 @@ def unpublish_page(
     )
     if page.published_revision_id is None or page.status == "offline":
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_NOT_PUBLISHED"})
-    slot = _ensure_slot(db, actor.site_id)
     snapshots = {}
     if slot.current_release_id:
         snapshots = _filter_publishable_snapshots(
@@ -882,12 +882,12 @@ def unpublish_article(
     note: str | None,
     request_id: str,
 ) -> ArticleDetail:
+    slot = _ensure_slot(db, actor.site_id)
     article, revision, registry, author = content_service._article_row(
         db, actor.site_id, article_id, for_update=True
     )
     if article.published_revision_id is None or article.status == "offline":
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_NOT_PUBLISHED"})
-    slot = _ensure_slot(db, actor.site_id)
     snapshots = {}
     if slot.current_release_id:
         snapshots = _filter_publishable_snapshots(

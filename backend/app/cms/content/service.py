@@ -30,7 +30,6 @@ from app.models import (
     Page,
     PageRevision,
     PreviewToken,
-    PublishSlot,
     Site,
     SiteMembership,
     SiteNavigation,
@@ -213,19 +212,6 @@ def _revoke_preview_tokens(
         )
         .values(revoked_at=_now())
     )
-
-
-def _advance_publish_slot_barrier(db: Session, site_id: uuid.UUID) -> None:
-    slot = db.scalar(
-        select(PublishSlot)
-        .where(
-            PublishSlot.site_id == site_id,
-            PublishSlot.slot_key == "default",
-        )
-        .with_for_update()
-    )
-    if slot is not None:
-        slot.version += 1
 
 
 def _audit(
@@ -1149,7 +1135,6 @@ def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) 
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
     page.deleted_at = _now()
     page.updated_at = _now()
-    _advance_publish_slot_barrier(db, actor.site_id)
     _revoke_preview_tokens(db, actor.site_id, "page", page.id)
     _audit(db, actor, request_id, "page.deleted", "page", page.id)
     db.commit()
@@ -1589,7 +1574,6 @@ def delete_article(db: Session, actor: Actor, article_id: uuid.UUID, request_id:
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
     article.deleted_at = _now()
     article.updated_at = _now()
-    _advance_publish_slot_barrier(db, actor.site_id)
     _revoke_preview_tokens(db, actor.site_id, "article", article.id)
     _audit(db, actor, request_id, "article.deleted", "article", article.id)
     db.commit()

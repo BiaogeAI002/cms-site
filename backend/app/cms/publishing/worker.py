@@ -552,6 +552,9 @@ def _confirm_activation(
     )
     if slot is None or slot.current_release_id != release.id:
         raise StaleActivation("STALE_ACTIVATION")
+    if slot.version != release.base_slot_version + 1:
+        raise StaleActivation("STALE_ACTIVATION_VERSION")
+    _assert_release_items_available(db, release)
     if release.artifact_root is None:
         raise ApiErrorLike("ARTIFACT_ROOT_MISSING")
     artifact_rows = _release_artifacts(db, claim.site_id, release.id)
