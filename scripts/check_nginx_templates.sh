@@ -208,8 +208,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 构造与 site.conf.example 等价的回环站点：只替换监听端口、证书、静态根与上游地址，
-# 片段文件按模板注释中的文件名放置，确保 include 行为与生产一致。
+# 构造与 site.conf.example、admin.conf.example 等价的回环站点：只替换监听端口、
+# 证书、静态根与上游地址，片段文件按模板注释中的文件名放置，确保 include 行为与
+# 生产一致。
 mkdir -p "$WORK/site/assets" "$WORK/admin/assets" "$WORK/media" "$WORK/snippets"
 cp "$SECURITY" "$WORK/snippets/cms-security-headers.conf"
 cp "$PUBLIC_API" "$WORK/snippets/cms-public-api-headers.conf"
