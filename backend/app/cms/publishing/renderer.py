@@ -194,6 +194,8 @@ class SimpleTemplateRenderer:
                     content=content,
                 )
             )
+            if snapshot.get("seo", {}).get("noindex") is True:
+                continue
             changefreq = "weekly" if resource_type == "article" or path == "/" else "monthly"
             priority = 1.0 if path == "/" else 0.7 if resource_type == "article" else 0.8
             sitemap_entries.append(

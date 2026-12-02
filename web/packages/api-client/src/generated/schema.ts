@@ -862,6 +862,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/v1/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取公开首页
+         * @description 返回当前 active 发布快照中 path 为根路径 `/` 的页面。
+         */
+        get: operations["getPublicHomePage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/v1/pages/{slug}": {
         parameters: {
             query?: never;
@@ -1453,6 +1473,7 @@ export interface components {
             created_at: components["schemas"]["Timestamp"];
             /** @description 站点主域名，用于生成 canonical 与 sitemap 绝对地址。 */
             domain: string;
+            home_page_id?: components["schemas"]["Id"];
             id: components["schemas"]["Id"];
             /** @example zh-CN */
             locale: string;
@@ -1465,6 +1486,7 @@ export interface components {
         };
         SiteUpdateRequest: {
             domain?: string;
+            home_page_id?: components["schemas"]["Id"];
             locale?: string;
             name?: string;
             organization?: components["schemas"]["OrganizationJsonLd"];
@@ -3299,8 +3321,8 @@ export interface operations {
     listPublicArticles: {
         parameters: {
             query?: {
-                /** @description 频道 slug。 */
-                channel?: components["schemas"]["Slug"];
+                /** @description 频道 path；用于区分不同父频道下的同名 slug。 */
+                channel?: components["schemas"]["Path"];
                 /** @description 标签 slug。 */
                 tag?: components["schemas"]["Slug"];
                 /** @description 标题/名称关键词，最长 200 字符。 */
@@ -3372,6 +3394,28 @@ export interface operations {
                     "application/json": components["schemas"]["PublicChannel"][];
                 };
             };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicHomePage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 公开首页。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicPage"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             default: components["responses"]["Error"];
         };
     };

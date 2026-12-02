@@ -43,9 +43,20 @@ def _active_release(db: Session, site_id: uuid.UUID) -> Release:
             Release.activation_state == "active",
         )
     )
-    if release is None:
+    if release is not None:
+        return release
+    fallback = db.scalar(
+        select(Release)
+        .where(
+            Release.site_id == site_id,
+            Release.status == "succeeded",
+            Release.activation_state == "active",
+        )
+        .order_by(Release.finished_at.desc(), Release.created_at.desc(), Release.id.desc())
+    )
+    if fallback is None:
         raise ApiError(404, ErrorCode.NOT_FOUND, details={"reason": "NO_ACTIVE_RELEASE"})
-    return release
+    return fallback
 
 
 def _items(db: Session, site_id: uuid.UUID, release_id: uuid.UUID) -> list[ReleaseItem]:
@@ -87,9 +98,65 @@ def get_public_channels(db: Session, site_id: uuid.UUID) -> list[PublicChannelVi
     release = _active_release(db, site_id)
     site = cast(dict[str, Any], release.snapshot_manifest.get("site", {}))
     channels = site.get("channels", [])
-    if not isinstance(channels, list):
-        return []
-    return [PublicChannelView.model_validate(channel) for channel in channels]
+    if isinstance(channels, list) and channels:
+        return [PublicChannelView.model_validate(channel) for channel in channels]
+    return _legacy_channel_tree(db, site_id, release.id)
+
+
+def _legacy_channel_tree(
+    db: Session,
+    site_id: uuid.UUID,
+    release_id: uuid.UUID,
+) -> list[PublicChannelView]:
+    leaves: dict[str, uuid.UUID] = {}
+    for item in _items(db, site_id, release_id):
+        if item.resource_type not in {"page", "article"}:
+            continue
+        path = str(item.snapshot.get("path", ""))
+        channel_path = path.rsplit("/", 1)[0]
+        if not channel_path:
+            continue
+        channel_id = item.snapshot.get("channel_id")
+        try:
+            leaves[channel_path] = uuid.UUID(str(channel_id))
+        except (TypeError, ValueError):
+            leaves[channel_path] = uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                f"{site_id}:{channel_path}",
+            )
+    nodes: dict[str, PublicChannelView] = {}
+    roots: list[PublicChannelView] = []
+    for channel_path in sorted(leaves, key=lambda value: (value.count("/"), value)):
+        segments = [segment for segment in channel_path.split("/") if segment]
+        current_path = ""
+        parent: PublicChannelView | None = None
+        for segment in segments:
+            current_path += f"/{segment}"
+            node = nodes.get(current_path)
+            if node is None:
+                node_id = (
+                    leaves[current_path]
+                    if current_path in leaves
+                    else uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"{site_id}:{current_path}",
+                    )
+                )
+                node = PublicChannelView(
+                    id=str(node_id),
+                    name=segment,
+                    slug=segment,
+                    path=current_path,
+                    description=None,
+                    children=[],
+                )
+                nodes[current_path] = node
+                if parent is None:
+                    roots.append(node)
+                else:
+                    parent.children.append(node)
+            parent = node
+    return roots
 
 
 def get_public_page(db: Session, site_id: uuid.UUID, slug: str) -> PublicPageView:
@@ -117,6 +184,31 @@ def get_public_page(db: Session, site_id: uuid.UUID, slug: str) -> PublicPageVie
     )
 
 
+def get_public_home_page(db: Session, site_id: uuid.UUID) -> PublicPageView:
+    release = _active_release(db, site_id)
+    page = next(
+        (
+            snapshot
+            for snapshot in _snapshots(_items(db, site_id, release.id), "page")
+            if snapshot.get("path") == "/"
+        ),
+        None,
+    )
+    if page is None:
+        raise ApiError(404, ErrorCode.NOT_FOUND)
+    return PublicPageView.model_validate(
+        {
+            "title": page["title"],
+            "slug": page["slug"],
+            "path": "/",
+            "blocks": page.get("blocks", []),
+            "seo": page.get("seo", {}),
+            "published_at": page["published_at"],
+            "updated_at": page["updated_at"],
+        }
+    )
+
+
 def get_public_article(
     db: Session,
     site_id: uuid.UUID,
@@ -136,17 +228,19 @@ def get_public_article(
     return PublicArticleView.model_validate(
         {
             **article,
+            "cover_url": article.get("cover_url"),
+            "tags": article.get("tags", []),
             "author_name": article.get("author_name") or "",
         }
     )
 
 
-def _channel_ids_by_slug(db: Session, site_id: uuid.UUID, slug: str) -> set[str]:
+def _channel_ids_by_path(db: Session, site_id: uuid.UUID, path: str) -> set[str]:
     channels = get_public_channels(db, site_id)
     found: set[str] = set()
 
     def visit(channel: PublicChannelView) -> None:
-        if channel.slug == slug:
+        if channel.path == path:
             found.add(channel.id)
         for child in channel.children:
             visit(child)
@@ -169,7 +263,7 @@ def list_public_articles(
     release = _active_release(db, site_id)
     snapshots = _snapshots(_items(db, site_id, release.id), "article")
     if channel:
-        allowed_channel_ids = _channel_ids_by_slug(db, site_id, channel)
+        allowed_channel_ids = _channel_ids_by_path(db, site_id, channel)
         snapshots = [
             item for item in snapshots if str(item.get("channel_id")) in allowed_channel_ids
         ]
@@ -235,6 +329,8 @@ def get_sitemap(db: Session, site_id: uuid.UUID) -> SitemapResponse:
     entries: list[SitemapEntryView] = []
     for item in _items(db, site_id, release.id):
         snapshot = item.snapshot
+        if snapshot.get("seo", {}).get("noindex") is True:
+            continue
         path = str(snapshot["path"])
         changefreq = "weekly" if item.resource_type == "article" or path == "/" else "monthly"
         priority = 1.0 if path == "/" else 0.7 if item.resource_type == "article" else 0.8

@@ -258,6 +258,7 @@ def get_site(db: Session, actor: Actor) -> SiteView:
         locale=site.locale,
         seo_defaults=site.seo_defaults,
         organization=site.organization,
+        home_page_id=str(site.home_page_id) if site.home_page_id else None,
         updated_at=site.updated_at,
         revision=site.revision,
         created_at=site.created_at,
@@ -278,6 +279,15 @@ def update_site(db: Session, actor: Actor, request: SiteUpdateRequest, request_i
             },
         )
     payload = request.model_dump(exclude_none=True, exclude={"revision"})
+    old_home_page_id = site.home_page_id
+    new_home_page_id = payload.get("home_page_id", old_home_page_id)
+    if new_home_page_id is not None:
+        _home_page_path_row(db, actor.site_id, new_home_page_id)
+    if old_home_page_id != new_home_page_id:
+        if old_home_page_id is not None:
+            _restore_page_channel_path(db, actor.site_id, old_home_page_id)
+        if new_home_page_id is not None:
+            _set_page_home_path(db, actor.site_id, new_home_page_id)
     if "domain" in payload:
         payload["domain"] = str(payload["domain"]).strip().lower()
     for field, value in payload.items():
@@ -419,6 +429,7 @@ def create_channel(
     _ensure_slug(request.slug)
     parent_id = _parse_uuid(request.parent_id) if request.parent_id else None
     path = _channel_path(db, actor.site_id, parent_id, request.slug)
+    _clear_redirect_for_path(db, actor.site_id, path)
     channel = Channel(
         site_id=actor.site_id,
         parent_id=parent_id,
@@ -505,11 +516,16 @@ def _content_paths_for_channels(db: Session, site_id: uuid.UUID, channels: list[
         )
     ).all()
     by_id = {channel.id: channel for channel in channels}
+    home_page_id = db.scalar(select(Site.home_page_id).where(Site.id == site_id))
     for _, page_revision, registry in page_rows:
         channel = by_id.get(page_revision.channel_id)
         if channel is not None:
             old_path = registry.path
-            new_path = f"{channel.path}/{page_revision.slug}"
+            new_path = (
+                "/"
+                if home_page_id == registry.resource_id
+                else f"{channel.path}/{page_revision.slug}"
+            )
             registry.path = new_path
             registry.revision += 1
             registry.updated_at = _now()
@@ -561,8 +577,11 @@ def _upsert_redirect(
             Redirect.to_path == from_path,
         )
     ).all():
-        chained.to_path = to_path
-        chained.updated_at = _now()
+        if chained.from_path == to_path:
+            db.delete(chained)
+        else:
+            chained.to_path = to_path
+            chained.updated_at = _now()
     row = db.scalar(
         select(Redirect).where(
             Redirect.site_id == site_id,
@@ -588,6 +607,75 @@ def _upsert_redirect(
         row.source_id = source_id
         row.active = True
         row.updated_at = _now()
+    db.flush()
+
+
+def _clear_redirect_for_path(
+    db: Session,
+    site_id: uuid.UUID,
+    path: str,
+) -> None:
+    db.execute(
+        delete(Redirect).where(
+            Redirect.site_id == site_id,
+            Redirect.from_path == path,
+        )
+    )
+
+
+def _home_page_path_row(
+    db: Session,
+    site_id: uuid.UUID,
+    page_id: uuid.UUID,
+) -> tuple[Page, PageRevision, Channel, ContentPath]:
+    row = db.execute(
+        select(Page, PageRevision, Channel, ContentPath)
+        .join(
+            PageRevision,
+            (PageRevision.site_id == Page.site_id) & (PageRevision.id == Page.current_revision_id),
+        )
+        .join(
+            Channel,
+            (Channel.site_id == PageRevision.site_id) & (Channel.id == PageRevision.channel_id),
+        )
+        .join(
+            ContentPath,
+            (ContentPath.site_id == Page.site_id)
+            & (ContentPath.resource_type == "page")
+            & (ContentPath.resource_id == Page.id),
+        )
+        .where(
+            Page.site_id == site_id,
+            Page.id == page_id,
+            Page.deleted_at.is_(None),
+            Channel.deleted_at.is_(None),
+        )
+    ).one_or_none()
+    if row is None:
+        raise ApiError(
+            422,
+            ErrorCode.VALIDATION_ERROR,
+            details={"field": "home_page_id", "reason": "HOME_PAGE_NOT_FOUND"},
+        )
+    return row
+
+
+def _set_page_home_path(db: Session, site_id: uuid.UUID, page_id: uuid.UUID) -> None:
+    page, _, _, registry = _home_page_path_row(db, site_id, page_id)
+    old_path = registry.path
+    registry.path = "/"
+    registry.revision += 1
+    registry.updated_at = _now()
+    _upsert_redirect(db, site_id, old_path, "/", "page", page.id)
+
+
+def _restore_page_channel_path(db: Session, site_id: uuid.UUID, page_id: uuid.UUID) -> None:
+    page, revision, channel, registry = _home_page_path_row(db, site_id, page_id)
+    new_path = f"{channel.path}/{revision.slug}"
+    registry.path = new_path
+    registry.revision += 1
+    registry.updated_at = _now()
+    _upsert_redirect(db, site_id, "/", new_path, "page", page.id)
 
 
 def _rebuild_channel_paths(
@@ -824,18 +912,29 @@ def _set_content_path(
         )
     )
     if row is None:
+        new_path = f"{channel.path}/{slug}"
+        _clear_redirect_for_path(db, site_id, new_path)
         row = ContentPath(
             site_id=site_id,
             resource_type=resource_type,
             resource_id=resource_id,
             slug=slug,
-            path=f"{channel.path}/{slug}",
+            path=new_path,
             revision=1,
         )
         db.add(row)
     else:
         old_path = row.path
-        new_path = f"{channel.path}/{slug}"
+        home_page_id = (
+            db.scalar(select(Site.home_page_id).where(Site.id == site_id))
+            if resource_type == "page"
+            else None
+        )
+        new_path = (
+            "/"
+            if resource_type == "page" and home_page_id == resource_id
+            else f"{channel.path}/{slug}"
+        )
         row.slug = slug
         row.path = new_path
         row.revision += 1

@@ -1879,6 +1879,10 @@
             "maxLength": 255,
             "type": "string"
           },
+          "home_page_id": {
+            "$ref": "#/components/schemas/Id",
+            "nullable": true
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -1926,6 +1930,10 @@
           "domain": {
             "maxLength": 255,
             "type": "string"
+          },
+          "home_page_id": {
+            "$ref": "#/components/schemas/Id",
+            "nullable": true
           },
           "locale": {
             "maxLength": 20,
@@ -5169,12 +5177,12 @@
         "operationId": "listPublicArticles",
         "parameters": [
           {
-            "description": "频道 slug。",
+            "description": "频道 path；用于区分不同父频道下的同名 slug。",
             "in": "query",
             "name": "channel",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Slug"
+              "$ref": "#/components/schemas/Path"
             }
           },
           {
@@ -5288,6 +5296,37 @@
         ],
         "x-required-permission": "public",
         "x-trace-id": "API-051"
+      }
+    },
+    "/public/v1/home": {
+      "get": {
+        "description": "返回当前 active 发布快照中 path 为根路径 `/` 的页面。",
+        "operationId": "getPublicHomePage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicPage"
+                }
+              }
+            },
+            "description": "公开首页。"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "获取公开首页",
+        "tags": [
+          "public"
+        ],
+        "x-required-permission": "public",
+        "x-trace-id": "API-063"
       }
     },
     "/public/v1/pages/{slug}": {
@@ -5500,6 +5539,6 @@
   "x-lock": {
     "generator": "scripts/generate_openapi_lock.py",
     "source": "contracts/openapi.yaml",
-    "source_sha256": "bbba6d49b6de0ff57af7803c0fa4e90f6676fc781b0d26de9d693c4158a4bc3b"
+    "source_sha256": "d1d976e259a14679158fe5f0a6e83e816c6228dfe761a088a7c997b2b6e9f62b"
   }
 }

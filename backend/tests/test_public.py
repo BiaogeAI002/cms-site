@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -13,12 +14,22 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.public import reset_preview_rate_limits
+from app.cms.content.service import _upsert_redirect
 from app.cms.publishing import worker
 from app.config import Settings, get_settings
+from app.models import PublishSlot, Redirect, Release, ReleaseItem
+from app.schemas import RedirectView
 from tests.conftest import SeedData
+
+
+@pytest.fixture(autouse=True)
+def _reset_public_state() -> None:
+    reset_preview_rate_limits()
 
 
 def _png() -> bytes:
@@ -101,6 +112,13 @@ def _create_published_content(
             },
         },
     ).json()
+    assert (
+        admin.patch(
+            "/api/v1/site",
+            json={"home_page_id": page["id"], "revision": 1},
+        ).status_code
+        == 200
+    )
     article = author.post(
         "/api/v1/articles",
         json={
@@ -176,6 +194,9 @@ def test_public_reads_only_active_release_and_sets_security_headers(
     assert page.status_code == 200
     assert page.headers["cache-control"] == "no-store"
     assert page.json()["seo"]["title"] == "公开页面 SEO"
+    home = client.get("/public/v1/home")
+    assert home.status_code == 200
+    assert home.json()["path"] == "/"
     draft_response = client.get("/public/v1/pages/draft-page")
     assert draft_response.status_code == 404
     assert draft_response.headers["cache-control"] == "no-store"
@@ -186,15 +207,15 @@ def test_public_reads_only_active_release_and_sets_security_headers(
     assert article.json()["cover_url"].startswith("http://testserver/media/")
     assert article.json()["tags"][0]["slug"] == "release"
 
-    listing = client.get("/public/v1/articles?channel=news&tag=release&q=公开")
+    listing = client.get("/public/v1/articles?channel=%2Fnews&tag=release&q=公开")
     assert listing.status_code == 200
     assert [item["slug"] for item in listing.json()["items"]] == ["public-article"]
 
     sitemap = client.get("/public/v1/sitemap")
     assert sitemap.status_code == 200
-    assert {entry["loc"].rsplit("/", 1)[-1] for entry in sitemap.json()["entries"]} == {
-        "public-page",
-        "public-article",
+    assert {entry["loc"] for entry in sitemap.json()["entries"]} == {
+        sitemap.json()["site_url"] + "/",
+        sitemap.json()["site_url"] + "/news/public-article",
     }
     article_entry = next(
         entry for entry in sitemap.json()["entries"] if entry["loc"].endswith("/public-article")
@@ -206,7 +227,15 @@ def test_public_reads_only_active_release_and_sets_security_headers(
     assert robots.status_code == 200
     assert "Sitemap: https://" in robots.text
     assert "Disallow: /preview/" in robots.text
-    assert client.get("/public/v1/redirects").json() == {"items": []}
+    assert client.get("/public/v1/redirects").json() == {
+        "items": [
+            {
+                "from_path": "/news/public-page",
+                "to_path": "/",
+                "status_code": 301,
+            }
+        ]
+    }
 
     release_root = tmp_path / "releases"
     content_bundle = json.loads(
@@ -215,9 +244,17 @@ def test_public_reads_only_active_release_and_sets_security_headers(
     assert content_bundle["release_id"] == content["release"]["id"]
     assert content_bundle["channels"][0]["slug"] == "news"
     assert len(content_bundle["items"]) == 2
+    home_items = [
+        item for item in content_bundle["items"] if item["resource_id"] == content["page"]["id"]
+    ]
+    assert home_items and home_items[0]["path"] == "/"
     sitemap_xml = (release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
     assert "<changefreq>weekly</changefreq>" in sitemap_xml
     assert "<priority>0.7</priority>" in sitemap_xml
+    shutil.copyfile(
+        release_root / "current" / "content.json",
+        tmp_path / "pr25-content.json",
+    )
 
     editor = authenticated("editor")
     assert editor.post(f"/api/v1/pages/{content['page']['id']}/unpublish").status_code == 200
@@ -227,6 +264,7 @@ def test_public_reads_only_active_release_and_sets_security_headers(
         assert removal is not None
     with session_factory() as db:
         assert worker.process_claimed_release(db, removal, worker_settings) is True
+    reset_preview_rate_limits()
     assert client.get("/public/v1/pages/public-page").status_code == 404
     updated_sitemap = client.get("/public/v1/sitemap").json()
     assert all(not entry["loc"].endswith("/public-page") for entry in updated_sitemap["entries"])
@@ -239,6 +277,7 @@ def test_path_change_is_frozen_as_301_in_next_release(
     settings: Settings,
     tmp_path: Path,
 ) -> None:
+    reset_preview_rate_limits()
     editor = authenticated("editor")
     author = authenticated("author")
     reviewer = authenticated("reviewer")
@@ -295,6 +334,27 @@ def test_path_change_is_frozen_as_301_in_next_release(
     )
     assert artifact_redirects == redirects.json()["items"]
 
+    reused = author.post(
+        "/api/v1/pages",
+        json={
+            "channel_id": channel["id"],
+            "title": "复用旧路径",
+            "slug": "old-path",
+        },
+    ).json()
+    assert author.post(f"/api/v1/pages/{reused['id']}/submit-review").status_code == 200
+    assert reviewer.post(f"/api/v1/pages/{reused['id']}/approve").status_code == 200
+    _publish_current(
+        admin,
+        session_factory,
+        settings,
+        tmp_path,
+        key="m4-redirect-reused",
+    )
+    reset_preview_rate_limits()
+    assert client.get("/public/v1/redirects").json() == {"items": []}
+    assert client.get("/public/v1/pages/old-path").status_code == 200
+
 
 def test_preview_route_headers_binding_rate_limit_and_no_token_logging(
     authenticated: Callable[[str], TestClient],
@@ -323,7 +383,13 @@ def test_preview_route_headers_binding_rate_limit_and_no_token_logging(
     assert token not in preview["url"]
 
     app.dependency_overrides[get_settings] = lambda: settings.model_copy(
-        update={"preview_rate_limit": 1, "preview_rate_window_seconds": 60}
+        update={
+            "preview_rate_limit": 1,
+            "preview_rate_window_seconds": 60,
+            "public_rate_limit": 1,
+            "public_rate_window_seconds": 60,
+            "trust_proxy_headers": True,
+        }
     )
     response = client.get(
         f"/preview/page/{page['id']}",
@@ -348,3 +414,185 @@ def test_preview_route_headers_binding_rate_limit_and_no_token_logging(
         headers={"X-Preview-Token": token},
     )
     assert wrong_resource.status_code == 401
+
+    reset_preview_rate_limits()
+    assert client.get("/public/v1/site").status_code == 404
+    limited_public = client.get("/public/v1/channels")
+    assert limited_public.status_code == 429
+
+    reset_preview_rate_limits()
+    assert (
+        client.get(
+            "/public/v1/site",
+            headers={"X-Forwarded-For": "203.0.113.1"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            "/public/v1/site",
+            headers={"X-Forwarded-For": "203.0.113.2"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            "/public/v1/site",
+            headers={"X-Forwarded-For": "203.0.113.1"},
+        ).status_code
+        == 429
+    )
+
+
+def test_public_reads_fall_back_to_previous_active_release_during_stage(
+    authenticated: Callable[[str], TestClient],
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    _create_published_content(
+        authenticated("editor"),
+        authenticated("author"),
+        authenticated("reviewer"),
+        authenticated("admin"),
+        session_factory,
+        settings,
+        tmp_path,
+    )
+    reset_preview_rate_limits()
+    assert client.get("/public/v1/home").status_code == 200
+
+    candidate = (
+        authenticated("admin")
+        .post(
+            "/api/v1/publishing/releases",
+            headers={"Idempotency-Key": "m4-stage-window"},
+            json={"note": "stage window"},
+        )
+        .json()
+    )
+    with session_factory() as db:
+        release = db.get(Release, (settings.site_id, uuid.UUID(candidate["id"])))
+        slot = db.scalar(
+            select(PublishSlot).where(
+                PublishSlot.site_id == settings.site_id,
+                PublishSlot.slot_key == "default",
+            )
+        )
+        assert release is not None and slot is not None
+        release.status = "running"
+        release.activation_state = "pending"
+        slot.current_release_id = release.id
+        db.commit()
+    reset_preview_rate_limits()
+    during_stage = client.get("/public/v1/home")
+    assert during_stage.status_code == 200
+    assert during_stage.json()["path"] == "/"
+    assert during_stage.json()["title"] == "公开页面"
+
+
+def test_sitemap_excludes_noindex_and_old_snapshot_cover_is_compatible(
+    authenticated: Callable[[str], TestClient],
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    editor = authenticated("editor")
+    author = authenticated("author")
+    reviewer = authenticated("reviewer")
+    admin = authenticated("admin")
+    channel = editor.post(
+        "/api/v1/channels",
+        json={"name": "隐藏", "slug": "hidden"},
+    ).json()
+    hidden = author.post(
+        "/api/v1/pages",
+        json={
+            "channel_id": channel["id"],
+            "title": "隐藏页",
+            "slug": "hidden-page",
+            "seo": {"noindex": True},
+        },
+    ).json()
+    article = author.post(
+        "/api/v1/articles",
+        json={
+            "channel_id": channel["id"],
+            "title": "旧快照文章",
+            "slug": "legacy-cover",
+            "summary": "旧快照",
+            "body_html": "<p>正文</p>",
+        },
+    ).json()
+    for collection, item in (("pages", hidden), ("articles", article)):
+        assert author.post(f"/api/v1/{collection}/{item['id']}/submit-review").status_code == 200
+        assert reviewer.post(f"/api/v1/{collection}/{item['id']}/approve").status_code == 200
+    _publish_current(admin, session_factory, settings, tmp_path, key="m4-noindex")
+
+    with session_factory() as db:
+        item = db.scalar(
+            select(ReleaseItem).where(
+                ReleaseItem.site_id == settings.site_id,
+                ReleaseItem.resource_id == uuid.UUID(article["id"]),
+            )
+        )
+        assert item is not None
+        snapshot = dict(item.snapshot)
+        snapshot.pop("cover_url", None)
+        item.snapshot = snapshot
+        release = db.get(Release, (settings.site_id, item.release_id))
+        assert release is not None
+        manifest = dict(release.snapshot_manifest)
+        legacy_site = dict(manifest["site"])
+        legacy_site["channels"] = []
+        manifest["site"] = legacy_site
+        release.snapshot_manifest = manifest
+        db.commit()
+    reset_preview_rate_limits()
+    sitemap = client.get("/public/v1/sitemap")
+    assert all(not entry["loc"].endswith("/hidden-page") for entry in sitemap.json()["entries"])
+    assert client.get("/public/v1/pages/hidden-page").status_code == 200
+    legacy = client.get("/public/v1/articles/legacy-cover")
+    assert legacy.status_code == 200
+    assert legacy.json()["cover_url"] is None
+    derived_channels = client.get("/public/v1/channels")
+    assert derived_channels.status_code == 200
+    assert derived_channels.json()[0]["path"] == "/hidden"
+    legacy_listing = client.get("/public/v1/articles?channel=%2Fhidden")
+    assert [item["slug"] for item in legacy_listing.json()["items"]] == ["legacy-cover"]
+
+
+def test_redirect_validation_and_reverse_rename_remove_cycle(
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+) -> None:
+    with pytest.raises(ValidationError):
+        RedirectView.model_validate({"from_path": "//evil", "to_path": "/safe", "status_code": 301})
+    with pytest.raises(ValidationError):
+        RedirectView.model_validate(
+            {"from_path": "/a/../b", "to_path": "/safe", "status_code": 301}
+        )
+
+    resource_id = uuid.uuid4()
+    with session_factory() as db:
+        _upsert_redirect(
+            db,
+            seeded.site_id,
+            "/alpha",
+            "/beta",
+            "page",
+            resource_id,
+        )
+        _upsert_redirect(
+            db,
+            seeded.site_id,
+            "/beta",
+            "/alpha",
+            "page",
+            resource_id,
+        )
+        db.commit()
+        rows = db.scalars(select(Redirect).where(Redirect.site_id == seeded.site_id)).all()
+    assert [(row.from_path, row.to_path) for row in rows] == [("/beta", "/alpha")]
