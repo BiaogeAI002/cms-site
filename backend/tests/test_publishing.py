@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import uuid
 from collections.abc import Callable
@@ -656,6 +657,136 @@ def test_simple_renderer_covers_all_builtin_block_types() -> None:
     assert "Disallow: /preview/" in by_type["robots"].content.decode("utf-8")
     assert by_type["redirects"].content == b"[]"
     assert '"release_id": "release-1"' in by_type["manifest"].content.decode("utf-8")
+
+
+def test_static_renderer_sanitizes_tampered_article_snapshots() -> None:
+    artifacts = SimpleTemplateRenderer().render(
+        release_id="release-xss",
+        site={"domain": "cms.example.test"},
+        items=[
+            {
+                "resource_type": "article",
+                "resource_id": str(uuid.uuid4()),
+                "revision_id": str(uuid.uuid4()),
+                "path": "/news/xss",
+                "snapshot": {
+                    "resource_type": "article",
+                    "resource_id": str(uuid.uuid4()),
+                    "revision_id": str(uuid.uuid4()),
+                    "revision_number": 1,
+                    "channel_id": str(uuid.uuid4()),
+                    "title": "XSS",
+                    "slug": "xss",
+                    "path": "/news/xss",
+                    "summary": "safe",
+                    "body_html": (
+                        "<p>safe</p><script>alert(1)</script>"
+                        '<img src="https://cms.example.test/a.png" onerror="alert(2)">'
+                    ),
+                    "cover_url": None,
+                    "author_name": "Author",
+                    "seo": {"noindex": False},
+                    "tags": [
+                        {
+                            "id": str(uuid.uuid4()),
+                            "name": "Tag",
+                            "slug": "tag",
+                        }
+                    ],
+                    "published_at": "2026-12-02T00:00:00+00:00",
+                    "updated_at": "2026-12-02T00:00:00+00:00",
+                },
+            }
+        ],
+    )
+    by_type = {artifact.artifact_type: artifact for artifact in artifacts}
+    static_html = by_type["html"].content.decode("utf-8")
+    page_data = json.loads(by_type["page-data"].content)
+    content = json.loads(by_type["content"].content)
+    assert "<p>safe</p>" in static_html
+    assert "<script" not in static_html
+    assert "onerror" not in static_html
+    assert "<script" not in page_data["article"]["bodyHtml"]
+    assert "onerror" not in page_data["article"]["bodyHtml"]
+    assert "<script" not in content["items"][0]["body_html"]
+    assert "onerror" not in content["items"][0]["body_html"]
+    assert "id" not in content["items"][0]["tags"][0]
+
+
+def test_static_renderer_registers_page_data_with_list_and_channel_data() -> None:
+    channel_id = str(uuid.uuid4())
+    artifacts = SimpleTemplateRenderer().render(
+        release_id="release-page-data",
+        site={
+            "domain": "cms.example.test",
+            "channels": [
+                {
+                    "id": channel_id,
+                    "name": "News",
+                    "slug": "news",
+                    "path": "/news",
+                    "description": "Updates",
+                    "children": [],
+                }
+            ],
+        },
+        items=[
+            {
+                "resource_type": "page",
+                "resource_id": str(uuid.uuid4()),
+                "revision_id": str(uuid.uuid4()),
+                "path": "/",
+                "snapshot": {
+                    "resource_type": "page",
+                    "title": "Home",
+                    "slug": "home",
+                    "path": "/",
+                    "blocks": [
+                        {
+                            "id": "latest",
+                            "type": "list",
+                            "schema_version": "1.0",
+                            "config": {"title": "Latest", "empty_text": "None"},
+                            "slots": {},
+                        }
+                    ],
+                    "seo": {"noindex": False},
+                    "published_at": "2026-12-02T00:00:00+00:00",
+                    "updated_at": "2026-12-02T00:00:00+00:00",
+                },
+            },
+            {
+                "resource_type": "article",
+                "resource_id": str(uuid.uuid4()),
+                "revision_id": str(uuid.uuid4()),
+                "path": "/news/latest",
+                "snapshot": {
+                    "resource_type": "article",
+                    "title": "Latest",
+                    "slug": "latest",
+                    "path": "/news/latest",
+                    "channel_id": channel_id,
+                    "summary": "Summary",
+                    "body_html": "<p>Body</p>",
+                    "cover_url": None,
+                    "author_name": "Author",
+                    "seo": {"noindex": False},
+                    "tags": [],
+                    "published_at": "2026-12-02T00:00:00+00:00",
+                    "updated_at": "2026-12-02T00:00:00+00:00",
+                },
+            },
+        ],
+    )
+    by_path = {artifact.url_path: artifact for artifact in artifacts}
+    home_data = json.loads(by_path["page-data.json"].content)
+    channel_data = json.loads(by_path["news/page-data.json"].content)
+    assert home_data["data"]["latest"]["items"] == [
+        {"title": "Latest", "description": "Summary", "href": "/news/latest"}
+    ]
+    assert channel_data["kind"] == "channel"
+    assert channel_data["channel"]["path"] == "/news"
+    assert channel_data["articles"][0]["path"] == "/news/latest"
 
 
 class _FailingRenderer:

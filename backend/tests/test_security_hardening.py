@@ -51,6 +51,34 @@ def test_production_disables_docs_and_rejects_default_database_credentials() -> 
         assert client.get("/docs").status_code == 404
 
 
+@pytest.mark.parametrize(
+    "database_url",
+    [
+        "mysql+pymysql://cms:%63ms@127.0.0.1:3306/cms",
+        "mysql+pymysql://CMS:cMs@127.0.0.1:3306/cms",
+        "mysql+pymysql://%63ms:%63MS@127.0.0.1:3306/cms",
+    ],
+)
+def test_production_rejects_encoded_or_case_variant_default_credentials(
+    database_url: str,
+) -> None:
+    with pytest.raises(ValidationError):
+        _production_settings(database_url)
+
+
+@pytest.mark.parametrize(
+    "database_url",
+    [
+        "mysql+pymysql://cms_app:strong-password@db.internal/cms",
+        "mysql+pymysql://cms_user:cms@db.internal/cms",
+        "mysql+pymysql://app_user:p%40ss%3Aword@db.internal/cms",
+    ],
+)
+def test_production_allows_non_default_database_credentials(database_url: str) -> None:
+    settings = _production_settings(database_url)
+    assert settings.database_url == database_url
+
+
 def test_upload_publish_and_preview_creation_share_action_limits(
     authenticated: Callable[[str], TestClient],
     app: FastAPI,
@@ -95,6 +123,7 @@ def test_upload_publish_and_preview_creation_share_action_limits(
         json={"note": "second"},
     )
     assert second_release.status_code == 429
+    assert editor.post(f"/api/v1/pages/{page['id']}/unpublish").status_code == 429
 
 
 def test_supply_chain_gate_and_audit_grants_are_least_privilege() -> None:
@@ -106,5 +135,7 @@ def test_supply_chain_gate_and_audit_grants_are_least_privilege() -> None:
     assert "pip-audit -r requirements.lock" in workflow
 
     grants = (root / "scripts" / "audit_grants.sql").read_text(encoding="utf-8")
+    assert "表级 REVOKE" in grants
+    assert "SHOW GRANTS" in grants
     assert "GRANT SELECT, INSERT ON cms.audit_logs TO 'cms_app'@'%';" in grants
     assert "REVOKE IF EXISTS UPDATE, DELETE ON cms.audit_logs FROM 'cms_app'@'%';" in grants

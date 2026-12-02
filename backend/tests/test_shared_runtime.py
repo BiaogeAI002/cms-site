@@ -115,6 +115,39 @@ def test_public_cache_is_visible_across_sessions_and_expires(
     assert count == 0
 
 
+def test_long_public_cache_keys_are_hashed_without_collision(
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+) -> None:
+    now = datetime(2026, 12, 2, 8, 0, tzinfo=UTC)
+    prefix = "search:" + "x" * 300
+    first_key = prefix + ":first"
+    second_key = prefix + ":second"
+    with session_factory() as db:
+        write_public_cache(
+            db,
+            seeded.site_id,
+            first_key,
+            {"value": 1},
+            ttl_seconds=60,
+            now=now,
+        )
+        write_public_cache(
+            db,
+            seeded.site_id,
+            second_key,
+            {"value": 2},
+            ttl_seconds=60,
+            now=now,
+        )
+    with session_factory() as db:
+        assert read_public_cache(db, first_key, now=now) == {"value": 1}
+        assert read_public_cache(db, second_key, now=now) == {"value": 2}
+        stored_keys = db.scalars(select(SharedPublicCache.cache_key)).all()
+    assert len(stored_keys) == 2
+    assert all(len(key) == 64 for key in stored_keys)
+
+
 def test_clear_shared_runtime_removes_limits_and_cache(
     session_factory: sessionmaker[Session],
     seeded: SeedData,

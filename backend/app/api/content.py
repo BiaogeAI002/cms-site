@@ -54,20 +54,30 @@ def _request_id(request: Request) -> str:
     return str(getattr(request.state, "request_id", ""))
 
 
+def _consume_action_limit(
+    db: Session,
+    settings: Settings,
+    request: Request,
+    actor: Actor,
+    scope: str,
+) -> None:
+    consume_rate_limit(
+        db,
+        settings.site_id,
+        scope,
+        f"{actor.membership_id}:{client_ip(settings, request)}",
+        limit=settings.action_rate_limit,
+        window_seconds=settings.action_rate_window_seconds,
+    )
+
+
 def _consume_preview_create_limit(
     db: Session,
     settings: Settings,
     request: Request,
     actor: Actor,
 ) -> None:
-    consume_rate_limit(
-        db,
-        settings.site_id,
-        "preview-create",
-        f"{actor.membership_id}:{client_ip(settings, request)}",
-        limit=settings.action_rate_limit,
-        window_seconds=settings.action_rate_window_seconds,
-    )
+    _consume_action_limit(db, settings, request, actor, "preview-create")
 
 
 @router.get(
@@ -371,12 +381,15 @@ def create_page_preview(
 def unpublish_page(
     page_id: uuid.UUID,
     db: Db,
+    settings: Config,
     request: Request,
     payload: WorkflowActionRequest | None = None,
 ) -> PageDetail:
+    actor: Actor = request.state.actor
+    _consume_action_limit(db, settings, request, actor, "publish")
     return publishing_service.unpublish_page(
         db,
-        request.state.actor,
+        actor,
         page_id,
         payload.comment if payload else None,
         _request_id(request),
@@ -575,12 +588,15 @@ def create_article_preview(
 def unpublish_article(
     article_id: uuid.UUID,
     db: Db,
+    settings: Config,
     request: Request,
     payload: WorkflowActionRequest | None = None,
 ) -> ArticleDetail:
+    actor: Actor = request.state.actor
+    _consume_action_limit(db, settings, request, actor, "publish")
     return publishing_service.unpublish_article(
         db,
-        request.state.actor,
+        actor,
         article_id,
         payload.comment if payload else None,
         _request_id(request),

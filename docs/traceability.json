@@ -2241,7 +2241,8 @@
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update",
         "backend/tests/test_content.py::test_image_src_filter_uses_parsed_attributes",
         "backend/tests/test_content.py::test_richtext_whitelist_payload_matrix",
-        "backend/tests/test_public.py::test_public_article_sanitizes_tampered_snapshot_html"
+        "backend/tests/test_public.py::test_public_article_sanitizes_tampered_snapshot_html",
+        "backend/tests/test_publishing.py::test_static_renderer_sanitizes_tampered_article_snapshots"
       ]
     },
     {
@@ -2453,7 +2454,8 @@
       "tests": [
         "backend/tests/test_public.py::test_public_reads_only_active_release_and_sets_security_headers",
         "backend/tests/test_public.py::test_sitemap_excludes_noindex_and_old_snapshot_cover_is_compatible",
-        "backend/tests/test_release_export.py::test_active_release_snapshot_export_matches_published_artifact"
+        "backend/tests/test_release_export.py::test_active_release_snapshot_export_matches_published_artifact",
+        "backend/tests/test_publishing.py::test_static_renderer_registers_page_data_with_list_and_channel_data"
       ]
     },
     {

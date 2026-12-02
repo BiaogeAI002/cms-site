@@ -7,6 +7,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from app.cms.content.service import sanitize_html
+
 
 @dataclass(frozen=True)
 class RenderArtifact:
@@ -37,17 +39,55 @@ def _page_data_url_path(path: str) -> str:
 
 def _public_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     internal_fields = {"resource_id", "revision_id", "revision_number", "cover_media_id"}
-    return {key: value for key, value in snapshot.items() if key not in internal_fields}
+    public = {key: value for key, value in snapshot.items() if key not in internal_fields}
+    if public.get("resource_type") == "article":
+        public["body_html"] = sanitize_html(str(public.get("body_html", "")))
+        tags = public.get("tags")
+        if isinstance(tags, list):
+            public["tags"] = [
+                {key: value for key, value in tag.items() if key != "id"}
+                for tag in tags
+                if isinstance(tag, dict)
+            ]
+    return public
 
 
-def _page_data(snapshot: dict[str, Any]) -> dict[str, Any]:
+def _article_summary(snapshot: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "title": snapshot["title"],
+        "path": snapshot["path"],
+        "summary": snapshot.get("summary", ""),
+        "publishedAt": snapshot.get("published_at"),
+        "tags": snapshot.get("tags", []),
+    }
+
+
+def _page_data(
+    snapshot: dict[str, Any],
+    articles: list[dict[str, Any]],
+) -> dict[str, Any]:
     if snapshot["resource_type"] == "page":
+        data: dict[str, Any] = {}
+        for block in snapshot.get("blocks", []):
+            if isinstance(block, dict) and block.get("type") == "list":
+                block_id = block.get("id")
+                if isinstance(block_id, str):
+                    data[block_id] = {
+                        "items": [
+                            {
+                                "title": article["title"],
+                                "description": article.get("summary", ""),
+                                "href": article["path"],
+                            }
+                            for article in articles[:6]
+                        ]
+                    }
         return {
             "kind": "home" if snapshot["path"] == "/" else "page",
             "path": snapshot["path"],
             "title": snapshot["title"],
             "blocks": snapshot.get("blocks", []),
-            "data": {},
+            "data": data,
         }
     return {
         "kind": "article",
@@ -67,6 +107,46 @@ def _page_data(snapshot: dict[str, Any]) -> dict[str, Any]:
             "authorName": snapshot.get("author_name"),
         },
     }
+
+
+def _channel_pages(
+    site: dict[str, Any],
+    articles: list[dict[str, Any]],
+) -> list[RenderArtifact]:
+    artifacts: list[RenderArtifact] = []
+
+    def visit(channel: dict[str, Any]) -> None:
+        channel_id = channel.get("id")
+        channel_articles = [
+            article for article in articles if article.get("channel_id") == channel_id
+        ]
+        artifacts.append(
+            RenderArtifact(
+                url_path=_page_data_url_path(str(channel["path"])),
+                artifact_type="page-data",
+                content=json.dumps(
+                    {
+                        "kind": "channel",
+                        "path": channel["path"],
+                        "title": channel["name"],
+                        "blocks": [],
+                        "data": {},
+                        "channel": channel,
+                        "articles": [_article_summary(article) for article in channel_articles],
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode("utf-8"),
+            )
+        )
+        for child in channel.get("children", []):
+            if isinstance(child, dict):
+                visit(child)
+
+    for channel in site.get("channels", []):
+        if isinstance(channel, dict):
+            visit(channel)
+    return artifacts
 
 
 def _text(value: Any) -> str:
@@ -203,8 +283,12 @@ class SimpleTemplateRenderer:
         base_url = f"https://{domain}"
         sitemap_entries: list[str] = []
         sitemap_data: list[dict[str, Any]] = []
+        public_snapshots = [_public_snapshot(item["snapshot"]) for item in items]
+        articles = [
+            snapshot for snapshot in public_snapshots if snapshot.get("resource_type") == "article"
+        ]
         for item in items:
-            snapshot = item["snapshot"]
+            snapshot = _public_snapshot(item["snapshot"])
             path = snapshot["path"]
             resource_type = snapshot["resource_type"]
             body = (
@@ -238,7 +322,7 @@ class SimpleTemplateRenderer:
                     url_path=_page_data_url_path(path),
                     artifact_type="page-data",
                     content=json.dumps(
-                        _page_data(snapshot),
+                        _page_data(snapshot, articles),
                         ensure_ascii=False,
                         separators=(",", ":"),
                     ).encode("utf-8"),
@@ -263,6 +347,8 @@ class SimpleTemplateRenderer:
                     "priority": priority,
                 }
             )
+
+        artifacts.extend(_channel_pages(site, articles))
 
         sitemap = (
             '<?xml version="1.0" encoding="UTF-8"?>'
@@ -299,7 +385,7 @@ class SimpleTemplateRenderer:
             "release_id": release_id,
             "site": site,
             "channels": site.get("channels", []),
-            "items": [_public_snapshot(item["snapshot"]) for item in items],
+            "items": public_snapshots,
             "redirects": redirects,
             "sitemap": {
                 "site_url": base_url,
@@ -322,6 +408,8 @@ class SimpleTemplateRenderer:
             "items": [
                 {
                     "resource_type": item["resource_type"],
+                    "resource_id": item["resource_id"],
+                    "revision_id": item["revision_id"],
                     "path": item["path"],
                 }
                 for item in items

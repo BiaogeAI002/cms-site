@@ -63,6 +63,7 @@ class ErrorCode(StrEnum):
     UNSUPPORTED_MEDIA_TYPE = "UNSUPPORTED_MEDIA_TYPE"
     PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
     RATE_LIMITED = "RATE_LIMITED"
+    SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
@@ -92,6 +93,7 @@ _DEFAULT_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.UNSUPPORTED_MEDIA_TYPE: "不支持的文件类型",
     ErrorCode.PAYLOAD_TOO_LARGE: "请求体超过大小限制",
     ErrorCode.RATE_LIMITED: "请求过于频繁，请稍后再试",
+    ErrorCode.SERVICE_UNAVAILABLE: "服务暂时不可用，请稍后再试",
     ErrorCode.INTERNAL_ERROR: "服务器内部错误",
 }
 

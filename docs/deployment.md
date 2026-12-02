@@ -448,7 +448,9 @@ CMS_SITE_SNAPSHOT=/srv/cms/deploy/content.json pnpm --filter @cms/site build:rel
 | `CMS_PREVIEW_TOKEN_TTL_SECONDS` | `1800` | 预览令牌有效期（30 分钟） | 已实现 |
 | `CMS_ACTION_RATE_LIMIT` | `30` | 上传、发布、预览创建的单主体/窗口操作上限 | 已实现 |
 | `CMS_ACTION_RATE_WINDOW_SECONDS` | `60` | 上传、发布、预览创建共享限流窗口 | 已实现 |
+| `CMS_PUBLIC_AUDIT_SAMPLE_PERCENT` | `10` | 公开读取访问审计采样比例；0 关闭、100 全量 | 已实现 |
 | `CMS_AUDIT_RETENTION_DAYS` | `180` | 审计清理保留天数；配置下限为 180 | 已实现 |
+| `CMS_AUDIT_CLEANUP_DATABASE_URL` | 空 | 可选独立清理账号连接串；为空时使用应用连接 | 生产建议独立账号 |
 | `CMS_UPLOAD_MAX_BYTES` | `10485760` | 单文件上传上限（10 MiB）；multipart 请求体上限为该项 + `CMS_MULTIPART_OVERHEAD_BYTES`（默认 11 MiB） | 已实现 |
 | `CMS_JSON_MAX_BYTES` | `1048576` | 非 multipart 的 `/api/v1` JSON 请求体上限（1 MiB），由 `RequestBodyLimitMiddleware` 在解析前执行 | 已实现 |
 | `CMS_MULTIPART_OVERHEAD_BYTES` | `1048576` | multipart 头部/边界预留（1 MiB），与应用上传上限相加得到 11 MiB 请求体上限 | 已实现 |

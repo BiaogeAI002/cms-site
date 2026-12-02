@@ -7,11 +7,13 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.audit import purge_audit_logs
+from app.config import Settings, get_settings
 from app.models import AuditLog
 from tests.conftest import SeedData
 
@@ -35,9 +37,14 @@ def _audit_rows(
 def test_audit_context_covers_denial_public_read_and_preview(
     authenticated: Callable[[str], TestClient],
     client: TestClient,
+    app: FastAPI,
+    settings: Settings,
     session_factory: sessionmaker[Session],
     seeded: SeedData,
 ) -> None:
+    app.dependency_overrides[get_settings] = lambda: settings.model_copy(
+        update={"public_audit_sample_percent": 100}
+    )
     author = authenticated("author")
     editor = authenticated("editor")
     request_headers = {
@@ -128,8 +135,26 @@ def test_audit_retention_enforces_180_day_floor_and_removes_older_rows(
         db.commit()
         with pytest.raises(ValueError):
             purge_audit_logs(db, retention_days=179, now=now)
-        deleted = purge_audit_logs(db, retention_days=180, now=now)
+        deleted = purge_audit_logs(db, retention_days=180, now=now, batch_size=1)
     assert deleted == 1
     with session_factory() as db:
         remaining = db.scalars(select(AuditLog.action)).all()
     assert remaining == ["test.new"]
+
+
+def test_public_audit_sampling_can_disable_success_and_error_writes(
+    client: TestClient,
+    app: FastAPI,
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+) -> None:
+    app.dependency_overrides[get_settings] = lambda: settings.model_copy(
+        update={"public_audit_sample_percent": 0}
+    )
+    response = client.get(
+        "/public/v1/site",
+        headers={"X-Request-ID": "audit-sample-off"},
+    )
+    assert response.status_code == 404
+    assert _audit_rows(session_factory, seeded.site_id, "public.read") == []

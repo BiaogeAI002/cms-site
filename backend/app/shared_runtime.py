@@ -24,6 +24,10 @@ def _bucket_key(subject: str) -> str:
     return hashlib.sha256(subject.encode("utf-8")).hexdigest()
 
 
+def _cache_key(cache_key: str) -> str:
+    return hashlib.sha256(cache_key.encode("utf-8")).hexdigest()
+
+
 def _upsert_rate_limit(
     db: Session,
     *,
@@ -127,9 +131,10 @@ def read_public_cache(
     now: datetime | None = None,
 ) -> Any | None:
     current = _as_utc(now or datetime.now(UTC))
+    storage_key = _cache_key(cache_key)
     row = db.scalar(
         select(SharedPublicCache).where(
-            SharedPublicCache.cache_key == cache_key,
+            SharedPublicCache.cache_key == storage_key,
             SharedPublicCache.expires_at > current,
         )
     )
@@ -137,7 +142,7 @@ def read_public_cache(
         return row.payload
     expired = db.scalar(
         select(SharedPublicCache).where(
-            SharedPublicCache.cache_key == cache_key,
+            SharedPublicCache.cache_key == storage_key,
             SharedPublicCache.expires_at <= current,
         )
     )
@@ -157,10 +162,11 @@ def write_public_cache(
     now: datetime | None = None,
 ) -> None:
     current = _as_utc(now or datetime.now(UTC))
+    storage_key = _cache_key(cache_key)
     expires_at = current + timedelta(seconds=ttl_seconds)
     values = {
         "site_id": site_id,
-        "cache_key": cache_key,
+        "cache_key": storage_key,
         "payload": payload,
         "expires_at": expires_at,
         "updated_at": current,

@@ -685,7 +685,7 @@ class SharedPublicCache(Base):
     __tablename__ = "shared_public_cache"
 
     site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
-    cache_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     payload: Mapped[Any] = mapped_column(JSON, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

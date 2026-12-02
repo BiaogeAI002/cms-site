@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from collections.abc import Callable
@@ -10,6 +11,7 @@ from typing import Annotated, Literal, TypeVar, cast
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import PlainTextResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.audit import add_audit_event, client_ip, current_request_id
@@ -17,7 +19,7 @@ from app.cms.public import service
 from app.cms.publishing import service as publishing_service
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.errors import ApiError
+from app.errors import ApiError, ErrorCode
 from app.schemas import (
     PublicArticleList,
     PublicArticleView,
@@ -42,14 +44,18 @@ T = TypeVar("T")
 
 
 def _consume_public_limit(db: Session, settings: Settings, request: Request) -> None:
-    consume_rate_limit(
-        db,
-        settings.site_id,
-        "public",
-        client_ip(settings, request),
-        limit=settings.public_rate_limit,
-        window_seconds=settings.public_rate_window_seconds,
-    )
+    try:
+        consume_rate_limit(
+            db,
+            settings.site_id,
+            "public",
+            client_ip(settings, request),
+            limit=settings.public_rate_limit,
+            window_seconds=settings.public_rate_window_seconds,
+        )
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise ApiError(503, ErrorCode.SERVICE_UNAVAILABLE) from exc
 
 
 def _cached(
@@ -60,17 +66,24 @@ def _cached(
 ) -> T:
     active_release_id = service.active_release_token(db, settings.site_id)
     cache_key = f"{settings.site_id}:{active_release_id}:{key}"
-    cached = read_public_cache(db, cache_key)
+    try:
+        cached = read_public_cache(db, cache_key)
+    except SQLAlchemyError:
+        db.rollback()
+        cached = None
     if cached is not None:
         return cast(T, cached)
     value = loader()
-    write_public_cache(
-        db,
-        settings.site_id,
-        cache_key,
-        jsonable_encoder(value),
-        ttl_seconds=settings.public_cache_ttl_seconds,
-    )
+    try:
+        write_public_cache(
+            db,
+            settings.site_id,
+            cache_key,
+            jsonable_encoder(value),
+            ttl_seconds=settings.public_cache_ttl_seconds,
+        )
+    except SQLAlchemyError:
+        db.rollback()
     return value
 
 
@@ -81,14 +94,18 @@ def _public_headers(response: Response) -> None:
 
 
 def _consume_preview_limit(db: Session, settings: Settings, request: Request) -> None:
-    consume_rate_limit(
-        db,
-        settings.site_id,
-        "preview",
-        client_ip(settings, request),
-        limit=settings.preview_rate_limit,
-        window_seconds=settings.preview_rate_window_seconds,
-    )
+    try:
+        consume_rate_limit(
+            db,
+            settings.site_id,
+            "preview",
+            client_ip(settings, request),
+            limit=settings.preview_rate_limit,
+            window_seconds=settings.preview_rate_window_seconds,
+        )
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise ApiError(503, ErrorCode.SERVICE_UNAVAILABLE) from exc
 
 
 def _serve_public(
@@ -101,11 +118,31 @@ def _serve_public(
     cache_key: str,
     loader: Callable[[], T],
 ) -> T:
+    should_audit = _should_audit_public_request(settings)
     try:
         _consume_public_limit(db, settings, request)
         result = _cached(db, cache_key, settings, loader)
     except ApiError as exc:
         db.rollback()
+        if should_audit:
+            add_audit_event(
+                db,
+                site_id=settings.site_id,
+                actor_membership_id=None,
+                action="public.read",
+                resource_type=resource_type,
+                resource_id=resource_id,
+                request_id=current_request_id(),
+                diff={
+                    "path": request.url.path,
+                    "method": request.method,
+                    "status_code": exc.status_code,
+                    "reason": exc.code.value,
+                },
+            )
+            db.commit()
+        raise
+    if should_audit:
         add_audit_event(
             db,
             site_id=settings.site_id,
@@ -117,28 +154,27 @@ def _serve_public(
             diff={
                 "path": request.url.path,
                 "method": request.method,
-                "status_code": exc.status_code,
-                "reason": exc.code.value,
+                "status_code": 200,
             },
         )
         db.commit()
-        raise
-    add_audit_event(
-        db,
-        site_id=settings.site_id,
-        actor_membership_id=None,
-        action="public.read",
-        resource_type=resource_type,
-        resource_id=resource_id,
-        request_id=current_request_id(),
-        diff={
-            "path": request.url.path,
-            "method": request.method,
-            "status_code": 200,
-        },
-    )
-    db.commit()
     return result
+
+
+def _should_audit_public_request(settings: Settings) -> bool:
+    if settings.public_audit_sample_percent >= 100:
+        return True
+    if settings.public_audit_sample_percent <= 0:
+        return False
+    request_id = current_request_id()
+    sample = (
+        int.from_bytes(
+            hashlib.sha256(request_id.encode("utf-8")).digest()[:2],
+            "big",
+        )
+        % 100
+    )
+    return sample < settings.public_audit_sample_percent
 
 
 @router.get("/site", response_model=PublicSiteView)

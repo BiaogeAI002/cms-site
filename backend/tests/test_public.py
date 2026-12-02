@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.cms.content.service import _upsert_redirect
@@ -262,7 +263,10 @@ def test_public_reads_only_active_release_and_sets_security_headers(
     assert home_items and home_items[0]["path"] == "/"
     manifest = json.loads((release_root / "current" / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["release_id"] == content["release"]["id"]
-    assert all(set(item) == {"resource_type", "path"} for item in manifest["items"])
+    assert all(
+        set(item) == {"resource_type", "resource_id", "revision_id", "path"}
+        for item in manifest["items"]
+    )
     with session_factory() as db:
         artifact_types = set(
             db.scalars(
@@ -294,6 +298,49 @@ def test_public_reads_only_active_release_and_sets_security_headers(
     assert client.get("/public/v1/pages/public-page").status_code == 404
     updated_sitemap = client.get("/public/v1/sitemap").json()
     assert all(not entry["loc"].endswith("/public-page") for entry in updated_sitemap["entries"])
+
+
+def test_public_cache_database_failure_falls_back_to_active_release(
+    authenticated: Callable[[str], TestClient],
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _create_published_content(
+        authenticated("editor"),
+        authenticated("author"),
+        authenticated("reviewer"),
+        authenticated("admin"),
+        session_factory,
+        settings,
+        tmp_path,
+    )
+
+    def unavailable(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        raise SQLAlchemyError("cache unavailable")
+
+    monkeypatch.setattr("app.api.public.read_public_cache", unavailable)
+    monkeypatch.setattr("app.api.public.write_public_cache", unavailable)
+    response = client.get("/public/v1/site")
+    assert response.status_code == 200
+    assert response.json()["name"] == "CMS A"
+
+
+def test_public_rate_limit_database_failure_fails_closed(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unavailable(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        raise SQLAlchemyError("limit store unavailable")
+
+    monkeypatch.setattr("app.api.public.consume_rate_limit", unavailable)
+    response = client.get("/public/v1/site")
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
 
 
 def test_setting_published_page_as_home_refreshes_next_release_path(

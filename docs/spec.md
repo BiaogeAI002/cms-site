@@ -303,7 +303,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 - `rich_text` 的列表项在 M3 已输出为合法 `<ul><li>…</li></ul>` 结构。
 - 预览 HTTP 消费入口的 token 走 `X-Preview-Token` Header，响应带 no-store/no-referrer/CSP；限流、签发与访问审计均落共享数据库，日志不记录 token。
 - 公开读取与预览使用数据库共享限流和短时缓存；缓存 key 包含 active release，公共读取成功/失败均写访问审计。
-- `content.json` 和部署 `manifest.json` 已移除资源/修订/封面媒体内部 ID；每条内容路径同时登记 `page-data.json` artifact。`ReleaseView.error` 对外脱敏、Worker 逐站点凭据隔离、临时/过期产物清理与 Worker 降权继续按部署项跟踪。
+- `content.json` 已移除资源/修订/封面媒体 ID，并移除标签内部 ID；`channel_id` 保留为公开快照频道关联键，供 `page-data.json` hydration。部署 `manifest.json` 按 PR #33 校验器保留 `resource_id/revision_id`，不做破坏性最小化。每条内容路径与频道同时登记 `page-data.json` artifact，并包含列表/频道 hydration 数据。`ReleaseView.error` 对外脱敏、Worker 逐站点凭据隔离、临时/过期产物清理与 Worker 降权继续按部署项跟踪。
 
 ## 7. 工作流与状态机
 

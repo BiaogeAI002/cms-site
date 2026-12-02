@@ -55,7 +55,7 @@ def upgrade() -> None:
     op.create_table(
         "shared_public_cache",
         sa.Column("site_id", app.models.GUID(length=32), nullable=False),
-        sa.Column("cache_key", sa.String(length=255), nullable=False),
+        sa.Column("cache_key", sa.String(length=64), nullable=False),
         sa.Column("payload", sa.JSON(), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),

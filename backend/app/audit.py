@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from fastapi import Request
-from sqlalchemy import delete
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -131,12 +131,27 @@ def purge_audit_logs(
     *,
     retention_days: int,
     now: datetime | None = None,
+    batch_size: int = 1000,
 ) -> int:
     """删除超过保留窗口的审计；合规下限固定为 180 天。"""
     if retention_days < 180:
         raise ValueError("审计保留期不得少于 180 天")
+    if batch_size < 1:
+        raise ValueError("审计清理批次必须大于 0")
     current = now or datetime.now(UTC)
     cutoff = current - timedelta(days=retention_days)
-    result = db.execute(delete(AuditLog).where(AuditLog.occurred_at < cutoff))
-    db.commit()
-    return int(cast(CursorResult[Any], result).rowcount or 0)
+    deleted = 0
+    while True:
+        keys = db.execute(
+            select(AuditLog.site_id, AuditLog.id)
+            .where(AuditLog.occurred_at < cutoff)
+            .limit(batch_size)
+        ).all()
+        if not keys:
+            break
+        result = db.execute(delete(AuditLog).where(tuple_(AuditLog.site_id, AuditLog.id).in_(keys)))
+        db.commit()
+        deleted += int(cast(CursorResult[Any], result).rowcount or 0)
+        if len(keys) < batch_size:
+            break
+    return deleted
