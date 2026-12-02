@@ -38,9 +38,10 @@ CI 的结论只有两种：
 | 后端静态检查 | Ruff lint、Ruff format check、mypy strict |
 | 后端测试 | 受影响单元与集成测试；迁移、共享基础设施、契约或测试夹具变化时回退全量后端 |
 | 契约 | 源契约规范校验；`contracts/openapi.lock.json` 重新生成后逐字节一致；运行时不得出现契约外操作 |
-| 生成类型 | `packages/api-client` 生成后必须 `git diff --exit-code` 为零；前端尚未建立时明确标记为未启用，不能标记为通过 |
+| 生成类型 | `web/packages/api-client` 生成后必须 `git diff --exit-code` 为零 |
 | 追踪链 | F/WF/SM/CMP/API/AC 双向引用完整，无断链、孤儿、非法编号或契约错配 |
-| 前端静态检查 | Vitest 组件测试、ESLint、Vue typecheck、受影响应用构建 |
+| 前端 | pnpm frozen install、ESLint、Vue typecheck、Vitest 组件测试、覆盖率、应用构建和生成类型零漂移 |
+| 安全 | Gitleaks 全历史密钥扫描；pip-audit 使用 OSV 检查 Python 依赖，发现已知漏洞即阻断 |
 | 文档 | 文档链接、JSON 和追踪矩阵通过自动检查 |
 
 合并前必须具备所有 required check 的成功结论。PR 快速档失败时，后续 premerge 和主干检查没有意义。
@@ -81,7 +82,7 @@ CI 的结论只有两种：
 
 ## 3. Required check 与汇总规则
 
-工作流应为每类检查提供稳定名称，并由一个 `always()` 运行的汇总 job 读取各 job 结果。汇总 job 只有在所有必跑项均为 `success` 时才成功。
+工作流应为每类检查提供稳定名称，并由一个 `always()` 运行的汇总 job 读取各 job 结果。汇总 job `ci-gate` 只有在后端、契约、Web、Gitleaks 和依赖审计均为 `success` 时才成功。
 
 以下结果全部视为 `not_run` 并阻断：
 
@@ -113,7 +114,9 @@ CI 的结论只有两种：
 - branch coverage ≥ 90%；
 - 相对 PR merge-base 的变更行覆盖率 ≥ 90%。
 
-覆盖率报告按组件包单独生成。新增组件没有测试、测试文件为空或只渲染外壳而没有行为断言，不能算覆盖。
+`blocks` 与 `ui` 分别生成覆盖率报告并分别聚合。只要本次变更修改了对应包的 `src/`，该包就必须达到 90%；纯 CI、文档或后端 PR 仍生成真实覆盖率报告，但不把未受影响组件误报为已达标。新增组件没有测试、测试文件为空或只渲染外壳而没有行为断言，不能算覆盖。
+
+CI 通过 `vitest --coverage` 生成 `coverage-summary.json` 与 `coverage-final.json`，再由 `.github/scripts/check-web-coverage.mjs` 计算包级和 changed 覆盖率。报告缺失、无对应可执行语句或阈值不达标均阻断。
 
 ### 4.3 行为断言
 
@@ -209,7 +212,7 @@ pnpm -r test
 pnpm -r run build
 ```
 
-共享 UI、区块 schema、API client 或设计令牌变化时，必须回退到全部依赖应用，不能只检查直接改动文件。
+仓库实际工作目录为 `web/`，CI 在 `working-directory: web` 下依次执行 `pnpm lint`、`pnpm typecheck`、`pnpm test`、组件覆盖率检查、`pnpm build` 和 `pnpm check:api`。共享 UI、区块 schema、API client 或设计令牌变化时，必须回退到全部依赖应用，不能只检查直接改动文件。
 
 ### 8.2 组件测试
 
@@ -279,6 +282,8 @@ pnpm -r run build
 - [ ] 后端覆盖率配置具备独立 line/branch 80% 硬失败，不再只输出百分比。
 - [ ] MySQL 迁移 job 已在基线迁移上执行 `upgrade -> downgrade -> upgrade -> check`。
 - [ ] 组件覆盖率和 changed coverage 的执行器配置已明确；尚未进入 M2 时列为阻塞后续项，不标绿色。
+- [ ] `web` job 已执行 lint、typecheck、test、coverage、build 和 API 类型零漂移。
+- [ ] Gitleaks 与 Python 依赖审计已接入，并由 `ci-gate` 汇总阻断。
 - [ ] 视觉回归与 E2E 工作流位置已规划；首次启用时绑定固定证据产物。
 - [ ] PR 模板要求填写摘要、假设、未决项、执行命令、结果和 `not_run`。
 - [ ] 任何 skipped、neutral、cancelled 或缺失 required check 均不能形成绿色汇总。

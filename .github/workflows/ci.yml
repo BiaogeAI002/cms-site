@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -79,3 +80,134 @@ jobs:
 
       - name: Traceability chain with JUnit reconciliation
         run: python scripts/check_traceability.py
+
+  web:
+    name: web lint / typecheck / tests / build / API drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v4.4.0
+        with:
+          version: 10.29.2
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: 22.22.1
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit and component tests
+        run: pnpm test
+
+      - name: Component coverage
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main~1' }}
+        run: |
+          pnpm --package=vitest@4.1.12 \
+            --package=@vitest/coverage-v8@4.1.12 \
+            --package=jsdom@31.0.1 \
+            --package=@vue/test-utils@2.6.0 \
+            --package=@vitejs/plugin-vue@6.1.0 \
+            --package=vue@3.5.46 \
+            --package=vite@7.3.8 \
+            dlx vitest run \
+            --coverage \
+            --coverage.reporter=text \
+            --coverage.reporter=json \
+            --coverage.reporter=json-summary \
+            --coverage.reportsDirectory=coverage \
+            --coverage.include='packages/blocks/src/**' \
+            --coverage.include='packages/ui/src/**'
+          node ../.github/scripts/check-web-coverage.mjs
+
+      - name: Build admin and public site
+        run: pnpm build
+
+      - name: Generated API types are current
+        run: pnpm check:api
+
+  secret_scan:
+    name: security / gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Scan changed history for secrets
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7  # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependency_audit:
+    name: security / Python dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9  # v9.0.0
+
+      - name: Audit Python dependencies
+        run: >-
+          uvx --from pip-audit==2.9.0 pip-audit .
+          --strict
+          --vulnerability-service osv
+          --progress-spinner off
+
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs:
+      - quality
+      - contract
+      - web
+      - secret_scan
+      - dependency_audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every gate to succeed
+        env:
+          QUALITY: ${{ needs.quality.result }}
+          CONTRACT: ${{ needs.contract.result }}
+          WEB: ${{ needs.web.result }}
+          SECRET_SCAN: ${{ needs.secret_scan.result }}
+          DEPENDENCY_AUDIT: ${{ needs.dependency_audit.result }}
+        run: |
+          failed=0
+          for entry in \
+            "quality=$QUALITY" \
+            "contract=$CONTRACT" \
+            "web=$WEB" \
+            "secret_scan=$SECRET_SCAN" \
+            "dependency_audit=$DEPENDENCY_AUDIT"; do
+            name="${entry%%=*}"
+            result="${entry#*=}"
+            if [ "$result" != "success" ]; then
+              echo "::error title=Required gate not successful::${name} result is ${result}"
+              failed=1
+            fi
+          done
+          exit "$failed"
