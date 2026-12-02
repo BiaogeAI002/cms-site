@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -295,6 +296,119 @@ def test_release_worker_activates_once_and_switches_current_pointer(
         assert replayed_release is not None and replayed_release.status == "succeeded"
 
 
+def test_pointer_failure_stays_unknown_until_reconciled(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    editor = authenticated("editor")
+    page_id = _create_approved_page(
+        editor,
+        session_factory,
+        seeded,
+        slug="pointer-reconcile",
+    )
+    created = _create_release(editor, key="release-key-pointer-reconcile")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-a")
+        assert claim is not None
+
+    def fail_symlink(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        raise OSError("pointer unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "symlink", fail_symlink)
+        with session_factory() as db:
+            assert worker.process_claimed_release(db, claim, worker_settings) is False
+
+    with session_factory() as db:
+        release = db.get(Release, (seeded.site_id, uuid.UUID(str(created["id"]))))
+        slot = db.scalar(
+            select(PublishSlot).where(
+                PublishSlot.site_id == seeded.site_id,
+                PublishSlot.slot_key == "default",
+            )
+        )
+        assert release is not None
+        assert release.status == "running"
+        assert release.activation_state == "unknown"
+        assert slot is not None and slot.current_release_id == release.id
+        page = db.get(Page, (seeded.site_id, uuid.UUID(page_id)))
+        assert page is not None and page.status == "approved"
+
+    assert not (worker_settings.release_root / "current").exists()
+    with session_factory() as db:
+        assert worker.reconcile_unknown_activations(db, worker_settings) == 1
+
+    with session_factory() as db:
+        release = db.get(Release, (seeded.site_id, uuid.UUID(str(created["id"]))))
+        job = db.get(JobRun, (seeded.site_id, claim.job_id))
+        page = db.get(Page, (seeded.site_id, uuid.UUID(page_id)))
+        assert release is not None
+        assert release.status == "succeeded"
+        assert release.activation_state == "active"
+        assert job is not None and job.status == "succeeded"
+        assert page is not None and page.status == "published"
+    assert (worker_settings.release_root / "current").is_symlink()
+
+
+def test_active_commit_failure_reconciles_after_pointer_switch(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    editor = authenticated("editor")
+    page_id = _create_approved_page(
+        editor,
+        session_factory,
+        seeded,
+        slug="active-reconcile",
+    )
+    created = _create_release(editor, key="release-key-active-reconcile")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-a")
+        assert claim is not None
+
+    def fail_active_commit(
+        db: Session,
+        site_id: uuid.UUID,
+        release: Release,
+        finished: datetime,
+    ) -> None:
+        del db, site_id, release, finished
+        raise RuntimeError("active update failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "_publish_content", fail_active_commit)
+        with session_factory() as db:
+            assert worker.process_claimed_release(db, claim, worker_settings) is False
+
+    with session_factory() as db:
+        release = db.get(Release, (seeded.site_id, uuid.UUID(str(created["id"]))))
+        assert release is not None
+        assert release.status == "running"
+        assert release.activation_state == "unknown"
+    assert (worker_settings.release_root / "current").is_symlink()
+
+    with session_factory() as db:
+        assert worker.reconcile_unknown_activations(db, worker_settings) == 1
+    with session_factory() as db:
+        release = db.get(Release, (seeded.site_id, uuid.UUID(str(created["id"]))))
+        page = db.get(Page, (seeded.site_id, uuid.UUID(page_id)))
+        assert release is not None and release.status == "succeeded"
+        assert release.activation_state == "active"
+        assert page is not None and page.status == "published"
+
+
 def test_article_release_freezes_tags_body_and_renders_artifact(
     authenticated: Callable[[str], TestClient],
     session_factory: sessionmaker[Session],
@@ -441,6 +555,7 @@ def test_simple_renderer_covers_all_builtin_block_types() -> None:
     assert 'data-block="hero_banner"' in home
     assert '<a href="/start">Start</a>' in home
     assert 'data-block="rich_text"' in home
+    assert "<ul><li>List item</li></ul>" in home
     assert '<a href="/image-target">' in home
     assert 'data-block="list"' in home
     assert 'data-block="navigation"' in home
@@ -661,6 +776,7 @@ def test_page_preview_is_hashed_isolated_noindex_and_revoked_on_edit(
     session_factory: sessionmaker[Session],
     seeded: SeedData,
     settings: Settings,
+    tmp_path: Path,
 ) -> None:
     editor = authenticated("editor")
     channel = editor.post(
@@ -699,6 +815,18 @@ def test_page_preview_is_hashed_isolated_noindex_and_revoked_on_edit(
         html = publishing_service.resolve_preview_html(db, settings, token)
     assert b"<title>Preview: Preview page</title>" in html
     assert b'content="noindex,nofollow"' in html
+
+    _create_release(editor, key="release-key-preview-draft")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        release_claim = worker.claim_next_release_job(
+            db, worker_settings, worker_id="preview-worker"
+        )
+        assert release_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, release_claim, worker_settings) is True
+    sitemap = (worker_settings.release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
+    assert "page-preview-page" not in sitemap
 
     tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
     with session_factory() as db, pytest.raises(ApiError) as invalid:
@@ -887,6 +1015,67 @@ def test_unpublish_queues_release_with_frozen_item_manifest(
     assert "page-unpublish-keep" in sitemap
 
 
+def test_failed_unpublish_and_concurrent_manual_release_cannot_revive_offline_page(
+    authenticated: Callable[[str], TestClient],
+    session_factory: sessionmaker[Session],
+    seeded: SeedData,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    editor = authenticated("editor")
+    removed_page_id = _create_approved_page(editor, session_factory, seeded, slug="offline-remove")
+    kept_page_id = _create_approved_page(editor, session_factory, seeded, slug="offline-keep")
+    _create_release(editor, key="release-key-offline-first")
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-a")
+        assert claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, claim, worker_settings) is True
+
+    unpublish = editor.post(f"/api/v1/pages/{removed_page_id}/unpublish")
+    assert unpublish.status_code == 200
+    manual = _create_release(editor, key="release-key-offline-manual")
+    with session_factory() as db:
+        manual_item_ids = set(
+            db.scalars(
+                select(ReleaseItem.resource_id).where(
+                    ReleaseItem.site_id == seeded.site_id,
+                    ReleaseItem.release_id == uuid.UUID(str(manual["id"])),
+                )
+            ).all()
+        )
+        assert manual_item_ids == {uuid.UUID(kept_page_id)}
+
+    with session_factory() as db:
+        unpublish_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-b")
+        assert unpublish_claim is not None
+    with session_factory() as db:
+        assert (
+            worker.process_claimed_release(
+                db,
+                unpublish_claim,
+                worker_settings,
+                renderer=_FailingRenderer(),
+            )
+            is False
+        )
+    with session_factory() as db:
+        manual_claim = worker.claim_next_release_job(db, worker_settings, worker_id="worker-c")
+        assert manual_claim is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, manual_claim, worker_settings) is True
+
+    with session_factory() as db:
+        removed = db.get(Page, (seeded.site_id, uuid.UUID(removed_page_id)))
+        kept = db.get(Page, (seeded.site_id, uuid.UUID(kept_page_id)))
+        assert removed is not None and removed.status == "offline"
+        assert kept is not None and kept.status == "published"
+    sitemap = (worker_settings.release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
+    assert "page-offline-remove" not in sitemap
+    assert "page-offline-keep" in sitemap
+
+
 def test_rollback_restores_target_snapshot_and_marks_extra_content_offline(
     authenticated: Callable[[str], TestClient],
     session_factory: sessionmaker[Session],
@@ -952,7 +1141,15 @@ def test_rollback_restores_target_snapshot_and_marks_extra_content_offline(
         assert rollback_claim is not None
         assert rollback_claim.release_id == uuid.UUID(str(rollback_body["id"]))
     with session_factory() as db:
-        assert worker.process_claimed_release(db, rollback_claim, worker_settings) is True
+        assert (
+            worker.process_claimed_release(
+                db,
+                rollback_claim,
+                worker_settings,
+                renderer=_FailingRenderer(),
+            )
+            is True
+        )
 
     with session_factory() as db:
         first_page = db.get(Page, (seeded.site_id, uuid.UUID(first_page_id)))

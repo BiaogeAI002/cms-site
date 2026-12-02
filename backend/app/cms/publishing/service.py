@@ -254,6 +254,48 @@ def _release_items(
     }
 
 
+def _filter_publishable_snapshots(
+    db: Session,
+    site_id: uuid.UUID,
+    snapshots: dict[tuple[str, str], tuple[dict[str, Any], uuid.UUID]],
+) -> dict[tuple[str, str], tuple[dict[str, Any], uuid.UUID]]:
+    page_ids = [
+        resource_id
+        for (resource_type, _), (_, resource_id) in snapshots.items()
+        if resource_type == "page"
+    ]
+    article_ids = [
+        resource_id
+        for (resource_type, _), (_, resource_id) in snapshots.items()
+        if resource_type == "article"
+    ]
+    publishable_pages = set(
+        db.scalars(
+            select(Page.id).where(
+                Page.site_id == site_id,
+                Page.id.in_(page_ids),
+                Page.deleted_at.is_(None),
+                Page.status != "offline",
+            )
+        ).all()
+    )
+    publishable_articles = set(
+        db.scalars(
+            select(Article.id).where(
+                Article.site_id == site_id,
+                Article.id.in_(article_ids),
+                Article.deleted_at.is_(None),
+                Article.status != "offline",
+            )
+        ).all()
+    )
+    return {
+        key: value
+        for key, value in snapshots.items()
+        if value[1] in (publishable_pages if key[0] == "page" else publishable_articles)
+    }
+
+
 def _manifest(
     *,
     note: str | None,
@@ -302,7 +344,11 @@ def _snapshot_content(
     else:
         snapshots = {}
         if slot.current_release_id:
-            snapshots = _release_items(db, actor.site_id, slot.current_release_id)
+            snapshots = _filter_publishable_snapshots(
+                db,
+                actor.site_id,
+                _release_items(db, actor.site_id, slot.current_release_id),
+            )
         if trigger == "manual":
             snapshots.update(_approved_snapshots(db, actor.site_id))
         if excluded is not None:
@@ -758,7 +804,11 @@ def unpublish_page(
     slot = _ensure_slot(db, actor.site_id)
     snapshots = {}
     if slot.current_release_id:
-        snapshots = _release_items(db, actor.site_id, slot.current_release_id)
+        snapshots = _filter_publishable_snapshots(
+            db,
+            actor.site_id,
+            _release_items(db, actor.site_id, slot.current_release_id),
+        )
     snapshots.pop(("page", str(page.id)), None)
     page.status = "offline"
     page.updated_at = _now()
@@ -798,7 +848,11 @@ def unpublish_article(
     slot = _ensure_slot(db, actor.site_id)
     snapshots = {}
     if slot.current_release_id:
-        snapshots = _release_items(db, actor.site_id, slot.current_release_id)
+        snapshots = _filter_publishable_snapshots(
+            db,
+            actor.site_id,
+            _release_items(db, actor.site_id, slot.current_release_id),
+        )
     snapshots.pop(("article", str(article.id)), None)
     article.status = "offline"
     article.updated_at = _now()
@@ -833,7 +887,7 @@ def _preview_token(
 ) -> str:
     payload = (
         f"{settings.site_id}:{resource_type}:{resource_id}:"
-        f"{resource_revision_id}:{int(expires_at.timestamp())}"
+        f"{resource_revision_id}:{int(expires_at.timestamp())}:{uuid.uuid4().hex}"
     )
     signature = hmac.new(
         settings.secret_key.encode("utf-8"),
@@ -940,9 +994,14 @@ def _verify_preview_token(
         signature = base64.urlsafe_b64decode(
             encoded_signature + "=" * (-len(encoded_signature) % 4)
         )
-        site_id, resource_type, resource_id, resource_revision_id, expires_text = payload.split(
-            ":", 4
-        )
+        (
+            site_id,
+            resource_type,
+            resource_id,
+            resource_revision_id,
+            expires_text,
+            _nonce,
+        ) = payload.split(":", 5)
         expected = hmac.new(
             settings.secret_key.encode("utf-8"),
             payload.encode("utf-8"),

@@ -2316,8 +2316,12 @@
       "feature": "F-008",
       "priority": "P1",
       "verification": "状态机参数化测试：遍历合法/非法迁移；作者审批自己的内容 403；撤回待审通过 API-059/060 完成且作者只能撤回本人内容；审核意见写入审计记录。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_review_workflow.py::test_page_review_end_to_end_publishes_approved_revision",
+        "backend/tests/test_review_workflow.py::test_review_four_eyes_reject_and_withdraw",
+        "backend/tests/test_review_workflow.py::test_article_review_preview_revocation_and_unpublish"
+      ]
     },
     {
       "id": "AC-013",
@@ -2349,8 +2353,9 @@
       "title": "发布失败隔离与 Worker 租约幂等",
       "feature": "F-010",
       "priority": "P0",
-      "verification": "故障注入：构建失败后线上版本与产物校验和不变；租约过期后另一 Worker 接管且产物只生成一次；failed 批次可通过 API-061 重试为 queued。",
-      "test_status": "covered",
+      "verification": "M3 故障注入覆盖构建失败、内存 CAS、租约恢复、重试与 pending/unknown 对账；真实 MySQL 双 Worker 竞争在 mysql-migrations job 执行。完整公开端验收留待 M4。",
+      "test_status": "pending_milestone",
+      "pending_milestone": "M4",
       "tests": [
         "backend/tests/test_publishing.py::test_release_worker_activates_once_and_switches_current_pointer",
         "backend/tests/test_publishing.py::test_release_worker_failure_preserves_online_release",

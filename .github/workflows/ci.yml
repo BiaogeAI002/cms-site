@@ -185,6 +185,11 @@ jobs:
           alembic -c backend/alembic.ini upgrade head
           alembic -c backend/alembic.ini check
 
+      - name: Real MySQL concurrency and lease takeover
+        env:
+          CMS_TEST_MYSQL_URL: mysql+pymysql://root:root@127.0.0.1:3306/cms_ci_test
+        run: pytest -q -m mysql backend/tests/test_mysql_concurrency.py
+
   secret_scan:
     name: security / gitleaks
     runs-on: ubuntu-latest

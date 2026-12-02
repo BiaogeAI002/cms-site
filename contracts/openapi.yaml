@@ -2238,7 +2238,7 @@ paths:
       operationId: createPagePreview
       summary: 创建页面预览链接
       description: |
-        为当前草稿生成带签名的一次性预览链接，默认 30 分钟过期；令牌仅能访问对应资源，
+        为当前草稿生成带签名的短期预览链接，有效期内可重复访问，默认 30 分钟过期；令牌仅能访问对应资源，
         预览响应输出 `noindex`，且不会被 sitemap 收录。
       x-trace-id: API-024
       x-required-permission: content.read
@@ -2625,7 +2625,7 @@ paths:
       operationId: createArticlePreview
       summary: 创建文章预览链接
       description: |
-        为当前草稿生成带签名的一次性预览链接，默认 30 分钟过期；令牌仅能访问对应资源，
+        为当前草稿生成带签名的短期预览链接，有效期内可重复访问，默认 30 分钟过期；令牌仅能访问对应资源，
         预览响应输出 `noindex`，且不会被 sitemap 收录。
       x-trace-id: API-034
       x-required-permission: content.read

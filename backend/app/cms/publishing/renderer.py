@@ -34,6 +34,12 @@ def _text(value: Any) -> str:
     return html.escape(str(value)) if value is not None else ""
 
 
+def _flush_list_items(parts: list[str], list_items: list[str]) -> None:
+    if list_items:
+        parts.append(f"<ul>{''.join(list_items)}</ul>")
+        list_items.clear()
+
+
 def _config(block: dict[str, Any]) -> dict[str, Any]:
     value = block.get("config")
     return value if isinstance(value, dict) else {}
@@ -67,12 +73,19 @@ def _render_blocks(blocks: Any) -> str:
             )
         elif block_type == "rich_text":
             parts: list[str] = []
+            list_items: list[str] = []
+
             for item in config.get("blocks", []):
                 if not isinstance(item, dict):
                     continue
                 kind = item.get("kind")
-                tag = "h2" if kind == "heading" else "li" if kind == "list_item" else "p"
+                if kind == "list_item":
+                    list_items.append(f"<li>{_text(item.get('text'))}</li>")
+                    continue
+                _flush_list_items(parts, list_items)
+                tag = "h2" if kind == "heading" else "p"
                 parts.append(f"<{tag}>{_text(item.get('text'))}</{tag}>")
+            _flush_list_items(parts, list_items)
             rendered.append(f'<section data-block="rich_text">{"".join(parts)}</section>')
         elif block_type == "image":
             link_open = f'<a href="{_text(config.get("href"))}">' if config.get("href") else ""

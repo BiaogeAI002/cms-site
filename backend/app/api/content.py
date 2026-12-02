@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from app.cms.content import service
+from app.cms.content import service, workflow
 from app.cms.publishing import service as publishing_service
 from app.config import Settings, get_settings
 from app.db import get_db
@@ -244,6 +244,86 @@ def update_page_blocks(
 
 
 @router.post(
+    "/pages/{page_id}/submit-review",
+    response_model=PageDetail,
+    dependencies=[Depends(require_permission("content.write"))],
+)
+def submit_page_review(
+    page_id: uuid.UUID,
+    db: Db,
+    request: Request,
+    payload: WorkflowActionRequest | None = None,
+) -> PageDetail:
+    return workflow.submit_page_review(
+        db,
+        request.state.actor,
+        page_id,
+        payload.comment if payload else None,
+        _request_id(request),
+    )
+
+
+@router.post(
+    "/pages/{page_id}/approve",
+    response_model=PageDetail,
+    dependencies=[Depends(require_permission("content.review"))],
+)
+def approve_page_review(
+    page_id: uuid.UUID,
+    db: Db,
+    request: Request,
+    payload: WorkflowActionRequest | None = None,
+) -> PageDetail:
+    return workflow.approve_page_review(
+        db,
+        request.state.actor,
+        page_id,
+        payload.comment if payload else None,
+        _request_id(request),
+    )
+
+
+@router.post(
+    "/pages/{page_id}/reject",
+    response_model=PageDetail,
+    dependencies=[Depends(require_permission("content.review"))],
+)
+def reject_page_review(
+    page_id: uuid.UUID,
+    db: Db,
+    request: Request,
+    payload: WorkflowActionRequest | None = None,
+) -> PageDetail:
+    return workflow.reject_page_review(
+        db,
+        request.state.actor,
+        page_id,
+        payload.comment if payload else None,
+        _request_id(request),
+    )
+
+
+@router.post(
+    "/pages/{page_id}/withdraw",
+    response_model=PageDetail,
+    dependencies=[Depends(require_permission("content.write"))],
+)
+def withdraw_page_review(
+    page_id: uuid.UUID,
+    db: Db,
+    request: Request,
+    payload: WorkflowActionRequest | None = None,
+) -> PageDetail:
+    return workflow.withdraw_page_review(
+        db,
+        request.state.actor,
+        page_id,
+        payload.comment if payload else None,
+        _request_id(request),
+    )
+
+
+@router.post(
     "/pages/{page_id}/preview",
     response_model=PreviewLink,
     status_code=201,
@@ -353,6 +433,86 @@ def update_article(
 ) -> ArticleDetail:
     actor: Actor = request.state.actor
     return service.update_article(db, actor, article_id, payload, _request_id(request))
+
+
+@router.post(
+    "/articles/{article_id}/submit-review",
+    response_model=ArticleDetail,
+    dependencies=[Depends(require_permission("content.write"))],
+)
+def submit_article_review(
+    article_id: uuid.UUID,
+    db: Db,
+    request: Request,
+    payload: WorkflowActionRequest | None = None,
+) -> ArticleDetail:
+    return workflow.submit_article_review(
+        db,
+        request.state.actor,
+        article_id,
+        payload.comment if payload else None,
+        _request_id(request),
+    )
+
+
+@router.post(
+    "/articles/{article_id}/approve",
+    response_model=ArticleDetail,
+    dependencies=[Depends(require_permission("content.review"))],
+)
+def approve_article_review(
+    article_id: uuid.UUID,
+    db: Db,
+    request: Request,
+    payload: WorkflowActionRequest | None = None,
+) -> ArticleDetail:
+    return workflow.approve_article_review(
+        db,
+        request.state.actor,
+        article_id,
+        payload.comment if payload else None,
+        _request_id(request),
+    )
+
+
+@router.post(
+    "/articles/{article_id}/reject",
+    response_model=ArticleDetail,
+    dependencies=[Depends(require_permission("content.review"))],
+)
+def reject_article_review(
+    article_id: uuid.UUID,
+    db: Db,
+    request: Request,
+    payload: WorkflowActionRequest | None = None,
+) -> ArticleDetail:
+    return workflow.reject_article_review(
+        db,
+        request.state.actor,
+        article_id,
+        payload.comment if payload else None,
+        _request_id(request),
+    )
+
+
+@router.post(
+    "/articles/{article_id}/withdraw",
+    response_model=ArticleDetail,
+    dependencies=[Depends(require_permission("content.write"))],
+)
+def withdraw_article_review(
+    article_id: uuid.UUID,
+    db: Db,
+    request: Request,
+    payload: WorkflowActionRequest | None = None,
+) -> ArticleDetail:
+    return workflow.withdraw_article_review(
+        db,
+        request.state.actor,
+        article_id,
+        payload.comment if payload else None,
+        _request_id(request),
+    )
 
 
 @router.delete(

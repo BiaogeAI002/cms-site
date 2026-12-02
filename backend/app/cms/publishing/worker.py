@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -235,13 +235,18 @@ def _mark_failure(
     db.commit()
 
 
-def _activate(
+class ApiErrorLike(Exception):
+    pass
+
+
+class StaleActivation(Exception):
+    pass
+
+
+def _lock_release_and_job(
     db: Session,
     claim: ReleaseJobClaim,
-    *,
-    artifact_root: str,
-    artifacts: list[RenderArtifact],
-) -> datetime:
+) -> tuple[Release, JobRun]:
     release = db.scalar(
         select(Release)
         .where(
@@ -266,7 +271,46 @@ def _activate(
         or release.version != claim.expected_release_version
     ):
         raise ApiErrorLike("WORKER_LEASE_LOST")
-    # 仅允许持有同一租约代际且基于最新 slot version 的构建激活线上指针。
+    return release, job
+
+
+def _verify_files(
+    root: Path,
+    artifacts: list[tuple[str, bytes, int]],
+) -> None:
+    for url_path, expected_hash, expected_size in artifacts:
+        stored = root / url_path
+        if not stored.is_file():
+            raise ValueError(f"缺少发布产物 {url_path}")
+        content = stored.read_bytes()
+        if len(content) != expected_size:
+            raise ValueError(f"发布产物大小不匹配 {url_path}")
+        if hashlib.sha256(content).digest() != expected_hash:
+            raise ValueError(f"发布产物哈希不匹配 {url_path}")
+
+
+def _switch_current_pointer(release_root: Path, final_dir: Path) -> None:
+    current = release_root / "current"
+    temporary_link = release_root / f".current-{uuid.uuid4().hex}"
+    try:
+        os.symlink(final_dir, temporary_link, target_is_directory=True)
+        os.replace(temporary_link, current)
+    except OSError:
+        temporary_link.unlink(missing_ok=True)
+        raise
+    if current.resolve() != final_dir.resolve():
+        raise OSError("current 指针校验失败")
+
+
+def _stage_activation(
+    db: Session,
+    claim: ReleaseJobClaim,
+    *,
+    artifact_root: str,
+    artifacts: list[RenderArtifact],
+) -> None:
+    release, _ = _lock_release_and_job(db, claim)
+    # 数据库 CAS 是激活提交点；成功后仍保持 running/pending，等待文件指针确认。
     slot_result = cast(
         CursorResult[Any],
         db.execute(
@@ -284,16 +328,23 @@ def _activate(
         ),
     )
     if slot_result.rowcount != 1:
-        raise ApiErrorLike("STALE_RELEASE")
-    finished = _now()
-    release.status = "succeeded"
-    release.finished_at = finished
+        slot = db.scalar(
+            select(PublishSlot).where(
+                PublishSlot.site_id == claim.site_id,
+                PublishSlot.slot_key == "default",
+            )
+        )
+        if slot is None or slot.current_release_id != release.id:
+            raise StaleActivation("STALE_RELEASE")
     release.artifact_root = artifact_root
-    release.activation_state = "active"
+    release.activation_state = "pending"
     release.error = None
-    job.status = "succeeded"
-    job.finished_at = finished
-    job.lease_until = None
+    db.execute(
+        delete(ReleaseArtifact).where(
+            ReleaseArtifact.site_id == claim.site_id,
+            ReleaseArtifact.release_id == release.id,
+        )
+    )
     for artifact in artifacts:
         content_hash = hashlib.sha256(artifact.content).digest()
         db.add(
@@ -307,9 +358,18 @@ def _activate(
                 size_bytes=len(artifact.content),
             )
         )
+    db.commit()
+
+
+def _publish_content(
+    db: Session,
+    site_id: uuid.UUID,
+    release: Release,
+    finished: datetime,
+) -> None:
     items = db.scalars(
         select(ReleaseItem).where(
-            ReleaseItem.site_id == claim.site_id,
+            ReleaseItem.site_id == site_id,
             ReleaseItem.release_id == release.id,
         )
     ).all()
@@ -319,7 +379,7 @@ def _activate(
         if item.resource_type == "page":
             page = db.scalar(
                 select(Page).where(
-                    Page.site_id == claim.site_id,
+                    Page.site_id == site_id,
                     Page.id == item.resource_id,
                 )
             )
@@ -327,12 +387,14 @@ def _activate(
                 page.published_revision_id = item.revision_id
                 page.published_revision = item.revision_number
                 page.published_at = page.published_at or finished
-                if page.current_revision_id == item.revision_id:
+                if page.current_revision_id == item.revision_id and (
+                    release.trigger == "rollback" or page.status != "offline"
+                ):
                     page.status = "published"
         else:
             article = db.scalar(
                 select(Article).where(
-                    Article.site_id == claim.site_id,
+                    Article.site_id == site_id,
                     Article.id == item.resource_id,
                 )
             )
@@ -340,12 +402,14 @@ def _activate(
                 article.published_revision_id = item.revision_id
                 article.published_revision = item.revision_number
                 article.published_at = article.published_at or finished
-                if article.current_revision_id == item.revision_id:
+                if article.current_revision_id == item.revision_id and (
+                    release.trigger == "rollback" or article.status != "offline"
+                ):
                     article.status = "published"
     if release.trigger == "rollback":
         pages = db.scalars(
             select(Page).where(
-                Page.site_id == claim.site_id,
+                Page.site_id == site_id,
                 Page.published_revision_id.is_not(None),
             )
         ).all()
@@ -354,30 +418,245 @@ def _activate(
                 page.status = "offline"
         articles = db.scalars(
             select(Article).where(
-                Article.site_id == claim.site_id,
+                Article.site_id == site_id,
                 Article.published_revision_id.is_not(None),
             )
         ).all()
         for article in articles:
             if ("article", article.id) not in included:
                 article.status = "offline"
+
+
+def _publish_events(
+    db: Session,
+    site_id: uuid.UUID,
+    release_id: uuid.UUID,
+    finished: datetime,
+) -> None:
     events = db.scalars(
         select(OutboxEvent).where(
-            OutboxEvent.site_id == claim.site_id,
+            OutboxEvent.site_id == site_id,
             OutboxEvent.aggregate_type == "release",
-            OutboxEvent.aggregate_id == release.id,
+            OutboxEvent.aggregate_id == release_id,
         )
     ).all()
     for event in events:
         event.status = "published"
         event.published_at = finished
         event.last_error = None
+
+
+def _release_artifacts(
+    db: Session,
+    site_id: uuid.UUID,
+    release_id: uuid.UUID,
+) -> list[ReleaseArtifact]:
+    return list(
+        db.scalars(
+            select(ReleaseArtifact).where(
+                ReleaseArtifact.site_id == site_id,
+                ReleaseArtifact.release_id == release_id,
+            )
+        ).all()
+    )
+
+
+def _rollback_artifacts(
+    db: Session,
+    release: Release,
+    settings: Settings,
+) -> list[RenderArtifact]:
+    if release.target_release_id is None:
+        raise ValueError("回滚批次缺少目标 release")
+    target = db.scalar(
+        select(Release).where(
+            Release.site_id == release.site_id,
+            Release.id == release.target_release_id,
+            Release.status == "succeeded",
+        )
+    )
+    if target is None or target.artifact_root is None:
+        raise ValueError("回滚目标批次不可用")
+    rows = _release_artifacts(db, release.site_id, target.id)
+    if not rows:
+        raise ValueError("回滚目标产物记录缺失")
+    target_root = settings.release_root / target.artifact_root
+    artifacts: list[RenderArtifact] = []
+    for row in rows:
+        stored = target_root / row.url_path
+        content = stored.read_bytes()
+        if len(content) != row.size_bytes or hashlib.sha256(content).digest() != row.sha256:
+            raise ValueError(f"回滚目标产物校验失败 {row.url_path}")
+        artifacts.append(
+            RenderArtifact(
+                url_path=row.url_path,
+                artifact_type=row.artifact_type,
+                content=content,
+            )
+        )
+    return artifacts
+
+
+def _confirm_activation(
+    db: Session,
+    claim: ReleaseJobClaim,
+    settings: Settings,
+) -> datetime:
+    release, job = _lock_release_and_job(db, claim)
+    slot = db.scalar(
+        select(PublishSlot)
+        .where(
+            PublishSlot.site_id == claim.site_id,
+            PublishSlot.slot_key == "default",
+        )
+        .with_for_update()
+    )
+    if slot is None or slot.current_release_id != release.id:
+        raise StaleActivation("STALE_ACTIVATION")
+    if release.artifact_root is None:
+        raise ApiErrorLike("ARTIFACT_ROOT_MISSING")
+    artifact_rows = _release_artifacts(db, claim.site_id, release.id)
+    if not artifact_rows:
+        raise ApiErrorLike("ARTIFACTS_MISSING")
+    final_dir = settings.release_root / release.artifact_root
+    _verify_files(
+        final_dir,
+        [(artifact.url_path, artifact.sha256, artifact.size_bytes) for artifact in artifact_rows],
+    )
+    _switch_current_pointer(settings.release_root, final_dir)
+    finished = _now()
+    release.status = "succeeded"
+    release.finished_at = finished
+    release.activation_state = "active"
+    release.error = None
+    job.status = "succeeded"
+    job.finished_at = finished
+    job.lease_until = None
+    _publish_content(db, claim.site_id, release, finished)
+    _publish_events(db, claim.site_id, release.id, finished)
     db.commit()
     return finished
 
 
-class ApiErrorLike(Exception):
-    pass
+def _mark_activation_unknown(
+    db: Session,
+    claim: ReleaseJobClaim,
+    message: str,
+) -> None:
+    db.rollback()
+    job = db.scalar(
+        select(JobRun).where(
+            JobRun.site_id == claim.site_id,
+            JobRun.id == claim.job_id,
+        )
+    )
+    release = db.scalar(
+        select(Release).where(
+            Release.site_id == claim.site_id,
+            Release.id == claim.release_id,
+        )
+    )
+    if job is not None and job.lease_generation == claim.generation:
+        job.status = "failed"
+        job.last_error = message[:1000]
+        job.finished_at = _now()
+        job.lease_until = None
+    if (
+        release is not None
+        and release.version == claim.expected_release_version
+        and release.status == "running"
+    ):
+        release.activation_state = "unknown"
+        release.error = message[:2000]
+        release.finished_at = None
+    for event in db.scalars(
+        select(OutboxEvent).where(
+            OutboxEvent.site_id == claim.site_id,
+            OutboxEvent.aggregate_type == "release",
+            OutboxEvent.aggregate_id == claim.release_id,
+            OutboxEvent.status == "claimed",
+        )
+    ).all():
+        event.last_error = message[:1000]
+    db.commit()
+
+
+def reconcile_unknown_activations(
+    db: Session,
+    settings: Settings,
+) -> int:
+    releases = db.scalars(
+        select(Release)
+        .where(Release.activation_state == "unknown")
+        .order_by(Release.created_at, Release.id)
+    ).all()
+    repaired = 0
+    for release in releases:
+        slot = db.scalar(
+            select(PublishSlot)
+            .where(
+                PublishSlot.site_id == release.site_id,
+                PublishSlot.slot_key == "default",
+            )
+            .with_for_update()
+        )
+        artifacts = _release_artifacts(db, release.site_id, release.id)
+        job = db.scalar(
+            select(JobRun)
+            .where(
+                JobRun.site_id == release.site_id,
+                JobRun.resource_id == release.id,
+                JobRun.expected_resource_version == release.version,
+            )
+            .order_by(JobRun.created_at.desc(), JobRun.id.desc())
+        )
+        if (
+            slot is None
+            or slot.current_release_id != release.id
+            or release.artifact_root is None
+            or not artifacts
+        ):
+            release.status = "failed"
+            release.activation_state = "failed"
+            release.error = "RECONCILE_STALE_OR_INCOMPLETE"
+            release.finished_at = _now()
+            if job is not None:
+                job.status = "failed"
+                job.last_error = release.error
+                job.lease_until = None
+                job.finished_at = _now()
+            db.commit()
+            continue
+        final_dir = settings.release_root / release.artifact_root
+        try:
+            _verify_files(
+                final_dir,
+                [
+                    (artifact.url_path, artifact.sha256, artifact.size_bytes)
+                    for artifact in artifacts
+                ],
+            )
+            _switch_current_pointer(settings.release_root, final_dir)
+        except (OSError, ValueError) as exc:
+            release.activation_state = "unknown"
+            release.error = f"RECONCILE_FAILED: {exc}"[:2000]
+            db.commit()
+            continue
+        finished = _now()
+        release.status = "succeeded"
+        release.activation_state = "active"
+        release.error = None
+        release.finished_at = finished
+        if job is not None:
+            job.status = "succeeded"
+            job.last_error = None
+            job.lease_until = None
+            job.finished_at = finished
+        _publish_content(db, release.site_id, release, finished)
+        _publish_events(db, release.site_id, release.id, finished)
+        db.commit()
+        repaired += 1
+    return repaired
 
 
 def process_claimed_release(
@@ -423,10 +702,14 @@ def process_claimed_release(
     final_dir = settings.release_root / artifact_root
     temp_dir = settings.release_root / f".tmp-{release.id}-{uuid.uuid4().hex}"
     try:
-        artifacts = selected_renderer.render(
-            release_id=str(release.id),
-            site=site,
-            items=item_data,
+        artifacts = (
+            _rollback_artifacts(db, release, settings)
+            if release.trigger == "rollback"
+            else selected_renderer.render(
+                release_id=str(release.id),
+                site=site,
+                items=item_data,
+            )
         )
         temp_dir.mkdir(parents=True, exist_ok=False)
         _write_artifacts(temp_dir, artifacts)
@@ -435,32 +718,40 @@ def process_claimed_release(
             shutil.rmtree(temp_dir, ignore_errors=True)
         else:
             os.replace(temp_dir, final_dir)
-        _activate(
-            db,
-            claim,
-            artifact_root=artifact_root,
-            artifacts=artifacts,
+        _verify_files(
+            final_dir,
+            [
+                (
+                    artifact.url_path,
+                    hashlib.sha256(artifact.content).digest(),
+                    len(artifact.content),
+                )
+                for artifact in artifacts
+            ],
         )
     except Exception as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)
         _mark_failure(db, claim, f"{type(exc).__name__}: {exc}")
         return False
 
-    current = settings.release_root / "current"
-    temporary_link = settings.release_root / f".current-{uuid.uuid4().hex}"
     try:
-        os.symlink(final_dir, temporary_link, target_is_directory=True)
-        os.replace(temporary_link, current)
-    except OSError as exc:
-        db.execute(
-            update(Release)
-            .where(
-                Release.site_id == claim.site_id,
-                Release.id == claim.release_id,
-            )
-            .values(activation_state="unknown", error=f"POINTER_SYNC_FAILED: {exc}"[:2000])
+        _stage_activation(
+            db,
+            claim,
+            artifact_root=artifact_root,
+            artifacts=artifacts,
         )
-        db.commit()
+    except Exception as exc:
+        _mark_failure(db, claim, f"{type(exc).__name__}: {exc}")
+        return False
+
+    try:
+        _confirm_activation(db, claim, settings)
+    except StaleActivation as exc:
+        _mark_failure(db, claim, f"{type(exc).__name__}: {exc}")
+        return False
+    except Exception as exc:
+        _mark_activation_unknown(db, claim, f"{type(exc).__name__}: {exc}")
         return False
     cache.invalidate(claim.site_id, claim.release_id)
     return True
@@ -475,6 +766,8 @@ def process_next_release(
     cache_invalidator: CacheInvalidator | None = None,
 ) -> bool:
     with session_factory() as db:
+        recover_expired_release_jobs(db)
+        reconcile_unknown_activations(db, settings)
         claim = claim_next_release_job(db, settings, worker_id=worker_id)
     if claim is None:
         return False

@@ -244,6 +244,9 @@ class Page(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
     owner_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    last_submitted_by: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    last_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(GUID())
     approved_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
@@ -260,6 +263,16 @@ class Page(Base):
             ["site_id", "owner_id"],
             ["site_memberships.site_id", "site_memberships.id"],
             name="fk_pages_owner",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "last_submitted_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_pages_last_submitter",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "approved_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_pages_approver",
         ),
         ForeignKeyConstraint(
             ["site_id", "current_revision_id"],
@@ -339,6 +352,9 @@ class Article(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
     author_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    last_submitted_by: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    last_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(GUID())
     approved_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
@@ -355,6 +371,16 @@ class Article(Base):
             ["site_id", "author_id"],
             ["site_memberships.site_id", "site_memberships.id"],
             name="fk_articles_author",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "last_submitted_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_articles_last_submitter",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "approved_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_articles_approver",
         ),
         ForeignKeyConstraint(
             ["site_id", "current_revision_id"],

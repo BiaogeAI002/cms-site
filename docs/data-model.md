@@ -811,14 +811,8 @@ CREATE TABLE content_path_registry (
 | revision | 里程碑 | 内容 | 依赖 |
 | --- | --- | --- | --- |
 | `0001_baseline` | M0 | 空基线、Alembic 版本表 | PR #1 |
-| `0002_m1_identity_site` | M1 | `users`, `sites`, `site_memberships`, `sessions` | `0001` |
-| `0003_m1_content_structure` | M1 | `channels`, `tags`, `content_path_registry`, `site_navigation_revisions` | `0002` |
-| `0004_m1_pages_composition` | M1 | `pages`, `page_revisions` | `0003` |
-| `0005_m1_media` | M1/M2 | `media`, `media_references` | `0002`, `0004` |
-| `0006_m1_articles` | M1 | `articles`, `article_revisions`, `article_revision_tags` | `0003`, `0005` |
-| `0007_m2_publishing_async` | M2/M3 | `releases`, `release_items`, `release_artifacts`, `publish_slots`, `outbox_events`, `job_runs` | `0006` |
-| `0008_m2_publishing_controls` | M2/M3 | `redirects`, `preview_tokens`, `idempotency_keys`, `audit_logs` 及补充索引 | `0007` |
-| `0009_m2_backfill_guards` | M2/M3 | 约束/索引收口、默认数据种子、迁移验证 | `0008` |
+| `0002_m1_identity_content_media` | M1 | 身份、站点、内容、媒体与审计表 | `0001` |
+| `0003_m3_publishing` | M3 | 审核修订指针、发布、预览、幂等、outbox/job_runs、默认 `publish_slots` 种子 | `0002` |
 
 迁移原则：
 

@@ -865,6 +865,14 @@ def _assert_content_editable(status: str) -> None:
         )
 
 
+def _clear_review_state(row: Page | Article) -> None:
+    row.last_submitted_by = None
+    row.last_submitted_at = None
+    row.approved_by = None
+    row.approved_revision_id = None
+    row.approved_at = None
+
+
 def _page_row(
     db: Session,
     site_id: uuid.UUID,
@@ -1051,6 +1059,7 @@ def update_page(
     page.current_revision_id = new_revision.id
     page.revision = new_revision.revision_number
     page.status = "draft"
+    _clear_review_state(page)
     page.updated_at = _now()
     _revoke_preview_tokens(db, actor.site_id, "page", page.id)
     registry = _set_content_path(db, actor.site_id, "page", page.id, channel, slug)
@@ -1104,6 +1113,7 @@ def save_page_blocks(
     page.current_revision_id = revision.id
     page.revision = revision.revision_number
     page.status = "draft"
+    _clear_review_state(page)
     page.updated_at = _now()
     _revoke_preview_tokens(db, actor.site_id, "page", page.id)
     _replace_page_media_refs(db, actor.site_id, revision.id, media_refs)
@@ -1116,7 +1126,7 @@ def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) 
     page, revision, _ = _page_row(db, actor.site_id, page_id)
     del revision
     _enforce_owner(actor, page.owner_id)
-    if page.published_revision_id is not None:
+    if page.published_revision_id is not None and page.status != "offline":
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
     page.deleted_at = _now()
     page.updated_at = _now()
@@ -1540,6 +1550,7 @@ def update_article(
     article.current_revision_id = revision.id
     article.revision = revision.revision_number
     article.status = "draft"
+    _clear_review_state(article)
     article.updated_at = _now()
     _revoke_preview_tokens(db, actor.site_id, "article", article.id)
     _replace_tags(db, actor.site_id, revision.id, tag_ids)
@@ -1554,7 +1565,7 @@ def delete_article(db: Session, actor: Actor, article_id: uuid.UUID, request_id:
     article, revision, _, _ = _article_row(db, actor.site_id, article_id)
     del revision
     _enforce_owner(actor, article.author_id)
-    if article.published_revision_id is not None:
+    if article.published_revision_id is not None and article.status != "offline":
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
     article.deleted_at = _now()
     article.updated_at = _now()

@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     media_base_url: str = "http://localhost/media"
     release_root: Path = Path("releases")
     preview_base_url: str = "http://localhost/preview"
-    release_lease_seconds: int = 60
+    release_lease_seconds: int = 240
     login_rate_limit: int = 5
     login_rate_window_seconds: int = 60
     login_ip_rate_limit: int = 20

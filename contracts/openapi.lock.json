@@ -2537,7 +2537,7 @@
     },
     "/api/v1/articles/{article_id}/preview": {
       "post": {
-        "description": "为当前草稿生成带签名的一次性预览链接，默认 30 分钟过期；令牌仅能访问对应资源，\n预览响应输出 `noindex`，且不会被 sitemap 收录。\n",
+        "description": "为当前草稿生成带签名的短期预览链接，有效期内可重复访问，默认 30 分钟过期；令牌仅能访问对应资源，\n预览响应输出 `noindex`，且不会被 sitemap 收录。\n",
         "operationId": "createArticlePreview",
         "parameters": [
           {
@@ -4155,7 +4155,7 @@
     },
     "/api/v1/pages/{page_id}/preview": {
       "post": {
-        "description": "为当前草稿生成带签名的一次性预览链接，默认 30 分钟过期；令牌仅能访问对应资源，\n预览响应输出 `noindex`，且不会被 sitemap 收录。\n",
+        "description": "为当前草稿生成带签名的短期预览链接，有效期内可重复访问，默认 30 分钟过期；令牌仅能访问对应资源，\n预览响应输出 `noindex`，且不会被 sitemap 收录。\n",
         "operationId": "createPagePreview",
         "parameters": [
           {
@@ -5434,6 +5434,6 @@
   "x-lock": {
     "generator": "scripts/generate_openapi_lock.py",
     "source": "contracts/openapi.yaml",
-    "source_sha256": "885b63c5925d08974c6c3edc9914d5a10ba178bc669ace03a487f1e2c1dcd950"
+    "source_sha256": "ddd6a195060c0dd2ec96e81de750b7d8ad5abf57b5ce843fbc4b7cdf2a9bd066"
   }
 }

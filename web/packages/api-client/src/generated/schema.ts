@@ -85,7 +85,7 @@ export interface paths {
         put?: never;
         /**
          * 创建文章预览链接
-         * @description 为当前草稿生成带签名的一次性预览链接，默认 30 分钟过期；令牌仅能访问对应资源，
+         * @description 为当前草稿生成带签名的短期预览链接，有效期内可重复访问，默认 30 分钟过期；令牌仅能访问对应资源，
          *     预览响应输出 `noindex`，且不会被 sitemap 收录。
          */
         post: operations["createArticlePreview"];
@@ -520,7 +520,7 @@ export interface paths {
         put?: never;
         /**
          * 创建页面预览链接
-         * @description 为当前草稿生成带签名的一次性预览链接，默认 30 分钟过期；令牌仅能访问对应资源，
+         * @description 为当前草稿生成带签名的短期预览链接，有效期内可重复访问，默认 30 分钟过期；令牌仅能访问对应资源，
          *     预览响应输出 `noindex`，且不会被 sitemap 收录。
          */
         post: operations["createPagePreview"];
