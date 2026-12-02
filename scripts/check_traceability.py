@@ -38,8 +38,9 @@ SECTIONS: dict[str, str] = {
     "acceptance_criteria": "AC",
 }
 TRANSITION_PERMISSIONS = PERMISSIONS | {"system"}
-TEST_STATUSES = {"covered", "gate", "planned"}
+TEST_STATUSES = {"covered", "gate", "planned", "pending_milestone"}
 PRIORITIES = {"P0", "P1", "P2"}
+PENDING_MILESTONES = {"M3", "M4"}
 NO_STATE_MACHINE_REASONS = frozenset(
     {
         "CROSS_CUTTING_GUARD",
@@ -478,6 +479,11 @@ def _check_acceptance(
         _check_covered_tests(owner, tests, executed, junit_path, errors)
     elif test_status == "gate":
         _check_gate_tests(owner, tests, ci_text, errors)
+    elif test_status == "pending_milestone":
+        milestone = _text(ac, "pending_milestone", owner, errors)
+        if milestone and milestone not in PENDING_MILESTONES:
+            errors.append(f"{owner}: pending_milestone 必须是 M3 或 M4，实际 {milestone!r}")
+        _check_planned_tests(owner, tests, errors)
     elif test_status == "planned":
         _check_planned_tests(owner, tests, errors)
 

@@ -1,0 +1,600 @@
+"""M1 持久化模型。
+
+所有站点业务表以 `(site_id, id)` 为主键，仓储查询显式携带 `site_id`，
+从数据库层和查询层共同阻断跨站点关联。
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.engine import Dialect
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import BINARY, CHAR, TypeDecorator, TypeEngine
+
+from app.db import Base
+
+
+def utcnow() -> datetime:
+    """返回 UTC 当前时间，避免依赖数据库会话时区。"""
+    return datetime.now(UTC)
+
+
+class GUID(TypeDecorator[uuid.UUID]):
+    """跨 MySQL/SQLite 的 UUID 存储：MySQL 使用 BINARY(16)，测试库使用 CHAR(32)。"""
+
+    impl = CHAR(32)
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
+        if dialect.name == "mysql":
+            return dialect.type_descriptor(BINARY(16))
+        return dialect.type_descriptor(CHAR(32))
+
+    def process_bind_param(self, value: uuid.UUID | None, dialect: Dialect) -> bytes | str | None:
+        if value is None:
+            return None
+        return value.bytes if dialect.name == "mysql" else value.hex
+
+    def process_result_value(self, value: bytes | str | None, dialect: Dialect) -> uuid.UUID | None:
+        del dialect
+        if value is None:
+            return None
+        if isinstance(value, bytes):
+            return uuid.UUID(bytes=value)
+        return uuid.UUID(hex=value)
+
+
+class BinaryHash(TypeDecorator[bytes]):
+    """固定 32 字节摘要；MySQL 使用可索引 BINARY，SQLite 使用 BLOB。"""
+
+    impl = BINARY(32)
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
+        if dialect.name == "mysql":
+            return dialect.type_descriptor(BINARY(32))
+        return dialect.type_descriptor(BINARY(32))
+
+
+class User(Base):
+    """全局账号身份；站点角色由 `SiteMembership` 绑定。"""
+
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(254), nullable=False, unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Site(Base):
+    """站点根配置。首版只有一个站点，但仍以独立记录保存。"""
+
+    __tablename__ = "sites"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    domain: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    locale: Mapped[str] = mapped_column(String(20), nullable=False, default="zh-CN")
+    seo_defaults: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    organization: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (CheckConstraint("revision >= 1", name="site_revision_positive"),)
+
+
+class SiteMembership(Base):
+    """账号在站点内的固定角色。"""
+
+    __tablename__ = "site_memberships"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("users.id"), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("site_id", "user_id", name="uq_memberships_site_user"),
+        CheckConstraint(
+            "role IN ('admin','editor','author','reviewer')",
+            name="membership_role_valid",
+        ),
+        CheckConstraint("revision >= 1", name="membership_revision_positive"),
+    )
+
+
+class UserSession(Base):
+    """管理端服务端会话。Cookie 原文不入库，只保存 SHA-256。"""
+
+    __tablename__ = "user_sessions"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    membership_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    token_hash: Mapped[bytes] = mapped_column(BinaryHash(), nullable=False, unique=True)
+    csrf_hash: Mapped[bytes] = mapped_column(BinaryHash(), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "membership_id"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_sessions_membership",
+        ),
+        CheckConstraint("status IN ('active','expired','revoked')", name="session_status_valid"),
+        Index("ix_sessions_membership_status", "site_id", "membership_id", "status"),
+        Index("ix_sessions_expiry", "site_id", "status", "expires_at"),
+    )
+
+
+class LoginThrottle(Base):
+    """按站点和规范化账号哈希持久记录登录失败窗口。"""
+
+    __tablename__ = "login_throttles"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    email_hash: Mapped[bytes] = mapped_column(BinaryHash(), primary_key=True)
+    failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    blocked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint("failure_count >= 0", name="login_throttle_count_nonnegative"),
+    )
+
+
+class SiteNavigation(Base):
+    """站点主导航，整份 JSON 与 revision 一起原子更新。"""
+
+    __tablename__ = "site_navigations"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    items: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (CheckConstraint("revision >= 1", name="navigation_revision_positive"),)
+
+
+class Channel(Base):
+    """最多两级的内容频道。"""
+
+    __tablename__ = "channels"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    path: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(500))
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="enabled")
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "parent_id"],
+            ["channels.site_id", "channels.id"],
+            name="fk_channels_parent",
+        ),
+        UniqueConstraint("site_id", "path", name="uq_channels_site_path"),
+        CheckConstraint("sort_order >= 0", name="channel_sort_nonnegative"),
+        CheckConstraint("status IN ('enabled','disabled')", name="channel_status_valid"),
+        CheckConstraint("revision >= 1", name="channel_revision_positive"),
+        Index("ix_channels_parent_sort", "site_id", "parent_id", "sort_order", "id"),
+    )
+
+
+class Page(Base):
+    """页面资源头；内容正文放在不可变 `PageRevision`。"""
+
+    __tablename__ = "pages"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    current_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    owner_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    published_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    published_revision: Mapped[int | None] = mapped_column(BigInteger)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "owner_id"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_pages_owner",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "current_revision_id"],
+            ["page_revisions.site_id", "page_revisions.id"],
+            name="fk_pages_current_revision",
+            use_alter=True,
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "published_revision_id"],
+            ["page_revisions.site_id", "page_revisions.id"],
+            name="fk_pages_published_revision",
+            use_alter=True,
+        ),
+        CheckConstraint(
+            "status IN ('draft','pending_review','approved','published','offline')",
+            name="page_status_valid",
+        ),
+        CheckConstraint("revision >= 1", name="page_revision_positive"),
+        Index("ix_pages_status_updated", "site_id", "status", "updated_at", "id"),
+        Index("ix_pages_owner_status", "site_id", "owner_id", "status"),
+    )
+
+
+class PageRevision(Base):
+    """页面元数据、SEO 和区块树的不可变修订。"""
+
+    __tablename__ = "page_revisions"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    page_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    revision_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    channel_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    blocks: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    seo: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    content_hash: Mapped[bytes] = mapped_column(BinaryHash(), nullable=False)
+    created_by: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "page_id"],
+            ["pages.site_id", "pages.id"],
+            name="fk_page_revisions_page",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "channel_id"],
+            ["channels.site_id", "channels.id"],
+            name="fk_page_revisions_channel",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "created_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_page_revisions_creator",
+        ),
+        UniqueConstraint("site_id", "page_id", "revision_number", name="uq_page_revisions_number"),
+        CheckConstraint("revision_number >= 1", name="page_revision_number_positive"),
+    )
+
+
+class Article(Base):
+    """文章资源头；正文、标签和封面冻结在不可变修订中。"""
+
+    __tablename__ = "articles"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    current_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    author_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    published_revision_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    published_revision: Mapped[int | None] = mapped_column(BigInteger)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "author_id"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_articles_author",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "current_revision_id"],
+            ["article_revisions.site_id", "article_revisions.id"],
+            name="fk_articles_current_revision",
+            use_alter=True,
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "published_revision_id"],
+            ["article_revisions.site_id", "article_revisions.id"],
+            name="fk_articles_published_revision",
+            use_alter=True,
+        ),
+        CheckConstraint(
+            "status IN ('draft','pending_review','approved','published','offline')",
+            name="article_status_valid",
+        ),
+        CheckConstraint("revision >= 1", name="article_revision_positive"),
+        Index("ix_articles_status_updated", "site_id", "status", "updated_at", "id"),
+        Index("ix_articles_author_status", "site_id", "author_id", "status"),
+    )
+
+
+class ArticleRevision(Base):
+    """文章不可变修订。"""
+
+    __tablename__ = "article_revisions"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    article_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    revision_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    channel_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    summary: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    body_html: Mapped[str] = mapped_column(Text, nullable=False)
+    cover_media_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    seo: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    content_hash: Mapped[bytes] = mapped_column(BinaryHash(), nullable=False)
+    created_by: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "article_id"],
+            ["articles.site_id", "articles.id"],
+            name="fk_article_revisions_article",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "channel_id"],
+            ["channels.site_id", "channels.id"],
+            name="fk_article_revisions_channel",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "cover_media_id"],
+            ["media.site_id", "media.id"],
+            name="fk_article_revisions_cover",
+            use_alter=True,
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "created_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_article_revisions_creator",
+        ),
+        UniqueConstraint(
+            "site_id", "article_id", "revision_number", name="uq_article_revisions_number"
+        ),
+        CheckConstraint("revision_number >= 1", name="article_revision_number_positive"),
+    )
+
+
+class Tag(Base):
+    """站点内标签。"""
+
+    __tablename__ = "tags"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(50), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("site_id", "name", name="uq_tags_site_name"),
+        UniqueConstraint("site_id", "slug", name="uq_tags_site_slug"),
+        CheckConstraint("revision >= 1", name="tag_revision_positive"),
+    )
+
+
+class ArticleRevisionTag(Base):
+    """文章修订与标签的不可变关联。"""
+
+    __tablename__ = "article_revision_tags"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    article_revision_id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True)
+    tag_id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "article_revision_id"],
+            ["article_revisions.site_id", "article_revisions.id"],
+            name="fk_article_revision_tags_revision",
+        ),
+        ForeignKeyConstraint(
+            ["site_id", "tag_id"],
+            ["tags.site_id", "tags.id"],
+            name="fk_article_revision_tags_tag",
+        ),
+        UniqueConstraint(
+            "site_id", "article_revision_id", "sort_order", name="uq_article_revision_tag_order"
+        ),
+        CheckConstraint("sort_order >= 0", name="article_revision_tag_order_nonnegative"),
+    )
+
+
+class ContentPath(Base):
+    """页面/文章共享的当前路径命名空间。"""
+
+    __tablename__ = "content_path_registry"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    resource_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    resource_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    path: Mapped[str] = mapped_column(String(255), nullable=False)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint("site_id", "slug", name="uq_paths_site_slug"),
+        UniqueConstraint("site_id", "path", name="uq_paths_site_path"),
+        UniqueConstraint("site_id", "resource_type", "resource_id", name="uq_paths_site_resource"),
+        CheckConstraint("resource_type IN ('page','article')", name="content_path_type_valid"),
+    )
+
+
+class Media(Base):
+    """允许类型媒体的元数据与受控存储键。"""
+
+    __tablename__ = "media"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    sha256: Mapped[bytes] = mapped_column(BinaryHash(), nullable=False)
+    alt_text: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ready")
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "created_by"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_media_creator",
+        ),
+        UniqueConstraint("site_id", "storage_key", name="uq_media_site_storage_key"),
+        CheckConstraint(
+            "mime_type IN ('image/jpeg','image/png','image/webp','image/gif','application/pdf')",
+            name="media_mime_valid",
+        ),
+        CheckConstraint(
+            "status IN ('received','validated','ready','rejected')", name="media_status_valid"
+        ),
+        CheckConstraint("size_bytes > 0", name="media_size_positive"),
+        CheckConstraint("revision >= 1", name="media_revision_positive"),
+        Index("ix_media_created", "site_id", "created_at", "id"),
+    )
+
+
+class MediaReference(Base):
+    """修订内容对媒体的引用；删除媒体前必须检查所有引用。"""
+
+    __tablename__ = "media_references"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    source_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    source_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    field_path: Mapped[str] = mapped_column(String(255), nullable=False)
+    media_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "media_id"],
+            ["media.site_id", "media.id"],
+            name="fk_media_references_media",
+        ),
+        UniqueConstraint(
+            "site_id",
+            "source_type",
+            "source_id",
+            "media_id",
+            "field_path",
+            name="uq_media_references_source",
+        ),
+        Index("ix_media_references_target", "site_id", "media_id", "source_type"),
+        CheckConstraint(
+            "source_type IN ('page_revision','article_revision')",
+            name="media_reference_source_valid",
+        ),
+    )
+
+
+class AuditLog(Base):
+    """只追加的安全与内容操作审计。"""
+
+    __tablename__ = "audit_logs"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    actor_membership_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    resource_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    from_state: Mapped[str | None] = mapped_column(String(32))
+    to_state: Mapped[str | None] = mapped_column(String(32))
+    redacted_diff: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    request_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["site_id", "actor_membership_id"],
+            ["site_memberships.site_id", "site_memberships.id"],
+            name="fk_audit_actor",
+        ),
+        Index("ix_audit_time", "site_id", "occurred_at", "id"),
+        Index("ix_audit_resource", "site_id", "resource_type", "resource_id", "occurred_at"),
+    )

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import secrets
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Self
+from uuid import UUID
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,6 +30,7 @@ class Settings(BaseSettings):
     service_name: str = "cms-site-backend"
     api_prefix: str = "/api/v1"
     public_prefix: str = "/public/v1"
+    site_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
 
     database_url: str = "mysql+pymysql://cms:cms@127.0.0.1:3306/cms"
     secret_key: str = Field(
@@ -42,6 +45,14 @@ class Settings(BaseSettings):
 
     preview_token_ttl_seconds: int = 30 * 60
     upload_max_bytes: int = 10 * 1024 * 1024
+    json_max_bytes: int = 1024 * 1024
+    multipart_overhead_bytes: int = 1024 * 1024
+    media_root: Path = Path("media")
+    media_base_url: str = "http://localhost/media"
+    login_rate_limit: int = 5
+    login_rate_window_seconds: int = 60
+    login_ip_rate_limit: int = 20
+    login_global_rate_limit: int = 100
     allowed_origins: list[str] = Field(default_factory=list)
     log_level: str = "INFO"
 
@@ -73,6 +84,8 @@ class Settings(BaseSettings):
         """允许凭证的 CORS 配置禁止通配来源，否则等价于放开任意站点携带 Cookie。"""
         if "*" in self.allowed_origins:
             raise ValueError("CMS_ALLOWED_ORIGINS 不允许 *：allow_credentials 与通配源不能同时使用")
+        if self.is_production and not self.media_base_url.startswith("https://"):
+            raise ValueError("生产环境 CMS_MEDIA_BASE_URL 必须使用 https://")
         return self
 
 

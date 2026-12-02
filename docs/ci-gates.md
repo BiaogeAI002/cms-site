@@ -156,6 +156,8 @@ CI 直接调用 Web 内的统一脚本：`pnpm test:coverage` 执行包级 90% �
 
 M0 只实现 `/healthz` 时，允许其他契约操作处于 planned 状态，但不能把它们报告为 runtime-covered。M1 起，每实现一个端点就把它从 planned 推进到 implemented，并增加契约与行为测试。
 
+M1 契约门禁的已知边界：`scripts/check_contract.py` 验证 path/method 子集、锁文件和静态约束，但尚未逐字段比较运行时 DTO、全部错误状态码与生成类型。M2 必须在 `packages/api-client` 生成后增加零 diff，并补运行时字段级契约测试；M1 不得把 path/method 通过解释成字段级零漂移。
+
 ## 6. 追踪链检查
 
 追踪链必须形成可机读的完整关系：

@@ -12,7 +12,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
+from app import models as _models  # noqa: F401
 from app.api import health
+from app.api.auth import login_router
+from app.api.body_limit import RequestBodyLimitMiddleware
+from app.api.router import management_router
 from app.config import Settings, get_settings
 from app.errors import RequestIDMiddleware, register_exception_handlers
 
@@ -40,6 +44,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # 请求追踪中间件必须早于业务处理，异常响应才能带上同一个 request_id。
     app.add_middleware(RequestIDMiddleware)
+    app.add_middleware(
+        RequestBodyLimitMiddleware,
+        json_max_bytes=resolved.json_max_bytes,
+        multipart_max_bytes=resolved.upload_max_bytes + resolved.multipart_overhead_bytes,
+    )
     if resolved.allowed_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -57,6 +66,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(health.router)
+    app.include_router(login_router)
+    app.include_router(management_router)
     return app
 
 
