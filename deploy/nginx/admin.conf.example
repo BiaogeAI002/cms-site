@@ -5,7 +5,9 @@
 # add_header 不继承，server 与每个声明了 add_header 的 location 都要 include 一次。
 # 公开站点、媒体域与 /preview/ 不在此 server：预览只由公开域
 # deploy/nginx/site.conf.example 的 location /preview/ 反代；管理端域名不提供
-# 媒体文件（AC-SEC-14），媒体继续由 media.example.com 提供。
+# 媒体文件（AC-SEC-14），缩略图/封面由 CMS_MEDIA_BASE_URL 指向的独立媒体域提供。
+# 管理端安全头片段的 img-src 必须显式包含该媒体域（默认 https://media.example.com），
+# 且与 web/admin 构建期 meta CSP 保持一致，否则缩略图会被浏览器拦截。
 #
 # 前置条件：
 #   - http 块已 include /etc/nginx/mime.types;

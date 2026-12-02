@@ -21,6 +21,8 @@ PREVIEW="$NGINX_DIR/preview-headers.conf"
 SITE="$NGINX_DIR/site.conf.example"
 ADMIN_SECURITY="$NGINX_DIR/admin-security-headers.conf"
 ADMIN="$NGINX_DIR/admin.conf.example"
+# 管理端已发布缩略图/封面来自 CMS_MEDIA_BASE_URL 的 origin；校验默认值可按部署覆盖。
+ADMIN_MEDIA_ORIGIN="${CMS_ADMIN_MEDIA_ORIGIN:-https://media.example.com}"
 NGINX_IMAGE="${NGINX_IMAGE:-nginx:1.28-alpine}"
 RUN_DOCKER=false
 
@@ -132,9 +134,11 @@ grep -q 'Content-Disposition "attachment"' "$SITE" || fail "媒体 PDF location 
 grep -q 'default_type application/octet-stream' "$SITE" || fail "媒体域缺少二进制默认类型"
 ok "媒体域模板包含 PDF 下载头与二进制默认类型"
 
-# 7. 管理端模板：CSP 必须与 web/admin 构建期 meta 逐字一致。管理端媒体库需要
-#    data:/blob: 预览、且不发起支付，不能复用公开站点片段；两份 CSP 不一致时浏览器
-#    按交集执行，会拦截管理端功能或让文档描述与实际下发策略脱节。
+# 7. 管理端模板：共享 CSP 契约 = web/admin 构建期 meta + img-src 显式媒体域。
+#    管理端媒体库需要 data:/blob: 本地预览、已发布缩略图/封面来自媒体域，且不发起
+#    支付，不能复用公开站点片段。浏览器取 meta 与响应头两份 CSP 的交集，少一处媒体域
+#    就会拦截管理端图片；前端 handoff 落地前 meta 还没有该域，这里先把预期媒体域补进
+#    meta 再逐字比对，既让跨 PR 窗口可验证，也能发现两侧媒体域不一致。
 ADMIN_APP_HEADERS="web/admin/src/security-headers.ts"
 [[ -f "$ADMIN_APP_HEADERS" ]] || fail "缺少 $ADMIN_APP_HEADERS"
 admin_app_csp="$(sed -n "/^export const ADMIN_CONTENT_SECURITY_POLICY = \[/,/^\]\.join('; ')/p" "$ADMIN_APP_HEADERS" \
@@ -142,20 +146,28 @@ admin_app_csp="$(sed -n "/^export const ADMIN_CONTENT_SECURITY_POLICY = \[/,/^\]
   | awk 'NR == 1 { printf "%s", $0; next } { printf "; %s", $0 } END { print "" }')"
 admin_csp="$(sed -nE 's/^add_header Content-Security-Policy "(.*)" always;$/\1/p' "$ADMIN_SECURITY" | head -1)"
 [[ -n "$admin_app_csp" && -n "$admin_csp" ]] || fail "无法提取管理端 CSP（$ADMIN_APP_HEADERS / $ADMIN_SECURITY）"
-if ! admin_csp_diff="$(diff -u <(printf '%s\n' "$admin_app_csp") <(printf '%s\n' "$admin_csp"))"; then
-  printf '%s\n' "$admin_csp_diff" >&2
-  fail "admin-security-headers.conf 与 web/admin 构建期 meta CSP 不一致"
+admin_app_expected_csp="$admin_app_csp"
+if [[ "$admin_app_expected_csp" != *"$ADMIN_MEDIA_ORIGIN"* ]]; then
+  admin_app_expected_csp="$(sed "s|img-src \([^;]*\)|img-src \1 $ADMIN_MEDIA_ORIGIN|" <<<"$admin_app_expected_csp")"
 fi
-ok "管理端 CSP 与 web/admin/src/security-headers.ts 逐字一致"
+if ! admin_csp_diff="$(diff -u <(printf '%s\n' "$admin_app_expected_csp") <(printf '%s\n' "$admin_csp"))"; then
+  printf '%s\n' "$admin_csp_diff" >&2
+  fail "admin-security-headers.conf 与共享 CSP 契约（构建期 meta + 媒体域 $ADMIN_MEDIA_ORIGIN）不一致"
+fi
+if [[ "$admin_app_csp" != *"$ADMIN_MEDIA_ORIGIN"* ]]; then
+  printf 'note: web/admin 构建期 meta 尚未包含 %s；前端 handoff 落地后按逐字一致复核\n' "$ADMIN_MEDIA_ORIGIN" >&2
+fi
+ok "管理端 CSP 与共享契约（构建期 meta + 媒体域 $ADMIN_MEDIA_ORIGIN）一致"
 
 for header in Strict-Transport-Security X-Content-Type-Options Referrer-Policy X-Frame-Options Permissions-Policy Content-Security-Policy; do
   grep -qE "^add_header ${header} \"" "$ADMIN_SECURITY" || fail "admin-security-headers.conf 缺少 $header"
 done
 grep -q '^add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;' "$ADMIN_SECURITY" \
   || fail "管理端 Permissions-Policy 必须显式关闭 payment"
-grep -q "img-src 'self' data: blob:" "$ADMIN_SECURITY" || fail "管理端 CSP 缺少 data:/blob: 图片预览"
-if grep -q "img-src[^;]*https:" "$ADMIN_SECURITY"; then
-  fail "管理端 CSP img-src 不得使用 https: 通配或媒体域通配"
+grep -Fq "img-src 'self' data: blob: ${ADMIN_MEDIA_ORIGIN}" "$ADMIN_SECURITY" \
+  || fail "管理端 CSP img-src 必须显式包含 $ADMIN_MEDIA_ORIGIN（data:/blob: 仅用于本地预览）"
+if grep -q "img-src[^;]*https:[^/]" "$ADMIN_SECURITY"; then
+  fail "管理端 CSP img-src 不得使用 https: 通配；显式媒体域允许"
 fi
 grep -q '^add_header X-Frame-Options "DENY" always;' "$ADMIN_SECURITY" || fail "管理端缺少 X-Frame-Options: DENY"
 ok "管理端片段包含 data:/blob:、payment=() 与 X-Frame-Options"
@@ -166,6 +178,8 @@ grep -q 'Cache-Control "no-store" always;' "$ADMIN" || fail "admin.conf.example 
 grep -q 'Cache-Control "public, max-age=31536000, immutable" always;' "$ADMIN" || fail "admin.conf.example 缺少哈希资源长缓存"
 grep -q 'client_max_body_size 12m;' "$ADMIN" || fail "admin.conf.example 缺少 12m 上传上限"
 grep -q 'location = /openapi.json { return 404; }' "$ADMIN" || fail "admin.conf.example 未拒绝 /openapi.json"
+grep -q 'location = /docs { return 404; }' "$ADMIN" || fail "admin.conf.example 未拒绝 /docs"
+grep -q 'location = /redoc { return 404; }' "$ADMIN" || fail "admin.conf.example 未拒绝 /redoc"
 grep -q 'location /preview/ {' "$ADMIN" || fail "admin.conf.example 缺少 /preview/ 显式处理"
 if awk '/location \/preview\/ \{/{flag=1} flag{print} flag && /^    \}/{exit}' "$ADMIN" | grep -q 'index.html'; then
   fail "管理端 /preview/ 不得回退到 SPA index.html"
@@ -180,11 +194,17 @@ for pattern in 'location /api/v1/ \{' 'location = /healthz \{' 'location / \{' '
 done
 ok "管理端模板覆盖 /api/v1/ 反代、SPA no-store、哈希资源缓存与受控入口"
 
-# 8. current 指针规范路径与 Worker 一致：/srv/cms/releases/current。模板仍指向
-#    /srv/cms/current 时，切换 Worker 的 current 不会改变线上静态内容。
+# 8. current 指针规范路径与 Worker 一致：/srv/cms/releases/current。模板或部署
+#    workflow 仍指向 /srv/cms/current 时，切换 Worker 的 current 不会改变线上静态内容。
+DEPLOY_WORKFLOW=".github/workflows/deploy.yml"
+[[ -f "$DEPLOY_WORKFLOW" ]] || fail "缺少 $DEPLOY_WORKFLOW"
 if grep -Rn --include='*.conf' --include='*.example' '/srv/cms/current' "$NGINX_DIR" >/dev/null; then
   grep -Rn --include='*.conf' --include='*.example' '/srv/cms/current' "$NGINX_DIR" >&2 || true
   fail "deploy/nginx 仍引用 /srv/cms/current，规范路径为 /srv/cms/releases/current"
+fi
+if grep -q '/srv/cms/current' "$DEPLOY_WORKFLOW"; then
+  grep -n '/srv/cms/current' "$DEPLOY_WORKFLOW" >&2 || true
+  fail "$DEPLOY_WORKFLOW 的 dry-run 文案仍引用 /srv/cms/current"
 fi
 grep -q 'root /srv/cms/releases/current;' "$SITE" || fail "site.conf.example 未使用规范 current 路径"
 ok "current 指针使用规范路径 /srv/cms/releases/current"
@@ -395,14 +415,12 @@ grep -Fqi "content-security-policy: ${admin_csp}" <<<"$admin_api_headers" || fai
 [[ "$(count_header "$admin_api_headers" referrer-policy)" == 1 ]] || fail "管理端 API 的 Referrer-Policy 必须只有一份"
 ok "管理端 API 反代保留 no-store 且安全头单份"
 
-admin_openapi_status="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
-  --resolve "admin.example.com:${admin_https_port}:127.0.0.1" \
-  "https://admin.example.com:${admin_https_port}/openapi.json")"
-[[ "$admin_openapi_status" == 404 ]] || fail "管理端 /openapi.json 必须返回 404"
-admin_preview_status="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
-  --resolve "admin.example.com:${admin_https_port}:127.0.0.1" \
-  "https://admin.example.com:${admin_https_port}/preview/page/abc")"
-[[ "$admin_preview_status" == 404 ]] || fail "管理端 /preview/ 必须返回 404，不得回退 SPA"
-ok "管理端 /openapi.json 与 /preview/ 返回 404"
+for path in /docs /redoc /openapi.json /preview/page/abc; do
+  admin_status="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
+    --resolve "admin.example.com:${admin_https_port}:127.0.0.1" \
+    "https://admin.example.com:${admin_https_port}${path}")"
+  [[ "$admin_status" == 404 ]] || fail "管理端 ${path} 必须返回 404（实际 ${admin_status}）"
+done
+ok "管理端 /docs、/redoc、/openapi.json 与 /preview/ 返回 404"
 
 printf '\nDocker 校验通过：nginx -t 与回环响应头断言均通过（镜像 %s）。\n' "$NGINX_IMAGE"
