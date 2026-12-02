@@ -10,7 +10,8 @@
  * 校验目标：manifest 中每个内容路径都必须有 HTML 与 page-data，page-data 的
  * `path`/`kind` 必须与 manifest 的路径和资源类型一致；dist 中除频道页
  * （由 channels 派生、不属于 release_items）外不允许出现 manifest 之外的
- * page-data，防止旧内容残留或路径错配被发布。
+ * page-data 或 HTML，频道页本身也必须同时具备 HTML 与 page-data，
+ * 防止旧内容残留或路径错配被发布。
  */
 export class ReleaseManifestError extends Error {
   constructor(message) {
@@ -95,11 +96,13 @@ export function expectedPageDataKind(item) {
 
 /**
  * 校验构建产物清单。
- * entries: [{ routePath, pageDataPath, kind, hasHtml }]，由 CLI 扫描 dist 得到。
- * 频道页 page-data（kind=channel）允许存在于 manifest 之外，因为它们由 channels 派生。
+ * entries: [{ routePath, pageDataPath, kind, hasHtml }]，由 CLI 扫描 dist 的 page-data 得到；
+ * htmlRoutes: dist 中所有 HTML 路由（404.html 由 CLI 排除），用于发现没有 page-data 的残留 HTML。
+ * 频道页（kind=channel）允许存在于 manifest 之外，因为由 channels 派生，但必须同时有 HTML。
  */
-export function verifyBuiltManifest(manifest, entries) {
+export function verifyBuiltManifest(manifest, entries, { htmlRoutes = [] } = {}) {
   if (!Array.isArray(entries)) throw new ReleaseManifestError('构建产物条目必须是数组')
+  if (!Array.isArray(htmlRoutes)) throw new ReleaseManifestError('HTML 路由必须是数组')
 
   const byPath = new Map()
   for (const entry of entries) {
@@ -109,6 +112,14 @@ export function verifyBuiltManifest(manifest, entries) {
       throw new ReleaseManifestError(`构建产物重复出现 page-data：${routePath}`)
     }
     byPath.set(routePath, entry)
+  }
+
+  const htmlRouteSet = new Set()
+  for (const route of htmlRoutes) {
+    if (typeof route !== 'string' || !route.startsWith('/')) {
+      throw new ReleaseManifestError(`HTML 路由必须是站点内绝对路径：${String(route)}`)
+    }
+    htmlRouteSet.add(route)
   }
 
   const manifestPaths = new Set(manifest.items.map((item) => item.path))
@@ -142,12 +153,22 @@ export function verifyBuiltManifest(manifest, entries) {
     if (manifestPaths.has(routePath)) continue
     // 频道页不在 release_items 中，由站点 channels 派生；其他多余 page-data 视为残留/错配。
     if (entry.kind === 'channel') {
+      if (entry.hasHtml !== true) {
+        throw new ReleaseManifestError(`频道页 ${routePath} 缺少 index.html`)
+      }
       extras.push(routePath)
       continue
     }
     throw new ReleaseManifestError(
       `构建产物存在 manifest 之外的 page-data：${routePath}（kind=${entry.kind}）`,
     )
+  }
+
+  // HTML 也必须受 manifest/频道页约束；没有 page-data 的残留 HTML 不会被上面的扫描发现。
+  for (const routePath of htmlRouteSet) {
+    if (manifestPaths.has(routePath)) continue
+    if (byPath.get(routePath)?.kind === 'channel') continue
+    throw new ReleaseManifestError(`构建产物存在 manifest 之外的 HTML：${routePath}`)
   }
 
   return { itemCount: manifest.items.length, channelPaths: extras.sort() }

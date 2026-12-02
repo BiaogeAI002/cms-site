@@ -22,6 +22,11 @@ export const ADMIN_CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
 ].join('; ')
 
+/** HSTS 只作用于 HTTPS 响应，且无法通过 meta 生效，必须由托管层输出。 */
+export const ADMIN_STRICT_TRANSPORT_SECURITY = 'max-age=31536000; includeSubDomains'
+/** 关闭管理端不需要的浏览器能力，降低被嵌入/脚本滥用时的攻击面。 */
+export const ADMIN_PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=()'
+
 /** 管理端 HTML 入口禁止缓存；API 响应的 no-store 由后端按 spec 10.1 设置。 */
 export const ADMIN_HTML_CACHE_CONTROL = 'no-store'
 /** Vite 产物带内容哈希，可安全长期缓存。 */

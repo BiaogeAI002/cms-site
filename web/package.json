@@ -21,6 +21,7 @@
     "test:coverage": "vitest run --coverage",
     "coverage:changed": "node scripts/changed-coverage.mjs",
     "test:visual": "playwright test",
+    "test:visual:stable": "pnpm test:visual && pnpm test:visual",
     "test:visual:update": "playwright test --update-snapshots",
     "ci:web": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:coverage && pnpm build && pnpm check:api",
     "test:visual:install": "playwright install chromium-headless-shell"
