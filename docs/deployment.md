@@ -1,0 +1,723 @@
+# cms-site 部署方案（M4）
+
+- **文档状态**：方案设计稿，未实际部署，不包含基础设施代码
+- **基线**：`main` @ `a6f7101`（M0：范围与契约冻结、仓库脚手架）
+- **日期**：2026-12-02
+- **关联文档**：[产品与技术规格](./spec.md)、[数据模型](./data-model.md)、[安全验收标准](./security-ac.md)、[CI 门禁](./ci-gates.md)、[验收测试计划](./acceptance-tests.md)、[API 契约](../contracts/openapi.yaml)
+
+**标记约定**：
+
+- **已实现**：当前 `main` 可验证的行为。
+- **设计中**：规格、数据模型或契约已定义，代码在 M1–M3 落地（主要是业务端点与发布 Worker）。
+- **假设 D-xx**：本文推进所需、但仓库尚无实现或选型的事项；上线前必须评审确认。
+
+> M0 当前只实现 `/healthz`；除该端点外的接口按 `contracts/openapi.yaml` 设计，M1–M3 落地。本文不会把设计中的能力描述为已可用。
+
+## 1. 当前实现边界与假设
+
+### 1.1 已实现 / 未实现
+
+| 能力 | 当前状态 | 依据 |
+| --- | --- | --- |
+| 后端骨架 | **已实现**：`create_app`、`/healthz`、统一错误结构、`X-Request-ID`、CORS 白名单、生产配置校验 | `backend/app/main.py`、`backend/app/errors.py`、`backend/app/config.py` |
+| 业务 API | **未实现**：契约定义 61 个操作，运行时只暴露 `/healthz` | `README.md`、`contracts/openapi.yaml`、`scripts/check_contract.py` |
+| 数据库 | 引擎与会话工厂**已实现**；`0001_baseline` 为空基线，业务表按数据模型在 M1–M3 迁移 | `backend/app/db.py`、`backend/alembic/versions/0001_baseline.py`、`docs/data-model.md` |
+| 发布 Worker | **未实现**，只有领域说明：不可变快照、outbox/job_runs 租约、回滚指针 | `backend/app/cms/publishing/__init__.py` |
+| 管理端 | **M0 壳**：Vue 3 + Vite，history 路由，默认部署在根路径 | `web/admin/` |
+| 公开站点 | **M0 壳**：Vite 客户端构建 + SSR 预渲染单页；整站发布归 M3 Worker | `web/site/package.json`、`web/site/scripts/prerender.mjs`、`web/README.md` |
+| CI | `quality` 与 `contract` 两个 PR/main 门禁；根 CI 尚未覆盖 `web/` | `.github/workflows/ci.yml`、`web/README.md` |
+| 部署资产 | **无** Dockerfile、Nginx 配置、部署 workflow、监控/备份配置 | 仓库检索 |
+
+### 1.2 假设清单
+
+| 编号 | 假设 |
+| --- | --- |
+| D-01 | 生产运行在 Linux 主机上，TLS 终止在 Nginx 或云负载均衡；使用 systemd 还是容器编排尚未决定。 |
+| D-02 | 首次上线采用单机拓扑；可扩展拓扑作为演进方向，不作为 M4 首发的强制条件。 |
+| D-03 | 管理端与公开站点使用不同主机名（如 `admin.example.com`、`www.example.com`）。若最终选择同域 `/admin/`，需在 M2 调整 Vite `base` 与 Nginx 路由；当前 `web/admin/src/router.ts` 使用 `import.meta.env.BASE_URL`，已留出该入口。 |
+| D-04 | MVP 的发布产物与媒体落本地磁盘，沿用 spec A-05/A-06；CDN 与对象存储供应商未定（spec 第 15 章）。 |
+| D-05 | 发布 Worker 与 API 使用同一代码库、以独立进程部署（spec A-06）；Worker 入口和进程管理方式尚未实现，本文命令为方案建议。 |
+| D-06 | 异步队列只使用 MySQL 的 `outbox_events`/`job_runs`，不引入 Redis、Celery 或外部消息队列（spec 7.6）。 |
+| D-07 | 可观测性后端（Prometheus/Grafana、云日志等）未选型；本文的指标与告警是建议清单，阈值需在 M4 压测后校准。 |
+| D-08 | Worker 专用环境变量（`CMS_RELEASES_ROOT` 等）当前不存在；这些名称是方案建议，落地时必须同步 `config.py`、`.env.example`、`DEVELOPMENT.md` 与测试。 |
+| D-09 | 部署流水线基于 GitHub Actions；镜像仓库、目标主机与 OIDC/密钥注入方式未定；当前仓库没有 Dockerfile，也没有部署 workflow。 |
+| D-10 | 备份采用 MySQL 每日全量 + binlog、媒体与发布目录文件级备份；备份介质、保留周期与工具（mysqldump/XtraBackup）待定，RPO/RTO 目标沿用 spec 第 12 章。 |
+| D-11 | 多实例部署时，限速状态必须放在共享存储（AC-SEC-16）；共享存储选型未定。 |
+| D-12 | 当前 `CMS_SECRET_KEY` 是单密钥、没有 key ring；轮换会让现有会话与预览令牌立即失效，必须按维护窗口执行。 |
+| D-13 | 机器规格、API 进程数与发布频率未定；性能目标沿用 spec 第 12 章：公开端 p95 ≤ 100 ms、管理端普通接口 p95 ≤ 300 ms、500 页规模发布构建 ≤ 120 s。 |
+| D-14 | M0 的 `web/site` 产物是单页演示壳；M3 由发布 Worker 复用 SSR 渲染思路生成整站。生产公开产物归 Worker 管理，CI 不直接写 `current` 指针。 |
+| D-15 | 本文出现的 `/srv/cms/...`、`/etc/cms/...`、`cms` 运行用户等路径与账户是建议值，实施时以主机规范为准。 |
+| D-16 | `/healthz` 保持为存活探针，不访问数据库；就绪探针 `/readyz` 与指标端点 `/metrics` 尚未实现。新增运行时路径必须先更新 OpenAPI 契约与追踪链，否则契约覆盖检查会失败。 |
+
+### 1.3 目标与非目标
+
+**目标**：给出管理端、FastAPI 后端、MySQL、公开站点 SSG 产物、发布 Worker 的生产拓扑；定义发布、回滚、配置、安全、可观测性与 CI/CD 的落地方案；列出上线前必须关闭的检查项。
+
+**非目标**：本文不实际部署、不提供 IaC、不修改代码、不选定 CDN/对象存储/监控供应商；供应商选择仍以 spec 第 15 章的未决项为准。
+
+## 2. 目标拓扑
+
+### 2.1 组件与职责
+
+| 组件 | 职责 | 单机运行形态 | 可扩展形态 | 状态 |
+| --- | --- | --- | --- | --- |
+| 入口 Nginx / 负载均衡 | TLS 终止、静态文件、反向代理、安全响应头 | 单机 Nginx | 云 LB + CDN/WAF | 未入库 |
+| FastAPI API | 管理端与公开端 API、`/healthz` | uvicorn 进程（systemd） | 多实例无状态 | 骨架已实现 |
+| MySQL 8.0+ | 业务数据、`outbox_events`、`job_runs`、审计 | 单实例，仅监听本机/内网 | 托管 HA + 备份/PITR | 基线迁移 |
+| 发布 Worker | 领取 outbox、构建/激活/回滚发布快照 | 与 API 同代码库的独立进程 | 多 Worker 租约竞争 | M3 |
+| 管理端 | 运营界面 | Nginx 静态目录 | 静态目录 + CDN（HTML 不缓存） | M0 壳 |
+| 公开站点 | 访客页面与资源 | Nginx 读取 `current` 快照目录 | 对象存储 + CDN | M0 单页示例；M3 整站 |
+| 媒体存储 | 上传图片与 PDF | 本地目录 | 对象存储/媒体域名 | M2 |
+| 备份与监控 | 备份、指标、告警、日志汇聚 | 主机外 | 托管服务 | 未实现 |
+
+### 2.2 单机拓扑（MVP 默认）
+
+单机把 Nginx、API、Worker、MySQL 与发布产物放在同一台主机，用进程边界隔离职责；适合首次上线与中小流量站点。
+
+```mermaid
+flowchart TB
+  subgraph Host["单机（D-02）"]
+    N["Nginx<br/>TLS 终止 / 静态 / 反代"]
+    API["FastAPI API<br/>uvicorn"]
+    W["发布 Worker<br/>同代码库独立进程"]
+    DB[("MySQL 8.0")]
+    REL["/srv/cms/releases<br/>不可变快照"]
+    CUR["/srv/cms/current<br/>符号链接"]
+    MEDIA["/srv/cms/media"]
+    ADMIN["/srv/cms/admin"]
+  end
+  U1["运营 / 编辑"] -->|HTTPS admin| N
+  U2["访客"] -->|HTTPS www| N
+  N -->|"/api/v1 /public/v1 /healthz"| API
+  N -->|"管理端静态"| ADMIN
+  N -->|"公开站点静态"| CUR
+  N -->|"/media"| MEDIA
+  API --> DB
+  W --> DB
+  W --> REL
+  REL --- CUR
+  API --> MEDIA
+  BK["备份与监控（主机外）"] -.-> DB
+  BK -.-> REL
+  BK -.-> MEDIA
+```
+
+**请求路径**：
+
+1. 编辑访问 `https://admin.example.com`，Nginx 返回管理端静态文件；管理端调用同域 `/api/v1/*`，Nginx 反向代理到 `127.0.0.1:8000`，Cookie 会话与 CSRF 均按 spec 4.3 处理。
+2. 访客访问 `https://www.example.com`，Nginx 直接返回 `current` 快照中的静态文件；页面不依赖 API 运行时。`/media/` 映射媒体目录。
+3. 健康检查访问 `https://admin.example.com/healthz` 或内网 `http://127.0.0.1:8000/healthz`。生产环境的 `/docs` 已由应用关闭，`/openapi.json` 仍存在，需在 Nginx 层限制（见 6.2）。
+4. `/public/v1/*` 是当前已激活发布快照的只读投影，供验收、缓存层或外部 SSG 使用；它不是新批次构建的数据来源（见 3.2）。
+
+**进程**：
+
+| 进程 | 启动方式 | 监听 | 说明 |
+| --- | --- | --- | --- |
+| Nginx | 系统服务 | `0.0.0.0:80/443` | 仅它对外暴露；应用端口不直接公开。 |
+| API | systemd，`uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --workers 2` | `127.0.0.1:8000` | `--workers` 数量按 CPU/内存压测调整；每个进程独立连接池。 |
+| Worker | systemd，入口由 M3 提供（假设 D-05） | 不监听端口 | 只连接 MySQL 与发布/媒体目录；不与 API 共用进程。 |
+| MySQL | 系统服务或容器 | `127.0.0.1:3306` / 私网 | 不对公网开放；`utf8mb4`、UTC、InnoDB。 |
+
+**目录与权限（建议值，D-15）**：
+
+| 路径 | 权限 | 用途 |
+| --- | --- | --- |
+| `/srv/cms/releases/<release_id>/` | `cms` 可写；Nginx 只读 | 每次发布的不可变快照，永不原地覆盖。 |
+| `/srv/cms/current` | 指向 `releases/<release_id>` 的符号链接 | 线上公开站点根目录。 |
+| `/srv/cms/media/` | API/Worker 可写；Nginx 只读 | M2 起上传的图片与 PDF。 |
+| `/srv/cms/admin/` | 部署用户可写；Nginx 只读 | 管理端静态构建产物。 |
+| `/etc/cms/cms.env` | `root:cms 0640` | 生产环境变量，不写入镜像与仓库。 |
+| `/var/log/cms/` | `cms` 可写 | 应用与 Worker 日志，交给 logrotate/采集器。 |
+
+**Nginx 路由建议**：
+
+| 主机 / 路径 | 配置要点 |
+| --- | --- |
+| `www.example.com /` | `root /srv/cms/current`；`try_files $uri $uri/index.html =404`；HTML 短缓存，带哈希静态资源长缓存。 |
+| `www.example.com /media/` | `alias /srv/cms/media/`；启用 `X-Content-Type-Options: nosniff`；PDF 使用 `Content-Disposition: attachment`。 |
+| `admin.example.com /` | `root /srv/cms/admin`；SPA 回退 `try_files $uri /index.html`；HTML `Cache-Control: no-store`。 |
+| `admin.example.com /api/v1/` | 反向代理到 `127.0.0.1:8000`；透传 `X-Request-ID`、`X-CSRF-Token`、`Idempotency-Key`；`client_max_body_size` 与 `CMS_UPLOAD_MAX_BYTES` 对齐（默认 10 MiB）。 |
+| `admin.example.com /healthz` | 反向代理到 API；也可仅供内网/探针使用。 |
+| `admin.example.com /docs`、`/redoc` | 生产环境应用已返回 404，边缘再显式拒绝。 |
+| `admin.example.com /openapi.json` | 应用仍暴露；建议 Nginx `deny all` 或仅允许内网/CI。 |
+
+**单机限制**：主机、MySQL 或磁盘任一故障都会中断服务；单机不满足 spec 第 12 章的 99.9% 可用性目标。它适合首发与内部运营，正式 SLA 需要 2.3 的冗余拓扑或至少托管数据库 + 快速恢复演练。
+
+### 2.3 可扩展拓扑
+
+可扩展拓扑把无状态 API、发布构建、数据库与静态内容分别扩展；关键是保持“数据库指针是唯一事实来源”，文件系统/对象存储的 `current` 只做幂等同步。
+
+```mermaid
+flowchart TB
+  CDN["CDN / WAF"] --> LB["负载均衡 / TLS"]
+  LB --> A1["FastAPI API 1"]
+  LB --> A2["FastAPI API 2"]
+  LB --> ADM["管理端静态源"]
+  A1 --> DB[("MySQL 8.0 主库<br/>HA / 托管")]
+  A2 --> DB
+  W1["Worker 1"] --> DB
+  W2["Worker 2"] --> DB
+  W1 --> OS[("对象存储<br/>releases/")]
+  W2 --> OS
+  OS --> CDN
+  A1 --> MEDIA[("对象存储 / 媒体域名")]
+  A2 --> MEDIA
+  MEDIA --> CDN
+  LOG["集中日志 / 指标 / 告警"] --- A1
+  LOG --- A2
+  LOG --- W1
+  RL["共享限流存储"] --- A1
+  RL --- A2
+```
+
+**前置条件**：
+
+1. **API 无状态**：会话存 `sessions` 表（`docs/data-model.md` 3.3），不在本机内存保存登录态；所有实例使用同一个 `CMS_SECRET_KEY`；限速使用共享存储（D-11），不能退化为单实例内存限速（AC-SEC-16）。
+2. **媒体与产物外置**：媒体从本地目录切到对象存储/媒体域名（spec A-05）；发布产物上传对象存储的不可变前缀，`current` 用版本清单或前缀指针表达。
+3. **Worker 池**：多个 Worker 通过 `SELECT ... FOR UPDATE SKIP LOCKED` 与 `job_runs` 租约竞争，`lease_generation` 阻止失去租约的旧进程写回；产物目录按 `release_id` 唯一，不能共享可变目录。
+4. **数据库**：托管 MySQL 8.0+，开启自动备份与 binlog/PITR；应用连接主库。若未来引入只读副本，发布指针与发布状态必须读主库，不能读有延迟的副本。
+5. **管理面**：管理端使用独立域名，叠加 VPN、IP 白名单或 WAF；管理端 HTML 不进 CDN 缓存。
+6. **入口**：CDN 只缓存公开站点与公开只读接口；登录、管理 API 与 `/healthz` 不缓存。
+
+### 2.4 单机与可扩展的取舍
+
+| 维度 | 单机拓扑 | 可扩展拓扑 |
+| --- | --- | --- |
+| 初始成本 | 低：一台主机 + 本地 MySQL | 高：LB、托管数据库、对象存储、CDN、监控 |
+| 运维复杂度 | 低，但备份/恢复/升级都在同一台机器 | 高，需要基础设施与发布平台能力 |
+| 可用性 | 单点故障；不满足 99.9% 目标 | 可消除应用与静态层单点；数据库仍是关键依赖 |
+| 扩展方式 | 纵向升配；发布构建与 API 抢 CPU/磁盘 | API 水平扩展、Worker 水平扩展、CDN 分担流量 |
+| 发布构建 | Worker 与 API 同机，构建可能影响管理端延迟 | 独立 Worker 池，构建资源与在线服务隔离 |
+| 故障半径 | 主机级故障影响全部能力 | 单实例故障由 LB 摘除；需处理跨实例一致性 |
+| 适用阶段 | M4 首发、中小站点、预算有限 | 有明确 SLA、流量增长或需要独立扩展发布能力 |
+
+**建议**：M4 首次上线按单机落地，但所有接口与 Worker 设计保持“可迁移到对象存储/多实例”的边界（会话入库、租约入库、产物不可变、指针 CAS）；当业务要求 99.9% 可用性或发布构建影响在线延迟时，按 2.3 迁移。
+
+## 3. 发布流程
+
+### 3.1 发布状态与端到端步骤
+
+发布批次状态（SM-002）：`queued → running → succeeded | failed`；租约过期可回到 `queued`；`failed` 只能通过重试接口重新入队。终态批次不可回退。
+
+```mermaid
+sequenceDiagram
+  participant E as 编辑
+  participant API as FastAPI
+  participant DB as MySQL
+  participant W as 发布 Worker
+  participant FS as 产物存储
+  participant N as Nginx / CDN
+  E->>API: POST /api/v1/publishing/releases<br/>Idempotency-Key
+  API->>DB: 同一事务写 releases(queued) + outbox_events
+  API-->>E: 202 Accepted + release_id
+  W->>DB: SELECT ... FOR UPDATE SKIP LOCKED 领取 outbox
+  W->>DB: 写 job_runs(lease_owner, lease_until, lease_generation)
+  W->>DB: 读取 approved 修订、站点配置与导航
+  W->>DB: 冻结 release_items 与 snapshot_manifest
+  W->>FS: 写入 releases/{release_id}/ 不可变产物
+  W->>DB: CAS publish_slots.version 切换 current_release_id
+  alt CAS 成功
+    W->>FS: 幂等同步 current 指针
+    W->>DB: release=succeeded，内容 published_revision 更新
+    N-->>N: 后续请求读取新快照
+  else 构建失败或 CAS 失败
+    W->>DB: release=failed，current 不变
+  end
+```
+
+按 spec 7.6 与 `docs/data-model.md` 7.4/7.5，落地顺序如下：
+
+1. 编辑调用 `POST /api/v1/publishing/releases`（API-046），必须携带 `Idempotency-Key`（spec A-17）。服务端在**同一数据库事务**写入 `releases(status=queued, base_slot_version=publish_slots.version)` 与 `outbox_events(event_type=release.requested)`，返回 202。24 小时内相同幂等键映射到同一 `release_id`，重复提交不重复构建。
+2. Worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取 outbox 任务，在 `job_runs` 写入 `lease_owner`、`lease_until`、递增的 `lease_generation`；`UNIQUE (site_id, kind, idempotency_key)` 防止同一批次重复执行。
+3. Worker 重新读取所有 `approved` 且 `approved_revision_id = current_revision_id` 的内容、站点配置与导航，冻结到 `release_items.snapshot`，生成 `snapshot_manifest` 与 `snapshot_hash`。
+4. 在 `releases/<release_id>/` 构建不可变产物：页面/文章 HTML、`sitemap.xml`、`robots.txt`、重定向规则、静态资源与产物清单。历史批次目录绝不覆盖。
+5. 激活以 `publish_slots` 的 CAS 为准：`UPDATE ... SET current_release_id = :release_id, version = version + 1 WHERE version = :base_slot_version`。受影响行数为 1 才更新内容 `published_revision`、把批次标为 `succeeded/active`；为 0 表示已有更新的批次激活，本批次按陈旧发布失败，线上不变。
+6. 文件系统/对象存储的 `current` 指针随后幂等同步；数据库是事实来源，`activation_state=unknown` 由核对任务根据数据库指针修复。spec 7.6 把指针切换写在事务步骤中，data-model 7.5 用 CAS + `activation_state` 细化了崩溃恢复；两处顺序存在差异，本文按 data-model 的“数据库 CAS 优先、指针幂等同步”描述，需在 M3 设计评审统一并同步文档。
+7. 任一步失败：批次标记 `failed`，记录脱敏摘要错误（不写堆栈/秘密），`current` 保持原值，线上不受影响；outbox 任务按重试策略重新可领取。
+8. 租约到期未续租：其他 Worker 可接管；旧 Worker 的写回必须同时满足 `lease_generation`、`status='running'` 与最新资源版本，否则丢弃。
+9. 重试：`POST /api/v1/publishing/releases/{release_id}/retry`（API-061）只允许 `failed` 批次回到 `queued`，复用原内容选择，产生新的执行记录与独立产物目录。
+10. 下线：`POST /pages/{id}/unpublish` 或 `/articles/{id}/unpublish` 把内容置为 `offline`，同事务创建 `trigger=unpublish` 的新批次；Worker 构建一份不含目标路径的新快照并走同一 CAS，历史快照保留。
+11. 回滚：`POST /api/v1/publishing/rollback`（API-049）指定一个 `succeeded` 批次，创建 `trigger=rollback` 的新批次，复用目标 `release_items/artifacts` 与路径清单，经新的 CAS 激活；不重新构建内容，不修改历史批次。
+
+### 3.2 SSG 构建
+
+**当前实现（M0）**：`pnpm --filter @cms/site build` 先做 Vite 客户端构建，生成 `dist/index.html` 与静态资源；再做 Vite SSR 构建 `src/entry-server.ts`；`scripts/prerender.mjs` 用 `vue/server-renderer` 的 `renderToString` 结果替换 `<!--app-html-->`，随后删除临时 `dist/server`。产物是可静态托管的单页 HTML，客户端启动时对预渲染内容做 hydration。当前只有一个占位页面，不连接后端。
+
+**M3 整站构建**：Worker 复用同一 SSR 渲染思路，为每个页面/文章生成 HTML，并生成 `sitemap.xml`、`robots.txt`、重定向规则与资源清单。构建数据来源需要明确：
+
+- spec 7.6 与 data-model 7.5 规定 Worker 直接读取 `approved` 修订、站点配置与导航，并冻结为 `release_items.snapshot`；HTML 必须来自这些冻结数据，不能读取草稿表的“当前值”。
+- data-model 第 11 章规定 `/public/v1/*` 只返回**当前已激活快照**，因此不能用公开端读取一个尚未激活的新批次。如果 M3 选择通过内部只读接口取数，该接口必须只在 Worker 内网可达并复用同一仓储；这是实现细节，需在 M3 设计评审确认。
+- 公开端只读模型用于验收、缓存层或外部 SSG；它与 Worker 构建数据的区别必须在实现中保持，避免“发布前内容泄漏”或“新批次读到旧快照”。
+
+**产物内容**：
+
+| 产物 | 生成者 | 说明 |
+| --- | --- | --- |
+| 页面/文章 HTML | Worker | 每个公开路径一个文件；包含 SEO meta、canonical、JSON-LD。 |
+| `sitemap.xml` | Worker | 只包含当前快照中已发布内容（AC-019）。 |
+| `robots.txt` | Worker | 包含 sitemap 地址；预览与管理路径统一 Disallow。 |
+| 重定向规则 | Worker | 随批次冻结；公开端 `GET /public/v1/redirects` 读取快照；生成时禁止链式与循环（spec 9 / AC-020）。 |
+| 静态资源 | Worker / 站点构建 | Vite 带哈希资源；每个快照自包含，避免回滚后引用被覆盖的资源。 |
+| 产物清单 | Worker | 每个文件的路径、sha256、大小，对应 `release_artifacts`；激活前完成写入。 |
+
+**性能约束**：spec 第 12 章要求 500 页规模发布构建 ≤ 120 s。Worker 的并发度、模板缓存与磁盘 I/O 需在 M4 压测中验证；单机部署时构建会与 API 争抢 CPU/磁盘，建议限制 Worker 并发、使用 `nice`/cgroup，并把发布安排在低峰期。
+
+### 3.3 产物上传与缓存刷新
+
+**本地文件系统（MVP）**：
+
+1. Worker 写入临时目录 `releases/.tmp-<release_id>-<attempt>/`，完成后 `fsync` 并原子 `rename` 为 `releases/<release_id>/`；中途失败只清理临时目录，不影响历史批次。
+2. 全部文件写入并计算 sha256 后，执行 3.1 第 5 步的数据库 CAS。
+3. CAS 成功后原子替换符号链接：先创建 `current.tmp` 指向新目录，再 `mv -T current.tmp current`；Nginx 每个请求解析符号链接，无需 reload。
+4. 校验：抽样或全量比对 `release_artifacts.sha256` 与磁盘文件；失败时标记 `activation_state=unknown` 并触发核对，而不是直接回滚数据库。
+5. 清理：按保留策略删除过期批次目录；`current`、最近成功批次与回滚目标不得删除。清理任务必须幂等并可重入。
+
+**对象存储 + CDN（演进）**：
+
+1. 产物上传到不可变前缀 `releases/<release_id>/`，设置正确 Content-Type 与校验值；上传完成前不得切换指针。
+2. 上传完成后执行数据库 CAS；成功后更新对象存储/CDN 的 `current` 清单（版本文件或键前缀）。
+3. 刷新缓存：只清除 HTML 入口、`sitemap.xml`、`robots.txt` 与重定向清单；带内容哈希的静态资源长期缓存，不需要清除。
+4. 刷新失败可重试；HTML 使用短 TTL（建议 60 s，按业务调整）作为兜底，避免 CDN 长期返回旧页面。刷新任务必须幂等并记录 release_id。
+5. 旧前缀按保留策略清理；回滚目标与当前批次不得清理。
+
+**缓存头建议**：
+
+| 资源 | `Cache-Control` | 说明 |
+| --- | --- | --- |
+| 公开 HTML | `public, max-age=60, must-revalidate` | 短缓存 + 回源；CDN 刷新失败时最多旧 60 s。 |
+| 带哈希静态资源 | `public, max-age=31536000, immutable` | 内容寻址，可长期缓存。 |
+| `sitemap.xml` / `robots.txt` | `public, max-age=300` | 发布后主动刷新。 |
+| 管理端 `index.html` | `no-store` | 避免旧壳引用已删除的 chunk。 |
+| 管理端带哈希资源 | `public, max-age=31536000, immutable` | 版本化资源。 |
+| 管理 API | `no-store` | spec 10.1 要求；M4 上线前验证实现。 |
+| 公开只读 API | `public, max-age=60` | 可按站点/CDN 策略调整。 |
+
+### 3.4 失败、重试与回滚
+
+| 场景 | 处理 | 线上影响 | 恢复动作 |
+| --- | --- | --- | --- |
+| 构建报错（模板、磁盘、依赖） | 批次 `failed`，记录脱敏摘要；outbox 可重试 | 无，`current` 不变 | 修复后调用 retry，生成新尝试与新目录 |
+| CAS 版本冲突（已有更新批次激活） | 本批次 `failed`，不覆盖指针 | 无 | 由最新批次胜出；必要时对新批次重试 |
+| 租约丢失/Worker 崩溃 | 其他 Worker 在 `lease_until` 后接管；旧代际不能写回 | 无 | 新 Worker 继续；核对 `job_runs` 与 `activation_state` |
+| 指针同步失败（符号链接/CDN 清单） | 数据库已激活，`activation_state=unknown` | 可能短暂不一致 | 核对任务按数据库指针幂等修复；CDN 重试刷新 |
+| 产物校验失败（sha256 不匹配） | 阻止激活或标记异常 | 无（未激活） | 重新构建；不要手改历史目录 |
+| 磁盘满/对象存储限流 | 批次失败或退避重试 | 无 | 扩容/清理过期批次后重试 |
+| 数据库不可用 | 无法创建/激活批次；发布排队 | 线上静态站点可继续服务 | 恢复数据库后重试；检查 outbox 积压 |
+
+**内容回滚**：
+
+- 只允许回滚到 `succeeded` 批次；创建新的 `trigger=rollback` 批次，复用目标快照的 `release_items/artifacts`，通过新的 CAS 激活，秒级完成，不重新渲染。
+- 回滚请求同样必须带 `Idempotency-Key`；24 小时内重复提交返回同一批次，不产生重复回滚。
+- 回滚后各内容的 `published_revision` 更新为目标快照中的值；历史批次与产物保留。
+- 若目标产物损坏或丢失，先校验 `release_artifacts.sha256`；无法恢复时按冻结的 `release_items.snapshot` 重新构建一个**新批次**，不要覆盖原批次目录或伪造成功状态。
+
+**保留策略**：至少保留当前批次、最近若干成功批次与仍在引用的回滚目标；`release_artifacts`、`job_runs`、审计日志不随产物清理而删除。具体保留数量按磁盘容量与合规要求确定（假设 D-10）。
+
+### 3.5 Worker 运行与租约细节
+
+- **领取**：单事务内 `SELECT ... FOR UPDATE SKIP LOCKED` 选可领取的 outbox 行，更新为 `claimed`，同时写/更新 `job_runs`。`idempotency_key` 由 `release_id + kind` 等业务键生成，唯一约束防重复。
+- **续租**：建议租约 60 s、每 1/3 租期（约 20 s）续租一次（D-08 中 `CMS_WORKER_LEASE_SECONDS`）；构建耗时超过租约时必须续租，否则其他 Worker 会接管。
+- **写回保护**：所有业务写回同时校验 `lease_generation`、`status='running'`、`expected_resource_version`；任一不匹配就放弃写回并记录日志，不能覆盖新执行。
+- **优雅退出**：收到 SIGTERM 后停止领取新任务，尽量在租约内完成当前批次；超时则释放租约退出，由其他 Worker 接管。不要强行把 `running` 改成 `succeeded`。
+- **核对任务**：定期处理过期租约、`activation_state=unknown`、长期 `pending` 的 outbox、孤立临时目录与超保留期产物；核对逻辑必须幂等。
+- **可观测字段**：每次执行记录 `release_id`、`job_run_id`、`attempt`、`lease_generation`、开始/结束时间、耗时、失败摘要与产物哈希；指标见 5.3。
+
+### 3.6 Worker 部署约束
+
+1. **同代码库、同版本**：API 与 Worker 从同一提交/镜像构建，避免 Worker 生成与 API 契约不一致的产物。
+2. **迁移先行**：部署顺序为数据库迁移 → API → Worker；滚动发布期间旧 Worker 可能仍在运行，迁移必须向后兼容（expand/contract），不能删除旧代码仍读取的列。
+3. **不与 API 争资源**：单机部署时通过 cgroup/nice 限制 Worker CPU 与 I/O；构建期间监控 API p95，必要时把发布移到低峰或拆分到独立主机。
+4. **不监听公网端口**：Worker 没有 HTTP 入口；仅需数据库、发布目录/对象存储与日志采集的出站权限。
+5. **版本可见**：建议在发布批次备注或审计中记录 Worker 版本，便于排查“同一内容不同产物”的问题；当前数据模型没有独立字段，落地时确定承载位置。
+
+## 4. 配置与密钥
+
+### 4.1 已实现的环境变量
+
+配置由 pydantic-settings 读取，前缀 `CMS_`，同时读取工作目录下的 `.env`。生产环境建议只注入真实环境变量，`.env` 文件仅用于本地开发；如保留文件，权限必须为 `0600`/`0640` 且属主为运行用户。
+
+| 变量 | 默认值 | 作用与约束 | 状态 |
+| --- | --- | --- | --- |
+| `CMS_ENV` | `dev` | `dev` / `test` / `prod`；`prod` 关闭交互式文档并触发安全校验 | 已实现 |
+| `CMS_SERVICE_NAME` | `cms-site-backend` | `/healthz` 返回的服务名 | 已实现 |
+| `CMS_API_PREFIX` | `/api/v1` | 管理端前缀；M0 路由尚未使用该值 | 已实现字段，未接线 |
+| `CMS_PUBLIC_PREFIX` | `/public/v1` | 公开端前缀；M0 路由尚未使用该值 | 已实现字段，未接线 |
+| `CMS_DATABASE_URL` | `mysql+pymysql://cms:cms@127.0.0.1:3306/cms` | SQLAlchemy 连接串；生产必须替换默认凭据 | 已实现 |
+| `CMS_SECRET_KEY` | 进程内随机生成 | 会话与预览令牌签名；生产必须显式设置且 ≥ 32 字符 | 已实现 |
+| `CMS_SESSION_COOKIE_NAME` | `cms_session` | 会话 Cookie 名 | 已实现 |
+| `CMS_SESSION_TTL_SECONDS` | `28800` | 会话有效期（8 小时） | 已实现 |
+| `CMS_COOKIE_SECURE` | `false` | 生产必须为 `true`，否则拒绝启动 | 已实现 |
+| `CMS_COOKIE_HTTPONLY` | `true` | 生产必须保持 `true` | 已实现 |
+| `CMS_COOKIE_SAMESITE` | `lax` | `lax` / `strict` / `none`；`none` 必须配合 Secure | 已实现 |
+| `CMS_PREVIEW_TOKEN_TTL_SECONDS` | `1800` | 预览令牌有效期（30 分钟） | 已实现 |
+| `CMS_UPLOAD_MAX_BYTES` | `10485760` | 上传大小上限（10 MiB），与 Nginx `client_max_body_size` 对齐 | 已实现 |
+| `CMS_ALLOWED_ORIGINS` | `[]` | CORS 白名单，JSON 数组；含 `*` 时拒绝启动 | 已实现 |
+| `CMS_LOG_LEVEL` | `INFO` | 传给 `logging.basicConfig`；未做枚举校验 | 已实现 |
+
+### 4.2 生产校验与已知缺口
+
+**已由 `Settings` 强制（`backend/app/config.py`）**：
+
+- `CMS_ENV=prod` 时，`CMS_SECRET_KEY` 必须由环境显式提供；未提供时进程拒绝启动。
+- `CMS_SECRET_KEY` 最短 32 字符；空值或过短会被拒绝。
+- `CMS_ENV=prod` 时 `CMS_COOKIE_SECURE=true`、`CMS_COOKIE_HTTPONLY=true`，否则拒绝启动。
+- `CMS_COOKIE_SAMESITE=none` 且 `CMS_COOKIE_SECURE=false` 时拒绝启动。
+- `CMS_ALLOWED_ORIGINS` 含 `*` 时拒绝启动。
+- `/docs` 只在非生产环境开放，`/redoc` 始终关闭；`/openapi.json` 在生产仍保留，需由入口限制。
+- `CMS_ENV=dev` 启动时打印非生产配置警告。
+
+**尚未由代码强制、必须由部署检查补偿**：
+
+| 缺口 | 风险 | 补偿措施 |
+| --- | --- | --- |
+| 生产 `CMS_DATABASE_URL` 仍可指向 `.env.example` 的默认 `cms:cms` | AC-SEC-23 第 4 条要求不得使用默认凭据 | 上线检查表强制核对；建议后续在配置校验中拒绝默认值 |
+| `/openapi.json` 在生产仍可访问 | 暴露接口结构 | Nginx 仅允许内网/CI 访问，或 `deny all` |
+| `CMS_LOG_LEVEL` 无枚举校验 | 配错导致启动失败或日志过少 | 部署模板固定 `INFO`，变更走评审 |
+| 生产 CORS 来源未强制 HTTPS | 误配 HTTP 来源会削弱 Cookie 保护 | 检查表核对所有来源为 `https://`；建议后续加校验 |
+| 限速、CSRF、认证尚未实现（M1） | M4 前无法满足 AC-SEC-15/16 与登录安全 | 按里程碑实现并接入共享限流存储；未完成不得上线 |
+
+### 4.3 Worker / 部署建议变量（未实现）
+
+以下变量**当前代码不存在**，仅用于 Worker 落地时统一配置；实施时必须同步 `config.py`、`.env.example`、`DEVELOPMENT.md`、测试与部署模板。
+
+| 变量 | 建议默认值 | 用途 |
+| --- | --- | --- |
+| `CMS_RELEASES_ROOT` | `/srv/cms/releases` | 不可变发布目录根。 |
+| `CMS_CURRENT_POINTER` | `/srv/cms/current` | 线上快照符号链接/指针。 |
+| `CMS_MEDIA_ROOT` | `/srv/cms/media` | 媒体文件根目录。 |
+| `CMS_SITE_KEY` | 固定站点 UUID/短名 | 单站点上下文（spec A-01）；不得由请求参数覆盖。 |
+| `CMS_WORKER_ID` | 主机名 + PID | 写入 `job_runs.lease_owner`，便于定位执行者。 |
+| `CMS_WORKER_LEASE_SECONDS` | `60` | 租约时长；续租间隔取其 1/3。 |
+| `CMS_WORKER_POLL_INTERVAL_SECONDS` | `5` | 无任务时的轮询间隔。 |
+| `CMS_WORKER_CONCURRENCY` | `1` | 单 Worker 并行构建数；按 CPU/磁盘压测调整。 |
+| `CMS_RELEASE_RETENTION` | `20` | 保留的成功批次数量；当前批次与回滚目标优先。 |
+| `CMS_BUILD_TIMEOUT_SECONDS` | 按 500 页 120 s 目标留足余量 | 超时把批次标为失败，避免无限占用租约。 |
+
+### 4.4 密钥管理
+
+1. **来源**：生产密钥放在 systemd `EnvironmentFile`（`/etc/cms/cms.env`，`root:cms 0640`）、容器 secret 或云密钥管理服务；不要写进镜像、仓库、CI 日志或发布产物。
+2. **CI**：GitHub Actions 使用 Environment secrets 或 OIDC 换取短期凭据（D-09）；PR 工作流不接触部署密钥，fork PR 不得获得 secrets。
+3. **数据库账户**：建议分离 `cms_app`（业务 DML）、`cms_migrate`（DDL/迁移）、`cms_backup`（备份读取）三个账户，最小权限；应用账户不持有 `GRANT`/`DROP` 权限。
+4. **轮换**：`CMS_SECRET_KEY` 当前是单密钥（D-12），轮换会使现有会话与预览令牌立即失效，需要维护窗口并提前通知；数据库密码轮换与部署流水线联动，避免应用重启后连不上。
+5. **仓库卫生**：`.gitignore` 已忽略 `.env`、`.env.*`（保留 `.env.example`）、`*.pem`、`*.key`；M1 前按 AC-SEC-21 增加 gitleaks 扫描，发现泄漏立即轮换并审计。
+6. **日志与错误**：统一错误处理只输出白名单 `details`；日志不得记录密码、会话/CSRF/预览令牌、完整请求体或富文本正文。
+
+### 4.5 生产安全默认值
+
+上线配置至少满足：
+
+```text
+CMS_ENV=prod
+CMS_SECRET_KEY=<至少 32 字符的随机值，由密钥管理注入>
+CMS_DATABASE_URL=mysql+pymysql://cms_app:<强密码>@<私网地址>:3306/cms?charset=utf8mb4
+CMS_COOKIE_SECURE=true
+CMS_COOKIE_HTTPONLY=true
+CMS_COOKIE_SAMESITE=lax
+CMS_ALLOWED_ORIGINS=["https://admin.example.com"]
+CMS_LOG_LEVEL=INFO
+```
+
+- `CMS_ALLOWED_ORIGINS` 只在管理端与 API 不同源时配置；同源部署可留空。绝不允许 `*`。
+- `CMS_SESSION_TTL_SECONDS=28800` 与 `CMS_PREVIEW_TOKEN_TTL_SECONDS=1800` 是默认值；如需调整，同步安全评审。
+- `CMS_UPLOAD_MAX_BYTES` 与 Nginx 请求体上限保持一致，避免 Nginx 先返回 413 而应用无法给出统一错误结构。
+- 生产环境由 Nginx/LB 强制 HTTPS；应用本身不监听公网。
+
+## 5. 可观测性
+
+### 5.1 健康检查
+
+**已实现**：`GET /healthz` 返回 `{status:"ok", service, version}`，不访问数据库（`backend/app/api/health.py`），适合作存活探针。可用于：
+
+- Nginx upstream 健康检查、systemd/容器重启判断；
+- 外部黑盒监控从公网访问管理端域名，确认 TLS、静态文件与 API 反向代理链路；
+- 发布后 smoke：`/healthz` 200 且 `service`/`version` 符合预期。
+
+**尚未实现**：
+
+- 就绪探针 `/readyz`：建议检查数据库 `SELECT 1` 与 Alembic 当前版本，用于滚动发布时判断实例是否可接流量；不得把数据库检查塞进 `/healthz`，否则会破坏 AC-025“健康探针不依赖数据库”的验收。
+- 指标端点 `/metrics`：建议仅在私网暴露，不经过公网 Nginx。
+- Worker 健康：没有 HTTP 端点；用日志、指标（最近心跳/最后成功时间）与 `job_runs` 积压判断。
+
+> 新增 `/readyz`、`/metrics` 属于新的运行时 path，必须先更新 `contracts/openapi.yaml`、锁文件与追踪链，否则 `scripts/check_contract.py` 会拒绝。
+
+**外部检查建议**：
+
+- 公开站点首页、`/sitemap.xml`、`/robots.txt` 的 HTTP 状态与关键内容；
+- 管理端 `index.html` 可访问且返回 `no-store`；
+- TLS 证书有效期与链完整性；
+- 数据库连接数与慢查询（只读监控账户）。
+
+### 5.2 日志
+
+**现状**：`main.py` 使用 `logging.basicConfig(level=...)`；`RequestIDMiddleware` 为每个请求生成/沿用 `X-Request-ID` 并写入响应头；未处理异常记录 `request_id` 与路径。尚未接入结构化日志、访问日志字段或集中采集。
+
+**建议字段**：
+
+| 字段 | 说明 |
+| --- | --- |
+| `timestamp` / `level` / `service` / `env` / `version` | 基础定位信息。 |
+| `request_id` | 与响应头 `X-Request-ID`、审计记录一致；Nginx 可生成并透传。 |
+| `method` / `path` / `status` / `duration_ms` | HTTP 访问日志；路径避免记录敏感查询。 |
+| `user_id` / `role` / `site_id` | 认证后记录；未认证请求不伪造。 |
+| `release_id` / `job_run_id` / `attempt` / `lease_generation` | Worker 日志用于串联发布过程。 |
+| `client_ip` / `user_agent` | 安全审计需要；按隐私策略保留。 |
+
+**要求**：
+
+- 不记录密码、密码哈希、会话令牌、CSRF 令牌、预览令牌、完整上传内容与完整请求体。
+- 审计日志覆盖登录成功/失败、权限拒绝、内容状态迁移、发布/下线/回滚、媒体删除，保留 180 天（spec 9.5 / AC-SEC-17/18）。
+- Nginx access log 记录 `$request_id`、状态码、上游耗时；应用日志与 Nginx 日志通过 `request_id` 关联。
+- 日志轮转与保留由 logrotate 或采集器负责；磁盘告警见 5.4。
+- Worker 失败日志记录脱敏摘要与产物哈希，不输出数据库连接串或完整堆栈到用户可见响应。
+
+### 5.3 指标
+
+当前没有指标采集。M4 建议至少覆盖以下指标（命名可随选型调整）：
+
+| 类别 | 指标 | 用途 |
+| --- | --- | --- |
+| HTTP | 请求数、5xx 比例、按路由的 p50/p95/p99 延迟 | 对照 spec 12 的性能目标。 |
+| 数据库 | 连接数/使用率、慢查询数、死锁/回滚数 | 发现连接池耗尽与锁冲突。 |
+| 发布 | `releases` 按状态计数、排队时长、构建时长、失败次数、重试次数 | 判断发布链路健康度。 |
+| Worker | 租约过期次数、最后心跳时间、`job_runs` 积压、`activation_state=unknown` 数量 | 发现 Worker 停止或租约异常。 |
+| 存储 | 发布目录/媒体目录磁盘使用率、inode 使用率、对象存储错误率 | 防止构建因磁盘满失败。 |
+| 备份 | 最近成功时间、耗时、恢复演练结果 | 验证 RPO/RTO。 |
+| 入口 | Nginx 5xx、上游超时、TLS 证书剩余天数、CDN 命中率/回源错误 | 发现入口与 CDN 问题。 |
+| 安全 | 401/403/429 比例、CSRF 失败、登录失败次数 | 识别暴力破解与配置错误。 |
+
+### 5.4 告警建议
+
+| 告警 | 建议条件 | 级别 |
+| --- | --- | --- |
+| API 不可用 | `/healthz` 连续 3 次失败或外部探针 2 分钟失败 | P1 |
+| 5xx 升高 | 5 分钟内 5xx 比例 > 1% | P1 |
+| 延迟超目标 | 公开端 p95 > 100 ms 或管理端 p95 > 300 ms 持续 10 分钟（按流量校准） | P2 |
+| 发布失败 | 任一 `release` 进入 `failed` | P1 |
+| 发布积压 | `queued` 超过 10 分钟或 outbox `pending` 持续增长 | P2 |
+| Worker 异常 | 无心跳 > 2 分钟、租约过期次数突增、`activation_state=unknown` 未收敛 | P1 |
+| 磁盘不足 | 发布/媒体/数据库分区 > 80% 或 inode > 80% | P1 |
+| 数据库连接 | 连接池使用率 > 80% 持续 5 分钟 | P2 |
+| 备份失败 | 最近成功备份超过 26 小时或备份任务报错 | P1 |
+| 证书到期 | 剩余有效期 < 14 天 | P1 |
+| 安全异常 | 401/403/429 比例突增、CSRF 失败异常 | P2 |
+| CDN 刷新失败 | 发布后刷新任务失败或回源 5xx 升高 | P2 |
+
+阈值是初始建议，必须在 M4 压测与灰度期间校准；告警必须能定位到具体 release_id/request_id，避免只报“服务异常”。
+
+## 6. 安全
+
+### 6.1 TLS 与网络边界
+
+- 公网只开放 `80/443`；`80` 永久重定向到 `443`；SSH 限制来源并使用密钥登录。
+- TLS 1.2/1.3，禁用弱套件；证书用 ACME/托管证书自动续期；到期告警见 5.4。
+- HSTS 在所有子域确认 HTTPS 后启用，`max-age=31536000; includeSubDomains`；是否 `preload` 需单独评审（提交后难以撤回）。
+- API 只监听 `127.0.0.1` 或私网；MySQL 不对公网开放；管理端与 Worker 的出站访问按最小权限限制。
+- 单机部署时数据库与发布目录在同一主机，仍要通过 Unix 用户权限隔离：Nginx 只读静态目录，API/Worker 以独立低权限用户运行。
+
+### 6.2 安全响应头与 CSP
+
+按 AC-SEC-19，管理端、公开站点与 API 响应统一注入；静态站点由 Nginx 配置，应用响应由 Nginx 统一补齐（避免各路由遗漏）。
+
+```nginx
+# 示例值，按实际域名替换；CSP 先 Report-Only 收集，再切强制
+add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://media.example.com; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+```
+
+要点：
+
+- `script-src` 不包含 `unsafe-inline`（首版禁止自定义 HTML/JS）；Vite 生产构建的脚本均为外部文件。若引入内联脚本，必须先做 CSP 评审。
+- `style-src` 的 `unsafe-inline` 仅用于兼容组件内联样式；若构建产物可去除内联样式，应收紧为 `'self'`。
+- `img-src` 只允许当前站点与媒体域；`connect-src` 只允许 API 域。两者随 D-03/D-04 的域名方案调整。
+- `frame-ancestors 'none'` 防止点击劫持；`base-uri`、`form-action`、`object-src` 收紧默认行为。
+- CSP 先以 `Content-Security-Policy-Report-Only` 短窗口收集违规，确认无阻断后再切强制；报告端点不要记录敏感信息。
+- 管理端与公开站点都必须配置；CDN 回源与边缘响应头需一致，避免 CDN 覆盖或剥离安全头。
+
+### 6.3 管理面、媒体与缓存
+
+- **管理面收敛**：生产 `/docs`、`/redoc` 已关闭；`/openapi.json` 仍需在边缘拒绝公网访问（6.2）。管理端建议独立域名 + VPN/IP 白名单；管理端 `index.html` 返回 `no-store`，带哈希的资源可长缓存。
+- **管理 API 缓存**：spec 10.1 要求管理端响应 `Cache-Control: no-store`；当前 M0 尚未实现该响应头，M4 上线前必须补齐并纳入检查。
+- **媒体**：只允许 JPEG/PNG/WebP/GIF/PDF；响应带 `X-Content-Type-Options: nosniff`；PDF 使用 `Content-Disposition: attachment`；禁止 SVG/HTML；存储键随机，原始文件名仅展示。媒体独立域名未定（D-04/AC-SEC 假设），同域部署时继续禁止 SVG 并保留上述响应头。
+- **上传限制**：`CMS_UPLOAD_MAX_BYTES` 默认 10 MiB，Nginx `client_max_body_size` 对齐；应用侧仍按 magic number 与尺寸校验（M2）。
+- **Cookie / CORS / CSRF**：生产 Cookie `Secure + HttpOnly + SameSite=Lax`；CORS 只允许显式来源且禁止 `*`；管理端写请求必须携带 `X-CSRF-Token`（M1 实现）。
+- **预览**：预览令牌 HMAC 签名、短 TTL、`noindex`、不进 sitemap（M3）；预览域名/路径不要被 CDN 缓存。
+- **错误响应**：统一错误结构已实现白名单 `details`；500 不返回堆栈、SQL 或内部路径。
+
+### 6.4 备份与恢复演练
+
+| 对象 | 方式 | 频率 / 保留 | 目标 |
+| --- | --- | --- | --- |
+| MySQL | 每日全量（mysqldump `--single-transaction` 或 XtraBackup）+ binlog 连续归档 | 全量保留按周/月策略（D-10）；binlog 覆盖 RPO 窗口 | RPO ≤ 15 分钟，RTO ≤ 2 小时（spec 12） |
+| 发布产物 | 文件系统快照/rsync 或对象存储版本 | 与发布保留策略一致；当前与回滚目标优先 | 回滚可用；校验 sha256 |
+| 媒体 | 文件系统快照/rsync 或对象存储版本 | 按业务保留 | 与数据库引用一致 |
+| 配置与密钥 | 加密备份或密钥管理服务导出 | 变更后备份；严格访问控制 | 可恢复但不得泄漏 |
+| 审计日志 | 数据库备份 + 日志归档 | 180 天（spec 9.5） | 可查询、不可篡改 |
+
+**恢复演练步骤（M4 上线门禁）**：
+
+1. 在隔离环境准备空 MySQL 8.0 实例与恢复目录，禁止连接生产。
+2. 恢复最近一次全量备份，按时间点重放 binlog，记录实际 RPO。
+3. 恢复发布目录与媒体目录；校验 `release_artifacts.sha256` 与文件一致。
+4. 启动 API 与 Worker（关闭对外流量），执行 `alembic current`、`/healthz`、数据库只读检查。
+5. 核对 `publish_slots.current_release_id` 与文件系统/对象存储 `current` 指针；对 `activation_state=unknown` 执行核对。
+6. 在隔离环境执行一次发布与回滚 smoke（使用测试站点），确认产物与指针切换正常。
+7. 记录实际 RTO、失败点与修复项；更新备份脚本与检查表。
+8. 演练证据（时间、备份标识、恢复耗时、校验结果）归档；未通过不得上线。
+
+**其他要求**：备份加密、异地保存、访问审计；恢复环境使用独立凭据；定期抽样恢复单个表/单个发布目录，避免“备份从未验证”。M4 发布门禁（spec 11.8）要求完成备份/恢复演练、性能预算、安全响应头与依赖审计。
+
+## 7. CI/CD
+
+### 7.1 现有 CI
+
+`.github/workflows/ci.yml` 在 PR 与 `push main` 时触发，包含两个并行 job：
+
+| Job | 步骤 | 说明 |
+| --- | --- | --- |
+| `quality` | checkout → Python 3.11 → `pip install -e ".[dev]"` → ruff lint → ruff format check → mypy → pytest（`coverage.json` + JUnit）→ `check_coverage.py` | 行/分支覆盖率各 ≥ 80% 硬门禁。 |
+| `contract` | checkout → Python 3.11 → 安装依赖 → pytest 生成 JUnit → `check_contract.py` → `check_traceability.py` | 契约覆盖、锁文件逐字节一致、追踪链与 JUnit 对账。 |
+
+工作流 `permissions: contents: read`，action 固定到 commit SHA，`concurrency` 对同一 ref 取消进行中的运行。当前**没有**：前端 lint/typecheck/test/build、真实 MySQL 迁移往返、安全扫描（gitleaks/pip-audit）、部署 job、Dockerfile 或镜像构建。
+
+### 7.2 部署流水线建议
+
+| 阶段 | 触发 | 内容 | 门禁 / 证据 |
+| --- | --- | --- | --- |
+| PR 门禁 | 每个 PR | 现有 `quality`、`contract`；M2 起加前端五条命令与 `check:api`；M1 起加 MySQL 迁移往返与安全扫描 | 全绿才可合并；保留 CI run URL |
+| 主干部署构建 | `push main` | 重复 PR 门禁；构建不可变镜像/后端包、管理端 `dist`、公开站点 shell；生成 SBOM 与校验和 | 构建产物绑定 commit SHA；不重建 |
+| Staging 部署 | main 合并后自动 | 备份/快照 → 迁移 → 部署 API/Worker → 部署管理端 → smoke | smoke 通过；保留日志与产物摘要 |
+| 生产部署 | 手动审批 + GitHub Environment | 备份校验 → 迁移 → 滚动 API → Worker → 管理端 → CDN 刷新/静态切换 | 审批记录、迁移日志、smoke 结果 |
+| 事后观察 | 部署后 30 分钟 | 5xx、p95、发布队列、Worker 心跳、证书/磁盘 | 异常触发回滚；记录观察结论 |
+| Nightly | 每日 | 全量测试、MySQL 迁移往返、依赖/密钥扫描、核心 E2E、备份抽样恢复（M4） | 红灯必须定位，不得静默覆盖 |
+
+**构建一次、多环境部署**：镜像/包以 commit SHA 或内容摘要命名，staging 与 production 使用同一产物，不在部署环境重新构建，避免“测试的产物不是上线的产物”。
+
+**部署 workflow 的衔接方式**：
+
+- 不建议把 `deploy` job 直接加进现有 `ci.yml`：其 `concurrency.cancel-in-progress: true` 会在新 push 时取消进行中的运行，可能中断部署。应新建 `.github/workflows/deploy.yml`，使用独立的 `concurrency`（`cancel-in-progress: false`），并以 `workflow_run`（仅 `main` 且 CI 成功）或版本 tag 触发。
+- 部署 job 使用 `environment: production` 的审批与 secrets；`permissions` 仅增加部署所需权限（如 OIDC 的 `id-token: write`），其余保持 `contents: read`。PR 工作流不接触部署密钥。
+- `workflow_run` 只处理默认分支上的成功运行；不要让 fork PR 或不可信代码进入带 secrets 的部署 job。
+
+示例骨架（方案建议，不是现有文件）：
+
+```yaml
+name: deploy
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<pinned-sha>
+      # 构建/拉取同一 commit 的不可变产物
+      # 备份校验 → 迁移 → 部署 API/Worker → 管理端 → smoke
+```
+
+### 7.3 数据库迁移
+
+- 迁移由部署流程以独立 `cms_migrate` 账户执行，应用账户无 DDL 权限；迁移 job 单独并发锁，禁止两个部署同时迁移。
+- 执行前确认最近备份成功；生产迁移前做数据库快照/备份，失败立即停止部署。
+- 命令：`alembic -c backend/alembic.ini upgrade head`；完成后 `alembic current` 校验版本。M0 的 `make migrate` 已提供本地等价命令。
+- 采用 expand/contract：先加列/表并保持旧代码可读，再切代码，最后在后续版本删除旧结构；避免滚动发布期间新旧实例不兼容。
+- 破坏性变更（删列、改类型、不可逆数据修复）单独评审，并准备恢复方案；不能只依赖 `downgrade()` 作为生产回滚。
+- CI 在 M1 起按 `docs/ci-gates.md` 第 7 节，在真实 MySQL 8.x 上执行 `upgrade head → downgrade base → upgrade head → check`，并验证单 head 与 schema 无漂移。
+- `publish_slots` 的种子数据必须由迁移写入（`slot_key='default'`, `version=1`），不得依赖应用启动时隐式创建（data-model 第 12 章）。
+
+### 7.4 发布顺序与回滚
+
+**应用发布顺序**：
+
+1. 预检：CI 全绿、备份成功、磁盘/证书/数据库连接正常、目标版本镜像已存在。
+2. 执行数据库迁移；失败则停止。
+3. 滚动/重启 API；每实例通过 `/healthz` 与就绪检查后接流量。
+4. 部署 Worker（与 API 同版本）；先停止旧 Worker 领取新任务，等待当前租约完成或过期接管。
+5. 部署管理端静态文件（版本化目录，原子切换 `index.html`）。
+6. smoke：`/healthz`、管理端首页、公开首页、`/sitemap.xml`、安全响应头、`/docs` 404、`/openapi.json` 访问限制。
+7. 观察 30 分钟；异常按回滚预案处理。
+
+**两类回滚要区分**：
+
+- **应用回滚**：切回上一个镜像/静态版本；数据库迁移必须向后兼容，否则先恢复数据库（按 6.4 流程）。Worker 必须与 API 同版本回滚。
+- **内容回滚**：调用 `POST /api/v1/publishing/rollback`（API-049），创建新的回滚批次并复用目标快照；不重启服务，不修改历史版本。内容回滚与应用回滚可以独立发生。
+
+**发布后的缓存**：应用/管理端静态更新需要刷新管理端 `index.html`（`no-store` 通常无需刷新）；公开站点内容由 Worker 激活后刷新 HTML/sitemap/robots/redirects。不要刷新带哈希的静态资源。
+
+### 7.5 后续扩展点
+
+| 扩展点 | 里程碑 | 落点 |
+| --- | --- | --- |
+| MySQL service container + 迁移往返 | M1 | 新增独立 job，按 `docs/ci-gates.md` 第 7 节执行。 |
+| 前端门禁 | M2 | `pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build`；`pnpm check:api` 零漂移。 |
+| 安全扫描 | M1/M2 | gitleaks、pip-audit；M2 起 npm/pnpm audit；高危阻断并留证据（AC-SEC-21）。 |
+| 发布链路 E2E | M3 | 登录 → 创建内容 → 审核 → 发布 → 公开读取 → 回滚；产物 checksum 与 HTTP 断言。 |
+| 视觉回归 | M3 | 375/768/1440 三档，关键页面与区块。 |
+| 部署 workflow | M4 | 独立 `deploy.yml`，环境审批、OIDC、迁移、smoke。 |
+| 备份恢复演练 | M4 | 定时/发布前执行，记录 RPO/RTO 证据。 |
+| 汇总 required check | M0 起持续 | `always()` 汇总 job，任何 skip/cancel/缺失都判失败（ci-gates 第 3 节）。 |
+
+## 8. 上线检查清单
+
+**配置与访问**
+
+- [ ] `CMS_ENV=prod`，`CMS_SECRET_KEY` 由密钥管理注入且 ≥ 32 字符。
+- [ ] `CMS_DATABASE_URL` 非 `.env.example` 默认凭据，使用最小权限账户。
+- [ ] `CMS_COOKIE_SECURE=true`、`CMS_COOKIE_HTTPONLY=true`、`CMS_COOKIE_SAMESITE=lax`。
+- [ ] `CMS_ALLOWED_ORIGINS` 仅包含显式 HTTPS 来源，不含 `*`。
+- [ ] `/docs` 返回 404；`/openapi.json` 仅内网/CI 可访问。
+- [ ] TLS 证书有效，80 重定向 443，HSTS/CSP/安全响应头实测通过。
+
+**拓扑与发布**
+
+- [ ] API 仅监听本机/私网；MySQL 不对公网开放；Nginx 静态目录只读。
+- [ ] `releases`、`media`、`admin`、`current` 目录权限与磁盘容量满足保留策略。
+- [ ] 发布 Worker 与 API 同版本，租约/重试/优雅退出配置完成。
+- [ ] 发布 smoke：创建批次 → 构建 → 激活 → 公开页面/sitemap/robots 正确。
+- [ ] 回滚 smoke：回滚到上一个成功批次，线上与目标快照一致，幂等键防重复。
+- [ ] 失败演练：构建失败/租约丢失不改变线上，失败批次可重试。
+
+**可观测与安全**
+
+- [ ] `/healthz` 存活探针接入；数据库/Worker/公开站点有独立检查。
+- [ ] 日志含 `request_id`，敏感字段已脱敏，审计保留 180 天。
+- [ ] 5xx、延迟、发布失败、队列积压、Worker 心跳、磁盘、备份、证书告警已配置。
+- [ ] 备份任务成功；完成一次隔离环境恢复演练并记录 RPO/RTO。
+- [ ] 依赖/密钥扫描通过；无高危漏洞与泄漏密钥。
+- [ ] 管理端 `Cache-Control: no-store`；公开 HTML 短缓存、哈希资源长缓存。
+
+**CI/CD**
+
+- [ ] PR required checks 全绿，分支保护生效。
+- [ ] 部署 workflow 仅 main/手动触发，环境审批与 secrets 隔离。
+- [ ] 迁移在备份后执行，失败可中止；迁移门禁（M1 起）通过。
+- [ ] 部署后 smoke 与 30 分钟观察完成，回滚镜像/静态版本可用。
+
+## 9. 未决事项
+
+以下事项不阻塞本文评审，但必须在对应里程碑前确定：
+
+1. **部署形态**：systemd 单机还是容器/编排；镜像仓库与主机管理方式（D-01/D-09）。
+2. **域名方案**：管理端独立域名还是同域 `/admin/`；API 是否独立域名（D-03）。
+3. **CDN / 对象存储供应商**：媒体与发布产物的迁移时间表（D-04，spec 第 15 章）。
+4. **可观测性栈**：日志、指标、告警、追踪的选型与保留周期（D-07）。
+5. **共享限流存储**：多实例上线前必须确定（D-11）。
+6. **备份工具与保留策略**：全量/增量、异地保存、加密与演练频率（D-10）。
+7. **Worker 配置命名与入口**：`CMS_RELEASES_ROOT` 等变量、Worker 启动命令与进程管理（D-05/D-08）。
+8. **管理端生产路径**：M2 部署评审确认 Vite `base` 与 Nginx 路由（D-03）。
+9. **发布保留数量与磁盘预算**：结合 500 页构建产物大小与发布频率测算（D-10/D-13）。
+10. **是否需要多实例/只读副本**：当前应用连接主库；引入副本时必须明确发布指针与读一致性策略（2.3）。
+11. **发布激活顺序的统一**：spec 7.6 与 data-model 7.5 对“数据库指针切换/文件指针同步”的先后描述不同，M3 实现前必须统一并同步两份文档（3.1）。
