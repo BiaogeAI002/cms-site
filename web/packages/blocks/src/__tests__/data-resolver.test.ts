@@ -42,7 +42,9 @@ describe('collectBlockDataRequests', () => {
     const registry = new BlockDefinitionRegistry()
     registry.register(
       makeDefinition({
-        schema: makeSchema({ slots: [{ name: 'children', description: '子区块' }] }),
+        schema: makeSchema({
+          slots: [{ name: 'children', description: '子区块', minItems: 0, maxItems: 50, uniqueItems: false }],
+        }),
       }),
     )
     registry.register(defaultBlockDefinitions.get('list', '1.0')!)
@@ -73,7 +75,9 @@ describe('collectBlockDataRequests', () => {
     const registry = new BlockDefinitionRegistry()
     registry.register(
       makeDefinition({
-        schema: makeSchema({ slots: [{ name: 'children', description: '子区块' }] }),
+        schema: makeSchema({
+          slots: [{ name: 'children', description: '子区块', minItems: 0, maxItems: 50, uniqueItems: false }],
+        }),
       }),
     )
     registry.register(defaultBlockDefinitions.get('list', '1.0')!)

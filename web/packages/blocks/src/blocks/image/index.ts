@@ -11,6 +11,7 @@ export const imageSchema: BlockSchema = {
   category: 'media',
   config_schema: configSchema as Readonly<Record<string, unknown>>,
   slots: [],
+  dataRequirement: null,
   deprecated: false,
 }
 

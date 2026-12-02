@@ -11,6 +11,7 @@ export const navigationSchema: BlockSchema = {
   category: 'layout',
   config_schema: configSchema as Readonly<Record<string, unknown>>,
   slots: [],
+  dataRequirement: null,
   deprecated: false,
 }
 

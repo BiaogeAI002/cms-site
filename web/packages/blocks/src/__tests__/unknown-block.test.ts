@@ -65,7 +65,16 @@ describe('未知区块降级', () => {
     registry.register(
       makeDefinition({
         schema: makeSchema({
-          slots: [{ name: 'actions', description: '动作区', allowed_types: ['button_link'] }],
+          slots: [
+            {
+              name: 'actions',
+              description: '动作区',
+              allowed_types: ['button_link'],
+              minItems: 0,
+              maxItems: 50,
+              uniqueItems: false,
+            },
+          ],
         }),
       }),
     )
@@ -175,7 +184,7 @@ describe('区块数据注入', () => {
     registry.register(
       makeDefinition({
         schema: makeSchema({
-          slots: [{ name: 'children', description: '子区块' }],
+          slots: [{ name: 'children', description: '子区块', minItems: 0, maxItems: 50, uniqueItems: false }],
         }),
       }),
     )

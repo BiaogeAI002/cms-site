@@ -29,8 +29,12 @@ export const HERO_BANNER_SCHEMA: BlockSchema = {
       name: 'actions',
       description: '首屏行动按钮，可放置多个按钮链接。',
       allowed_types: ['button_link'],
+      minItems: 0,
+      maxItems: 5,
+      uniqueItems: true,
     },
   ],
+  dataRequirement: null,
   deprecated: true,
 }
 
@@ -51,6 +55,7 @@ export const BUTTON_LINK_SCHEMA: BlockSchema = {
     },
   },
   slots: [],
+  dataRequirement: null,
   deprecated: true,
 }
 

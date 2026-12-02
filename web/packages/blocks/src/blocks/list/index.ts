@@ -11,6 +11,8 @@ export const listSchema: BlockSchema = {
   category: 'content',
   config_schema: configSchema as Readonly<Record<string, unknown>>,
   slots: [],
+  // 列表只声明需要什么数据；渲染层批量解析后按区块 id 注入，M4 换成公开 API。
+  dataRequirement: { source: 'collection', collection: 'articles', limit: 6 },
   deprecated: false,
 }
 
@@ -22,8 +24,8 @@ export const listBlock: BlockDefinition = {
     layout: 'grid',
     empty_text: '内容正在准备中。',
   },
-  // 列表只声明需要什么数据；渲染层批量解析后按区块 id 注入，M4 换成公开 API。
-  dataRequirement: { source: 'collection', collection: 'articles', limit: 6 },
+  // 取数声明与 schema 保持同一来源，M4 用 API-044 覆盖 schema 时也不会脱节。
+  dataRequirement: listSchema.dataRequirement,
   schema: listSchema,
   view: ListView,
   edit: ListEdit,
