@@ -20,22 +20,40 @@ function readArg(name, fallback) {
   return arg ? arg.slice(prefix.length) : fallback
 }
 
-const requestedBase = readArg('base', process.env.CI_BASE_SHA || 'origin/main')
+const defaultBase = process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : 'origin/main'
+const requestedBase = readArg('base', process.env.CI_BASE_SHA || defaultBase)
 const threshold = Number(readArg('threshold', '90'))
 
 function resolveBase(ref) {
   try {
-    return execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-    }).trim()
+    return revParse(ref)
   } catch {
+    // actions/checkout 通常已用 fetch-depth: 0 拉取 origin/main；这里兜底显式 fetch，
+    // 避免 PR checkout 未创建 remote-tracking 分支时 coverage:changed 误失败。
+    if (ref === 'origin/main') {
+      try {
+        execFileSync('git', ['fetch', '--no-tags', 'origin', 'main'], {
+          cwd: repoRoot,
+          stdio: 'ignore',
+        })
+        return revParse(ref)
+      } catch {
+        // 继续走下面的明确报错。
+      }
+    }
     console.error(
       `[changed-coverage] 无法解析基线 ${ref}。CI 请使用 fetch-depth: 0，或先执行 ` +
         `git fetch origin main；也可通过 --base=<sha> 或 CI_BASE_SHA 指定。`,
     )
     process.exit(1)
   }
+}
+
+function revParse(ref) {
+  return execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  }).trim()
 }
 
 const base = resolveBase(requestedBase)

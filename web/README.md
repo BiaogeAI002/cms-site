@@ -118,7 +118,7 @@ pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwri
 ```
 
 基线位于 `tests/visual/blocks.spec.ts-snapshots/`，覆盖导航、Hero、富文本、图片、列表、页脚
-× 375/768/1440，共 18 张。CI（PR #7 web job）执行 `playwright install --with-deps chromium chrome`
+× 375/768/1440，共 18 张。CI（main 的 web job）执行 `playwright install --with-deps chromium chrome`
 后运行 `pnpm test:visual`；更新基线需使用同一 Playwright/Chromium 版本，不能用系统 Chrome。
 
 ## 契约类型生成
@@ -147,6 +147,9 @@ pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwri
 - 不实现登录、真实内容 CRUD、媒体上传或真实 API 请求；页面保存与区块取数都是本地 mock。
 - 区块 schema 随包发布；M4 接入 `GET /api/v1/blocks/schemas`（API-044）后以其为准，前端定义仍需存在对应 type@version 的 View/Edit 才能渲染。
 - 区块级富文本使用结构化片段（段落/小标题/列表项），不保存任意 HTML；文章正文的 HTML 白名单清洗仍由服务端负责。
-- 根 CI 只覆盖后端；前端 lane 在 `chore/ci-web-lane`（PR #7）推进。本地 `pnpm ci:web` 与它接入的命令保持一致
-  （lint / typecheck / test / coverage / build / check:api），PR #9 在 lane 合入 main 前只能展示本地证据。
+- 根 CI 已包含 web job（PR #7 合入 `0f10ed4`），依次执行 frozen install、lint、typecheck、test、
+  `test:coverage`、`coverage:changed`、build、`test:visual` 与 `check:api`；本地 `pnpm ci:web` 与这些命令保持一致。
+- `coverage:changed` 默认基线为 `CI_BASE_SHA`、`GITHUB_BASE_REF` 或 `origin/main`；CI 使用 `fetch-depth: 0`，
+  脚本在 remote-tracking 缺失时会尝试 `git fetch origin main`。覆盖率产物为 `web/coverage/coverage-final.json`、
+  `coverage-summary.json`、`lcov.info` 与 HTML 报告。
 - `packages/api-client` 没有单元测试，由 `pnpm check:api` 的契约零漂移检查覆盖；其余 package 均有测试。
