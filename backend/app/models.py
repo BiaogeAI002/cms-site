@@ -631,6 +631,7 @@ class AuditLog(Base):
     site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     actor_membership_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    actor_role: Mapped[str | None] = mapped_column(String(32))
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     resource_type: Mapped[str] = mapped_column(String(32), nullable=False)
     resource_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
@@ -638,6 +639,8 @@ class AuditLog(Base):
     to_state: Mapped[str | None] = mapped_column(String(32))
     redacted_diff: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     request_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    client_ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(512))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     __table_args__ = (
@@ -649,6 +652,47 @@ class AuditLog(Base):
         Index("ix_audit_time", "site_id", "occurred_at", "id"),
         Index("ix_audit_resource", "site_id", "resource_type", "resource_id", "occurred_at"),
     )
+
+
+class SharedRateLimit(Base):
+    """跨 API worker 共享的固定窗口限流计数器。"""
+
+    __tablename__ = "shared_rate_limits"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(32), primary_key=True)
+    bucket_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        CheckConstraint("count >= 0", name="shared_rate_limit_count_nonnegative"),
+        Index(
+            "ix_shared_rate_limits_cleanup",
+            "site_id",
+            "scope",
+            "window_started_at",
+        ),
+    )
+
+
+class SharedPublicCache(Base):
+    """跨 API worker 共享的短时公开读取缓存。"""
+
+    __tablename__ = "shared_public_cache"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[Any] = mapped_column(JSON, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (Index("ix_shared_public_cache_expiry", "site_id", "expires_at"),)
 
 
 class Release(Base):

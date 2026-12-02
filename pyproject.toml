@@ -74,9 +74,10 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]
 pythonpath = ["backend"]
-addopts = "-q -m 'not mysql'"
+addopts = "-q -m 'not mysql and not web_integration'"
 markers = [
     "mysql: requires a real MySQL database and runs in the mysql-migrations CI job",
+    "web_integration: runs publish-export-build with pnpm in the web CI job",
 ]
 
 [tool.coverage.run]

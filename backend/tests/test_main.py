@@ -57,6 +57,7 @@ def test_production_requires_https_media_base_url() -> None:
             env="prod",
             secret_key="x" * 48,
             cookie_secure=True,
+            database_url="mysql+pymysql://cms_app:strong@db.internal/cms",
             media_base_url="http://media.example.test",
         )
 

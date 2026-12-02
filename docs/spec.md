@@ -301,9 +301,9 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 - sitemap 已输出 `loc`、`lastmod`、`changefreq` 与 `priority`，并由公开 API 返回同构数据。
 - `list` 区块的条目数据由公开渲染层 `BlockDataResolver` 通过公开文章 API 注入；Worker 产物包含结构化 `content.json` 供前端 SSG 使用。
 - `rich_text` 的列表项在 M3 已输出为合法 `<ul><li>…</li></ul>` 结构。
-- 预览 HTTP 消费入口已实现：token 走 `X-Preview-Token` Header，响应带 no-store/no-referrer/CSP，进程内限流且日志不记录 token。
-- 公开读取 API 已加每 IP 应用层限流与 5 秒进程内缓存；M5 安全验收前仍需切换为多实例共享限流/缓存并补公开读取访问审计。
-- `content.json` 保留资源 UUID 作为稳定机器 ID，公开 HTML 不直接暴露；更严格的 manifest 字段最小化、`ReleaseView.error` 对外脱敏、Worker 逐站点凭据隔离、临时/过期产物清理与 Worker 降权仍作为 M5 收口项。
+- 预览 HTTP 消费入口的 token 走 `X-Preview-Token` Header，响应带 no-store/no-referrer/CSP；限流、签发与访问审计均落共享数据库，日志不记录 token。
+- 公开读取与预览使用数据库共享限流和短时缓存；缓存 key 包含 active release，公共读取成功/失败均写访问审计。
+- `content.json` 已移除资源/修订/封面媒体 ID，并移除标签内部 ID；`channel_id` 保留为公开快照频道关联键，供 `page-data.json` hydration。部署 `manifest.json` 按 PR #33 校验器保留 `resource_id/revision_id`，不做破坏性最小化。每条内容路径与频道同时登记 `page-data.json` artifact，并包含列表/频道 hydration 数据。`ReleaseView.error` 对外脱敏、Worker 逐站点凭据隔离、临时/过期产物清理与 Worker 降权继续按部署项跟踪。
 
 ## 7. 工作流与状态机
 

@@ -9,6 +9,7 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.cms.content.service import sanitize_html
 from app.errors import ApiError, ErrorCode
 from app.models import PublishSlot, Release, ReleaseItem
 from app.schemas import (
@@ -233,6 +234,7 @@ def get_public_article(
     return PublicArticleView.model_validate(
         {
             **article,
+            "body_html": sanitize_html(str(article.get("body_html", ""))),
             "cover_url": article.get("cover_url"),
             "tags": article.get("tags", []),
             "author_name": article.get("author_name") or "",

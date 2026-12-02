@@ -16,13 +16,13 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.audit import add_audit_event
 from app.cms.composition.validation import validate_page_blocks
 from app.errors import ApiError, ErrorCode
 from app.models import (
     Article,
     ArticleRevision,
     ArticleRevisionTag,
-    AuditLog,
     Channel,
     ContentPath,
     Media,
@@ -227,18 +227,18 @@ def _audit(
     from_state: str | None = None,
     to_state: str | None = None,
 ) -> None:
-    db.add(
-        AuditLog(
-            site_id=actor.site_id,
-            actor_membership_id=actor.membership_id,
-            action=action,
-            resource_type=resource_type,
-            resource_id=resource_id,
-            from_state=from_state,
-            to_state=to_state,
-            redacted_diff=diff or {},
-            request_id=request_id,
-        )
+    add_audit_event(
+        db,
+        site_id=actor.site_id,
+        actor_membership_id=actor.membership_id,
+        actor_role=actor.role,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        from_state=from_state,
+        to_state=to_state,
+        diff=diff,
+        request_id=request_id,
     )
 
 
@@ -307,7 +307,13 @@ def update_site(db: Session, actor: Actor, request: SiteUpdateRequest, request_i
             setattr(site, field, value)
     site.revision += 1
     site.updated_at = _now()
-    _audit(db, actor, request_id, "site.updated", "site", site.id, {"revision": site.revision})
+    audit_diff: dict[str, Any] = {"revision": site.revision}
+    if "home_page_id" in payload:
+        audit_diff["home_page_id"] = str(old_home_page_id) if old_home_page_id is not None else None
+        audit_diff["new_home_page_id"] = (
+            str(new_home_page_id) if new_home_page_id is not None else None
+        )
+    _audit(db, actor, request_id, "site.updated", "site", site.id, audit_diff)
     db.commit()
     return get_site(db, actor)
 
@@ -1391,7 +1397,10 @@ def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) 
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
     site = db.scalar(select(Site).where(Site.id == actor.site_id).with_for_update())
     if site is not None and site.home_page_id == page.id:
+        previous_home_page_id = site.home_page_id
         site.home_page_id = None
+        site.revision += 1
+        site.updated_at = _now()
         # 首页删除只释放根路径；原频道路径继续占用，软删除页面不可被同 slug 静默复用。
         if registry.path == "/":
             channel = db.scalar(
@@ -1416,6 +1425,15 @@ def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) 
                     Redirect.source_id == page.id,
                 )
             )
+        _audit(
+            db,
+            actor,
+            request_id,
+            "site.home_page_cleared",
+            "site",
+            site.id,
+            {"home_page_id": str(previous_home_page_id)},
+        )
     page.deleted_at = _now()
     page.updated_at = _now()
     _revoke_preview_tokens(db, actor.site_id, "page", page.id)

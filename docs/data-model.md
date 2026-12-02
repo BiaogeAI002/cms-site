@@ -84,6 +84,8 @@
 | cms_publishing | `idempotency_keys` | 发布及其他写命令幂等记录 | 是 |
 | 异步 | `outbox_events` | 与业务事务同提交的事件 | 是 |
 | 异步 | `job_runs` | 租约、重试和资源版本任务 | 是 |
+| 运行时 | `shared_rate_limits` | 多 API worker 共享固定窗口限流 | 是 |
+| 运行时 | `shared_public_cache` | 多 API worker 共享公开读取缓存 | 是 |
 | 审计 | `audit_logs` | 登录、权限、状态与发布审计 | 是 |
 
 ## 3. 身份与站点
@@ -524,13 +526,17 @@ JSON 内的 UUID 字段在 API 保存前验证；发布 Worker 再次解引用�
 
 `snapshot` 不可更新。成功批次的 `release_items` 是回滚和公开读模型依据，不能从当前草稿表重新拼接。
 
+活动批次的 `content.json` 由 `scripts/export_release_snapshot.py` 导出。导出器校验
+`release_artifacts.sha256/size_bytes` 后将其原子写入部署输入路径；导出是只读投影，
+不创建新 release、job 或 outbox 事件。
+
 ### 7.3 `release_artifacts`
 
 | 字段 | 类型 | 约束/说明 |
 | --- | --- | --- |
 | `site_id`/`id` | `BINARY(16)` | 复合主键 |
 | `release_id` | `BINARY(16)` | 发布批次 |
-| `artifact_type` | `VARCHAR(24)` | `html/sitemap/robots/manifest/media-manifest` |
+| `artifact_type` | `VARCHAR(24)` | `html/page-data/sitemap/robots/redirects/content/manifest/media-manifest` |
 | `url_path` | `VARCHAR(255) ASCII` | 公开相对路径 |
 | `storage_key` | `VARCHAR(255) ASCII` | 发布目录内对象键 |
 | `sha256` | `BINARY(32)` | 文件哈希 |
@@ -692,12 +698,15 @@ WHERE site_id = :site_id
 | --- | --- | --- |
 | `site_id`/`id` | `BINARY(16)` | 复合主键 |
 | `actor_membership_id` | `BINARY(16) NULL` | 系统任务为空 |
+| `actor_role` | `VARCHAR(32) NULL` | 事件发生时的角色快照 |
 | `action` | `VARCHAR(64) ASCII` | 如 `content.approve/release.succeeded/auth.login_failed` |
 | `resource_type` | `VARCHAR(32) ASCII` | 目标类型 |
 | `resource_id` | `BINARY(16) NULL` | 目标 UUID |
 | `from_state`/`to_state` | `VARCHAR(32) NULL` | 状态迁移 |
 | `redacted_diff` | `JSON` | 只含允许的变更字段，不含密码、令牌、完整正文 |
 | `request_id` | `VARCHAR(64) ASCII` | 请求/任务追踪 ID |
+| `client_ip` | `VARCHAR(64) NULL` | 可信代理归一化后的客户端 IP |
+| `user_agent` | `VARCHAR(512) NULL` | 请求 User-Agent |
 | `trace_id` | `VARCHAR(64) ASCII NULL` | 跨任务关联 |
 | `occurred_at` | `DATETIME(6)` | UTC |
 
@@ -820,6 +829,18 @@ CREATE TABLE content_path_registry (
 | `0003_m3_publishing` | M3 | 审核修订指针、发布、预览、幂等、outbox/job_runs、默认 `publish_slots` 种子 | `0002` |
 | `0004_m4_public_redirects` | M4 | 301 路径重定向登记表 | `0003` |
 | `0005_m4_home_page` | M4 | `sites.home_page_id` 与首页外键 | `0004` |
+| `0006_m5_shared_runtime` | M5 | 共享限流计数与公开缓存表 | `0005` |
+| `0007_m5_audit_context` | M5 | 审计角色、IP 与 User-Agent 快照 | `0006` |
+
+**M5 共享运行时表 `shared_rate_limits` / `shared_public_cache`**
+
+`shared_rate_limits` 以 `(site_id, scope, bucket_key, window_started_at)` 为主键，
+`bucket_key` 是 IP/主体摘要；`count` 通过数据库原子 upsert 递增，使多个 API
+worker 共享同一窗口。
+
+`shared_public_cache` 以 `(site_id, cache_key)` 为主键，`payload` 是公开 DTO 的
+JSON，`expires_at` 是数据库 UTC 时间。cache key 包含 active release ID，成功发布
+或 active unpublish 后自然切换键空间。
 
 迁移原则：
 

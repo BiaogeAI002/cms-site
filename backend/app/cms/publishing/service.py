@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.audit import add_audit_event, current_request_id
 from app.cms.content import service as content_service
 from app.cms.publishing.renderer import SimpleTemplateRenderer
 from app.config import Settings, get_settings
@@ -23,7 +24,6 @@ from app.models import (
     Article,
     ArticleRevision,
     ArticleRevisionTag,
-    AuditLog,
     Channel,
     ContentPath,
     IdempotencyKey,
@@ -507,16 +507,16 @@ def _insert_queued_release(
         )
     )
     db.add(_outbox_release(actor.site_id, release, f"release:{release.id}:v{release.version}"))
-    db.add(
-        AuditLog(
-            site_id=actor.site_id,
-            actor_membership_id=actor.membership_id,
-            action=f"release.{trigger}_queued",
-            resource_type="release",
-            resource_id=release.id,
-            redacted_diff={"item_count": release.item_count},
-            request_id=request_id,
-        )
+    add_audit_event(
+        db,
+        site_id=actor.site_id,
+        actor_membership_id=actor.membership_id,
+        actor_role=actor.role,
+        action=f"release.{trigger}_queued",
+        resource_type="release",
+        resource_id=release.id,
+        diff={"item_count": release.item_count},
+        request_id=request_id,
     )
     return release
 
@@ -829,16 +829,17 @@ def retry_release(
         )
     )
     db.add(_outbox_release(actor.site_id, release, f"release:{release.id}:v{release.version}"))
-    audit = AuditLog(
+    add_audit_event(
+        db,
         site_id=actor.site_id,
         actor_membership_id=actor.membership_id,
+        actor_role=actor.role,
         action="release.retried",
         resource_type="release",
         resource_id=release.id,
-        redacted_diff={"version": release.version},
+        diff={"version": release.version},
         request_id=request_id,
     )
-    db.add(audit)
     db.commit()
     return _release_view(db, release)
 
@@ -1104,6 +1105,20 @@ def _create_preview(
             created_by=actor.membership_id,
         )
     )
+    add_audit_event(
+        db,
+        site_id=actor.site_id,
+        actor_membership_id=actor.membership_id,
+        actor_role=actor.role,
+        action="preview.created",
+        resource_type=resource_type,
+        resource_id=resource_id,
+        request_id=current_request_id(),
+        diff={
+            "revision_number": revision_number,
+            "expires_at": expires_at.isoformat(),
+        },
+    )
     db.commit()
     return PreviewLink(
         url=f"{settings.preview_base_url.rstrip('/')}/{resource_type}/{resource_id}",
@@ -1253,4 +1268,25 @@ def resolve_preview_html(
             article.published_at,
             settings,
         )
-    return SimpleTemplateRenderer().render_preview(site=site, snapshot=snapshot)
+    if preview.resource_type == "article":
+        snapshot["body_html"] = content_service.sanitize_html(str(snapshot.get("body_html", "")))
+    html = SimpleTemplateRenderer().render_preview(site=site, snapshot=snapshot)
+    preview_role = db.scalar(
+        select(SiteMembership.role).where(
+            SiteMembership.site_id == settings.site_id,
+            SiteMembership.id == preview.created_by,
+        )
+    )
+    add_audit_event(
+        db,
+        site_id=settings.site_id,
+        actor_membership_id=preview.created_by,
+        actor_role=preview_role,
+        action="preview.accessed",
+        resource_type=preview.resource_type,
+        resource_id=preview.resource_id,
+        request_id=current_request_id(),
+        diff={"path": snapshot["path"]},
+    )
+    db.commit()
+    return html

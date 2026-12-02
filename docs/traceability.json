@@ -2240,7 +2240,9 @@
       "tests": [
         "backend/tests/test_content.py::test_article_tags_sanitization_and_update",
         "backend/tests/test_content.py::test_image_src_filter_uses_parsed_attributes",
-        "backend/tests/test_content.py::test_richtext_whitelist_payload_matrix"
+        "backend/tests/test_content.py::test_richtext_whitelist_payload_matrix",
+        "backend/tests/test_public.py::test_public_article_sanitizes_tampered_snapshot_html",
+        "backend/tests/test_publishing.py::test_static_renderer_sanitizes_tampered_article_snapshots"
       ]
     },
     {
@@ -2359,7 +2361,8 @@
         "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-submit-review-draft-pending_review-article.submitted_review]",
         "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-approve-pending_review-approved-article.approved]",
         "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-reject-pending_review-draft-article.rejected]",
-        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-withdraw-pending_review-draft-article.withdrawn]"
+        "backend/tests/test_review_workflow.py::test_review_action_matrix_audits_transition[article-withdraw-pending_review-draft-article.withdrawn]",
+        "backend/tests/test_audit.py::test_audit_context_covers_denial_public_read_and_preview"
       ]
     },
     {
@@ -2393,14 +2396,15 @@
       "title": "发布失败隔离与 Worker 租约幂等",
       "feature": "F-010",
       "priority": "P0",
-      "verification": "故障注入覆盖构建失败、内存 CAS、租约恢复、重试与 pending/unknown 对账；真实 MySQL 双 Worker 竞争在 mysql-migrations job 执行；nightly 核心 E2E 覆盖发布、公网读取、下线与回滚。",
+      "verification": "故障注入覆盖构建失败、内存 CAS、租约恢复、重试、pending/unknown 对账与不可恢复确认的 slot 回退；真实 MySQL 双 Worker 竞争和共享运行时状态在 mysql-migrations job 执行；nightly 核心 E2E 覆盖发布、公网读取、下线与回滚。",
       "test_status": "covered",
       "tests": [
         "backend/tests/test_publishing.py::test_release_worker_activates_once_and_switches_current_pointer",
         "backend/tests/test_publishing.py::test_release_worker_failure_preserves_online_release",
         "backend/tests/test_publishing.py::test_concurrent_release_loses_slot_cas_without_replacing_current",
         "backend/tests/test_publishing.py::test_expired_worker_lease_is_recovered_for_a_new_generation",
-        "backend/tests/test_publishing.py::test_failed_release_can_be_retried_with_a_new_job_generation"
+        "backend/tests/test_publishing.py::test_failed_release_can_be_retried_with_a_new_job_generation",
+        "backend/tests/test_publishing.py::test_unrecoverable_unknown_activation_restores_previous_slot"
       ]
     },
     {
@@ -2445,10 +2449,13 @@
       "title": "sitemap 与 robots 正确性",
       "feature": "F-011",
       "priority": "P1",
-      "verification": "集成：sitemap 仅含 published 内容；robots 含 Sitemap 行并 Disallow /api/、/preview/、/admin/；lastmod 与 changefreq/priority 使用默认规则。",
+      "verification": "集成：sitemap 仅含 published 内容并排除 noindex；robots 含 Sitemap 行并 Disallow /api/、/preview/、/admin/；lastmod 与 changefreq/priority 使用默认规则；content/manifest/page-data 产物可登记并构建。",
       "test_status": "covered",
       "tests": [
-        "backend/tests/test_public.py::test_public_reads_only_active_release_and_sets_security_headers"
+        "backend/tests/test_public.py::test_public_reads_only_active_release_and_sets_security_headers",
+        "backend/tests/test_public.py::test_sitemap_excludes_noindex_and_old_snapshot_cover_is_compatible",
+        "backend/tests/test_release_export.py::test_active_release_snapshot_export_matches_published_artifact",
+        "backend/tests/test_publishing.py::test_static_renderer_registers_page_data_with_list_and_channel_data"
       ]
     },
     {
@@ -2456,12 +2463,13 @@
       "title": "slug/频道变更生成 301 且无链式跳转",
       "feature": "F-011",
       "priority": "P1",
-      "verification": "集成：修改页面/文章 slug、文章频道、频道 slug 或标签 slug 后生成 301，无链式/循环，旧路径一次跳转到新路径。",
+      "verification": "页面/文章路径变更与 redirect 去环已有集成测试；频道 slug、文章换频道和标签 slug 的 301 语义仍待 M5 完整验收。",
       "test_status": "pending_milestone",
       "pending_milestone": "M5",
       "tests": [
         "backend/tests/test_public.py::test_path_change_is_frozen_as_301_in_next_release",
-        "backend/tests/test_public.py::test_redirect_validation_and_reverse_rename_remove_cycle"
+        "backend/tests/test_public.py::test_redirect_validation_and_reverse_rename_remove_cycle",
+        "backend/tests/test_public.py::test_deleting_home_then_selecting_replacement_clears_stale_pointer"
       ]
     },
     {
@@ -2488,7 +2496,10 @@
         "backend/tests/test_errors.py::test_validation_error_hides_raw_input",
         "backend/tests/test_errors.py::test_unexpected_error_returns_internal_error_without_leak",
         "backend/tests/test_errors.py::test_error_details_are_filtered_by_allowlist",
-        "backend/tests/test_auth.py::test_long_request_id_is_persisted_in_audit"
+        "backend/tests/test_auth.py::test_long_request_id_is_persisted_in_audit",
+        "backend/tests/test_audit.py::test_audit_context_covers_denial_public_read_and_preview",
+        "backend/tests/test_audit.py::test_audit_retention_enforces_180_day_floor_and_removes_older_rows",
+        "backend/tests/test_security_hardening.py::test_management_responses_are_not_cacheable"
       ]
     },
     {
@@ -2639,7 +2650,8 @@
         "backend/tests/test_config.py::test_samesite_none_requires_secure_cookie",
         "backend/tests/test_config.py::test_wildcard_cors_origin_is_rejected",
         "backend/tests/test_main.py::test_dev_settings_emit_explicit_warning",
-        "backend/tests/test_main.py::test_production_requires_https_media_base_url"
+        "backend/tests/test_main.py::test_production_requires_https_media_base_url",
+        "backend/tests/test_security_hardening.py::test_production_disables_docs_and_rejects_default_database_credentials"
       ]
     },
     {

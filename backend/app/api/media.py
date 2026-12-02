@@ -8,12 +8,14 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 
+from app.audit import client_ip
 from app.cms.media import service
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.schemas import MediaList, MediaUpdateRequest, MediaView
 from app.security.dependencies import require_permission
 from app.security.service import Actor
+from app.shared_runtime import consume_rate_limit
 
 router = APIRouter(tags=["media"])
 Db = Annotated[Session, Depends(get_db)]
@@ -62,8 +64,16 @@ def upload_media(
     file: Annotated[UploadFile, File(...)],
     alt_text: Annotated[str | None, Form()] = None,
 ) -> MediaView:
-    content = file.file.read(settings.upload_max_bytes + 1)
     actor: Actor = request.state.actor
+    consume_rate_limit(
+        db,
+        settings.site_id,
+        "upload",
+        f"{actor.membership_id}:{client_ip(settings, request)}",
+        limit=settings.action_rate_limit,
+        window_seconds=settings.action_rate_window_seconds,
+    )
+    content = file.file.read(settings.upload_max_bytes + 1)
     return service.upload_media(
         db,
         actor,
