@@ -27,15 +27,22 @@ export async function buildSitemapEntries(
   const baseUrl = resolveBaseUrl(repository.site)
   const provided = await repository.getSitemap()
   if (provided && provided.entries.length > 0) {
-    return validateProvidedSitemap(provided.entries, baseUrl, await repository.listContentPaths())
+    const [contentPaths, indexablePaths] = await Promise.all([
+      repository.listContentPaths(),
+      repository.listIndexableContentPaths(),
+    ])
+    return validateProvidedSitemap(provided.entries, baseUrl, contentPaths, indexablePaths)
   }
 
   const [pages, articles] = await Promise.all([
     repository.listPages(),
     repository.listArticles(),
   ])
+  // 与后端 sitemap 规则一致：noindex 内容即使已发布也不进入 sitemap。
+  const indexablePages = pages.filter((page) => page.seo.noindex !== true)
+  const indexableArticles = articles.filter((article) => article.seo.noindex !== true)
   const entries: SitemapEntryRecord[] = [
-    ...pages.map((page) =>
+    ...indexablePages.map((page) =>
       Object.freeze({
         loc: absoluteLoc(baseUrl, page.path),
         lastmod: page.updatedAt,
@@ -43,7 +50,7 @@ export async function buildSitemapEntries(
         priority: page.path === '/' ? SITEMAP_DEFAULTS.home.priority : SITEMAP_DEFAULTS.page.priority,
       }),
     ),
-    ...articles.map((article) =>
+    ...indexableArticles.map((article) =>
       Object.freeze({
         loc: absoluteLoc(baseUrl, article.path),
         lastmod: article.updatedAt,
@@ -61,9 +68,12 @@ function validateProvidedSitemap(
   entries: readonly SitemapEntryRecord[],
   baseUrl: string,
   contentPaths: readonly string[],
+  indexablePaths: readonly string[],
 ): readonly SitemapEntryRecord[] {
   const expectedOrigin = new URL(baseUrl).origin
   const expectedPaths = new Set(contentPaths)
+  const requiredPaths = new Set(indexablePaths)
+  const noindexPaths = new Set(contentPaths.filter((path) => !requiredPaths.has(path)))
   const seenPaths = new Set<string>()
 
   for (const entry of entries) {
@@ -83,15 +93,19 @@ function validateProvidedSitemap(
     if (!expectedPaths.has(path)) {
       throw new SitemapValidationError(`sitemap 条目 ${entry.loc} 不在本次构建的内容路由中`)
     }
+    if (noindexPaths.has(path)) {
+      throw new SitemapValidationError(`sitemap 条目 ${entry.loc} 属于 noindex 内容，不应进入 sitemap`)
+    }
     if (seenPaths.has(path)) {
       throw new SitemapValidationError(`sitemap 条目 ${entry.loc} 重复登记`)
     }
     seenPaths.add(path)
   }
 
-  for (const path of expectedPaths) {
+  // 只要求可索引内容有 entry；published + noindex 的内容允许被后端 sitemap 排除。
+  for (const path of requiredPaths) {
     if (!seenPaths.has(path)) {
-      throw new SitemapValidationError(`内容路由 ${path} 缺少 sitemap 条目`)
+      throw new SitemapValidationError(`可索引内容路由 ${path} 缺少 sitemap 条目`)
     }
   }
 

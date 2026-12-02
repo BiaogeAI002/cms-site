@@ -204,6 +204,7 @@ describe('SSG sitemap 与 robots', () => {
       listPages: async () => [],
       listArticles: async () => [],
       listContentPaths: async () => ['/'],
+      listIndexableContentPaths: async () => [],
       getSitemap: async () => ({
         siteUrl: 'https://cms.example.com',
         entries: [
@@ -219,6 +220,59 @@ describe('SSG sitemap 与 robots', () => {
     }
 
     await expect(renderSitemap(repository)).rejects.toThrow(/不是合法绝对地址/)
+  })
+
+  it('noindex 内容不进入派生 sitemap，交叉校验不要求其条目', async () => {
+    const raw = cloneFixture()
+    const items = raw.items as Record<string, unknown>[]
+    ;(items[1]!.seo as Record<string, unknown>).noindex = true
+    ;(items[4]!.seo as Record<string, unknown>).noindex = true
+    const customBuild = createSiteBuild(createSnapshotSiteRepository(parseSnapshotBundle(raw)))
+
+    const derived = await customBuild.renderSitemap()
+    expect(derived).not.toContain('https://cms.example.com/about')
+    expect(derived).not.toContain('https://cms.example.com/articles/blocks-practice')
+    expect(derived).toContain('https://cms.example.com/')
+
+    // 后端 sitemap 会排除 noindex 内容：只要求可索引路径有条目，不再要求全量内容路径。
+    const indexablePaths = contentPaths.filter(
+      (path) => path !== '/about' && path !== '/articles/blocks-practice',
+    )
+    raw.sitemap = {
+      site_url: 'https://cms.example.com',
+      entries: indexablePaths.map((path) => ({
+        loc: `https://cms.example.com${path === '/' ? '/' : path}`,
+        lastmod: '2026-02-01T00:00:00Z',
+        changefreq: 'weekly',
+        priority: 0.5,
+      })),
+    }
+    const withProvided = createSiteBuild(createSnapshotSiteRepository(parseSnapshotBundle(raw)))
+    const providedSitemap = await withProvided.renderSitemap()
+
+    expect(providedSitemap).toContain('https://cms.example.com/contact')
+    expect(providedSitemap).not.toContain('https://cms.example.com/about')
+
+    // 后端已排除 noindex 内容；provided sitemap 若仍带上 noindex 条目，构建期直接拒绝。
+    raw.sitemap = {
+      site_url: 'https://cms.example.com',
+      entries: [
+        ...indexablePaths.map((path) => ({
+          loc: `https://cms.example.com${path === '/' ? '/' : path}`,
+          lastmod: '2026-02-01T00:00:00Z',
+          changefreq: 'weekly',
+          priority: 0.5,
+        })),
+        {
+          loc: 'https://cms.example.com/about',
+          lastmod: '2026-02-01T00:00:00Z',
+          changefreq: 'monthly',
+          priority: 0.8,
+        },
+      ],
+    }
+    const withNoindexEntry = createSiteBuild(createSnapshotSiteRepository(parseSnapshotBundle(raw)))
+    await expect(withNoindexEntry.renderSitemap()).rejects.toThrow(/noindex 内容/)
   })
 
   it('XML 特殊字符被转义', async () => {

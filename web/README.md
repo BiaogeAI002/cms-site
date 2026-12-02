@@ -182,6 +182,21 @@ CMS_SITE_BASE_URL=https://www.example.com \
 
 `build:release` 不会在失败时清理已有 `dist`：缺少快照时会在配置加载阶段退出，旧产物原样保留；快照 JSON 非法或结构校验失败时，Vite 构建已经完成，`dist` 会残留部分产物。因此构建前必须清理 `dist`（或在干净工作区构建），且只上传本次成功构建的产物。
 
+## 公开站点构建与公开 API 模式（M4）
+
+- 整站 SSG 使用发布快照：`CMS_SITE_SNAPSHOT=<content.json> pnpm --filter @cms/site build:release`。
+  `build:release` 缺少快照会直接失败；`pnpm build` 仅用于演示/CI，脚本显式设置
+  `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true` 后才使用内置演示快照。
+- **公开 API 模式为实验性**：设置 `CMS_PUBLIC_API_BASE_URL` 后走 `/public/v1/*` 仓储，仅适用于
+  小站点或动态/按需页面，不用于整站 SSG：
+  - 后端 `public_rate_limit` 默认 **120 次/分钟**；逐路由构建 500 页级站点会触发 429。
+    构建专用 token 或限流豁免列入 M5 跟进。
+  - API 模式的路由来源是 `/public/v1/sitemap`，而 sitemap 已排除 noindex 内容，因此 noindex
+    页面/文章不会进入 SSG 产物；需要构建 noindex 页面时必须使用 content.json 快照。
+    补充 noindex 路由来源列入 M5 跟进。
+- 构建期 sitemap 校验：provided sitemap 必须与可索引内容路由一致；sitemap 出现 noindex 条目会被
+  拒绝，缺失可索引条目会让构建失败。
+
 ## M2 边界与假设
 
 - 只改动 `web/`；仓库根配置、`contracts/`、`docs/` 与 CI 由其他轨道负责。

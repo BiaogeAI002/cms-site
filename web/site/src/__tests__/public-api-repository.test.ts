@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RedirectValidationError } from '../data/redirects'
 import {
   createPublicApiSiteRepository,
-  PublicApiCapabilityError,
+  PublicApiHomeError,
   type ApiFetch,
   type ApiFetchResponse,
 } from '../data/public-api-repository'
@@ -43,6 +43,16 @@ const channelPayload = {
       children: [],
     },
   ],
+}
+
+const homePayload = {
+  title: '首页',
+  slug: 'home',
+  path: '/',
+  blocks: [],
+  seo: { noindex: false, title: '首页 · 澄明科技' },
+  published_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-20T08:00:00Z',
 }
 
 const pagePayload = {
@@ -114,6 +124,7 @@ function createFetch(routes: Readonly<Record<string, { status?: number; body?: u
 const defaultRoutes = {
   [`${BASE}/public/v1/site`]: { body: sitePayload },
   [`${BASE}/public/v1/channels`]: { body: [channelPayload] },
+  [`${BASE}/public/v1/home`]: { body: homePayload },
   [`${BASE}/public/v1/pages/about`]: { body: pagePayload },
   [`${BASE}/public/v1/articles/blocks-practice`]: { body: articlePayload },
   [`${BASE}/public/v1/articles?page=1&page_size=100`]: {
@@ -122,13 +133,13 @@ const defaultRoutes = {
       pagination: { page: 1, page_size: 100, total: 1, total_pages: 1 },
     },
   },
-  [`${BASE}/public/v1/articles?channel=articles&page=1&page_size=100`]: {
+  [`${BASE}/public/v1/articles?channel=%2Farticles&page=1&page_size=100`]: {
     body: {
       items: [articlePayload],
       pagination: { page: 1, page_size: 100, total: 1, total_pages: 1 },
     },
   },
-  [`${BASE}/public/v1/articles?channel=child&page=1&page_size=100`]: {
+  [`${BASE}/public/v1/articles?channel=%2Farticles%2Fchild&page=1&page_size=100`]: {
     body: {
       items: [articlePayload],
       pagination: { page: 1, page_size: 100, total: 1, total_pages: 1 },
@@ -177,7 +188,10 @@ describe('公开 API 仓储', () => {
     expect(article?.authorName).toBe('林澄')
     expect(article?.bodyHtml).toBe('<p>正文</p>')
 
-    await expect(repository.findPageByPath('/')).rejects.toThrow(PublicApiCapabilityError)
+    const home = await repository.findPageByPath('/')
+    expect(home?.path).toBe('/')
+    expect(home?.title).toBe('首页')
+    expect(calls).toContain(`${BASE}/public/v1/home`)
     expect(await repository.findPageByPath('/missing')).toBeUndefined()
     expect(await repository.findArticleByPath('/articles/missing')).toBeUndefined()
     expect(calls.some((url) => url.includes('/pages/'))).toBe(true)
@@ -194,13 +208,18 @@ describe('公开 API 仓储', () => {
   })
 
   it('文章列表支持频道过滤（含子频道）与条数上限', async () => {
-    const { repository } = await createRepository()
+    const { repository, calls } = await createRepository()
 
     expect(await repository.listArticles()).toHaveLength(1)
     expect(await repository.listArticles({ channelId: 'channel-1' })).toHaveLength(1)
     expect(await repository.listArticles({ channelId: 'channel-2' })).toHaveLength(1)
     expect(await repository.listArticles({ channelId: 'missing' })).toEqual([])
     expect(await repository.listArticles({ limit: 0 })).toEqual([])
+    // 频道 slug 仅同级唯一，查询值必须使用全站唯一的 channel.path。
+    expect(calls).toContain(`${BASE}/public/v1/articles?channel=%2Farticles&page=1&page_size=100`)
+    expect(calls).toContain(
+      `${BASE}/public/v1/articles?channel=%2Farticles%2Fchild&page=1&page_size=100`,
+    )
 
     const { repository: limited } = await createRepository({
       ...defaultRoutes,
@@ -285,18 +304,64 @@ describe('公开 API 仓储', () => {
     await expect(limited.listArticles()).rejects.toThrow(/超过 1 页/)
   })
 
-  it('API 构建路由包含子频道，首页因契约缺 slug 端点显式失败', async () => {
+  it('API 构建路由包含子频道，首页通过 /public/v1/home 装配', async () => {
     const { repository } = await createRepository()
     const build = createSiteBuild(repository)
 
     expect(await build.listRoutes()).toContain('/articles/child')
-    await expect(build.renderRoute('/')).rejects.toThrow(/未定义首页 slug/)
+    const rendered = await build.renderRoute('/')
+    expect(rendered.pageData.kind).toBe('home')
+    expect(rendered.pageData.path).toBe('/')
+    expect(rendered.head).toContain('rel="canonical" href="https://cms.example.com/"')
+  })
+
+  it('API 模式路由来自 sitemap，已排除的 noindex 页面不会进入构建', async () => {
+    const hiddenPage = {
+      ...pagePayload,
+      title: '隐藏页面',
+      slug: 'hidden',
+      path: '/hidden',
+      seo: { noindex: true },
+    }
+    const { repository } = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/pages/hidden`]: { body: hiddenPage },
+    })
+    const build = createSiteBuild(repository)
+
+    // 详情端点可以按 slug 取到页面，但路由清单来自 sitemap，因此该 noindex 页面不会被 SSG。
+    expect((await repository.findPageByPath('/hidden'))?.path).toBe('/hidden')
+    expect(await repository.listContentPaths()).toEqual(['/', '/about'])
+    expect(await repository.listIndexableContentPaths()).toEqual(['/', '/about'])
+    expect(await build.listRoutes()).not.toContain('/hidden')
+  })
+
+  it('首页接口 404、非 404 失败或 path 不是 / 时构建显式失败', async () => {
+    const missing = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/home`]: { status: 404 },
+    })
+    await expect(missing.repository.findPageByPath('/')).rejects.toThrow(PublicApiHomeError)
+    await expect(missing.repository.findPageByPath('/')).rejects.toThrow(/未配置首页/)
+
+    const failed = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/home`]: { status: 500 },
+    })
+    await expect(failed.repository.findPageByPath('/')).rejects.toThrow(/返回 500/)
+
+    const wrongPath = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/home`]: { body: { ...homePayload, path: '/about' } },
+    })
+    await expect(wrongPath.repository.findPageByPath('/')).rejects.toThrow(/path 必须是 \//)
   })
 
   it('sitemap、重定向与内容路由来自公开端快照', async () => {
     const { repository } = await createRepository()
 
     expect(await repository.listContentPaths()).toEqual(['/', '/about'])
+    expect(await repository.listIndexableContentPaths()).toEqual(['/', '/about'])
     const sitemap = await repository.getSitemap()
     expect(sitemap?.siteUrl).toBe('https://cms.example.com')
     expect(sitemap?.entries).toHaveLength(2)

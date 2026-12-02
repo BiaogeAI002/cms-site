@@ -12,6 +12,12 @@ export function createSnapshotSiteRepository(bundle: SiteSnapshotBundle): SiteRe
   const contentPaths = Object.freeze(
     [...bundle.pages.map((page) => page.path), ...bundle.articles.map((article) => article.path)].sort(),
   )
+  const indexableContentPaths = Object.freeze(
+    [
+      ...bundle.pages.filter((page) => page.seo.noindex !== true).map((page) => page.path),
+      ...bundle.articles.filter((article) => article.seo.noindex !== true).map((article) => article.path),
+    ].sort(),
+  )
   const redirects = Object.freeze([...bundle.redirects].sort((left, right) => left.fromPath.localeCompare(right.fromPath)))
   const sitemap: SitemapDocument | undefined = bundle.sitemap
 
@@ -40,6 +46,9 @@ export function createSnapshotSiteRepository(bundle: SiteSnapshotBundle): SiteRe
     },
     async listContentPaths() {
       return contentPaths
+    },
+    async listIndexableContentPaths() {
+      return indexableContentPaths
     },
     async getSitemap() {
       return sitemap
