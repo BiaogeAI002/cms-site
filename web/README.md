@@ -66,7 +66,8 @@ web/
 | `pnpm test:visual` | Playwright 视觉回归（375/768/1440，六个区块） |
 | `pnpm ci:web` | 本地串联 lint / typecheck / test / coverage / build / check:api |
 | `pnpm test:visual:update` | 更新视觉回归基线 |
-| `pnpm build` | 递归构建 admin 与 site；site 产出预渲染静态 HTML |
+| `pnpm build` | 递归构建 admin 与 site；site 使用演示快照（`CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`），仅供本地/CI 验证 |
+| `pnpm --filter @cms/site build:release` | 生产站点构建：必须提供 `CMS_SITE_SNAPSHOT`，缺失即失败，不回退演示快照 |
 | `pnpm generate:api` | 从 `contracts/openapi.lock.json` 生成类型 |
 | `pnpm check:api` | 校验生成类型与契约锁文件零漂移 |
 
@@ -75,6 +76,8 @@ web/
 ```bash
 pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 ```
+
+> 该质量门禁中的 `pnpm build` 是 CI 验证构建，使用 `site/fixtures/demo-release.json`；生产发布必须使用 `pnpm --filter @cms/site build:release` 并设置 `CMS_SITE_SNAPSHOT`（见“公开站点 SSG 方式”）。
 
 ## M2 区块编辑与装配
 
@@ -150,12 +153,28 @@ pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwri
 
 ## 公开站点 SSG 方式
 
-`pnpm --filter @cms/site build` 分两步：
+公开站点提供两条构建路径，发布时必须使用严格路径：
+
+| 脚本 | 行为 | 用途 |
+| --- | --- | --- |
+| `build` | 客户端与 SSR 构建都设置 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`；未配置 `CMS_SITE_SNAPSHOT` 时读取 `fixtures/demo-release.json` | 本地开发与 CI 验证；**不得用于生产发布** |
+| `build:release` | 不设置演示放行开关；读取 `CMS_SITE_SNAPSHOT`，缺失或不可读时以非 0 退出，不回退演示快照 | 生产/发布构建 |
+
+两条路径都执行：
 
 1. Vite 客户端构建生成 `dist/index.html` 与静态资源；
-2. Vite SSR 构建 `src/entry-server.ts`，`scripts/prerender.mjs` 用 `vue/server-renderer` 输出替换 `index.html` 中的 `<!--app-html-->`，随后删除临时 SSR 目录。
+2. Vite SSR 构建 `src/entry-server.ts`；
+3. `scripts/prerender.mjs` 按发布快照逐路由写出 `index.html`、`page-data.json`、`404.html`、`sitemap.xml`、`robots.txt` 与 `redirects.json`，随后删除临时 SSR 目录并校验产物（缺文件、空文件、localhost 地址等都会让构建失败）。
 
-产物是可直接静态托管的 `dist/index.html`；客户端启动时若检测到预渲染内容则走 hydration。M2 的演示页已由区块装配，M3 由发布 Worker 复用同一渲染思路生成整站。
+生产构建在 `web/` 下执行：
+
+```bash
+CMS_SITE_SNAPSHOT=/path/to/release-snapshot.json \
+CMS_SITE_BASE_URL=https://www.example.com \
+  pnpm --filter @cms/site build:release
+```
+
+`CMS_SITE_SNAPSHOT` 必须指向该发布批次导出的快照（结构同 `fixtures/demo-release.json`，`items` 只含已发布内容）；相对路径按脚本工作目录 `web/site` 解析，建议使用绝对路径。生产构建不得设置 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`。`web/package.json` 没有聚合的 `build:release` 别名，`pnpm build` 始终走演示快照。产物可直接静态托管，客户端启动时对预渲染内容做 hydration。
 
 ## M2 边界与假设
 
