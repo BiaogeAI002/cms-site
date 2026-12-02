@@ -30,6 +30,8 @@ for (const width of VIEWPORTS) {
           await Promise.all([
             document.fonts.load('400 16px "CMS Demo Sans"'),
             document.fonts.load('700 16px "CMS Demo Sans"'),
+            document.fonts.load('400 16px "CMS Demo Sans Extended"'),
+            document.fonts.load('700 16px "CMS Demo Sans Extended"'),
           ])
           await document.fonts.ready
         })
