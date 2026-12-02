@@ -70,6 +70,14 @@
 
 > 注：`docs/README.md` 的 deployment.md 索引行已同步为 B-03 已落地（PR #7），其余阻断项为 B-01/B-02/B-04/B-05。
 
+### 1.5 M5 上线阻断项：公开站点生产构建口径
+
+PR #25 引入 `build:release` 之前，部署文档与 README 的生产构建指引使用 `pnpm build`；而 `web/site` 的默认 `build` 会显式放行演示快照，只有 `build:release` 在缺少 `CMS_SITE_SNAPSHOT` 时 fail-fast。生产构建若继续走 `pnpm build`，会在没有真实快照时仍产出演示站点，绕过这一保护。
+
+| 阻断项 | 现状 | 验收标准 | 责任落点 |
+| --- | --- | --- | --- |
+| 生产公开站点必须使用 `build:release` | 严格路径已由 PR #25 提供；仓库当前只有 `ci.yml`，没有部署 workflow，部署文档此前仍按默认 `build`（`pnpm --filter @cms/site build`）描述 SSG 构建 | 发布流水线只执行 `pnpm --filter @cms/site build:release`（或 `web/site` 下 `pnpm build:release`）并设置 `CMS_SITE_SNAPSHOT`；未设置时构建非 0 退出，干净工作区下不会生成完整可部署产物，复用工作区时必须先清理 `web/site/dist`；生产构建链中不出现 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true` | 部署 workflow（M5 新建 `.github/workflows/deploy.yml`）；接入前不得上线 |
+
 ## 2. 目标拓扑
 
 ### 2.1 组件与职责
@@ -266,7 +274,39 @@ sequenceDiagram
 
 ### 3.2 SSG 构建
 
-**当前实现（main）**：`pnpm --filter @cms/site build` 先做 Vite 客户端构建，生成 `dist/index.html` 与静态资源；再做 Vite SSR 构建 `src/entry-server.ts`；`scripts/prerender.mjs` 用 `vue/server-renderer` 的 `renderToString` 结果替换 `<!--app-html-->`，随后删除临时 `dist/server`。产物是可静态托管的单页 HTML，客户端启动时对预渲染内容做 hydration。main 当前仍是占位页面；PR #9（开放中）增加六类区块渲染与页面取数，整站发布仍由 M3 Worker 接管。
+**当前实现（PR #25 合入后）**：公开站点由 `web/site` 完成 Vite 客户端构建、SSR 构建与 `scripts/prerender.mjs` 预渲染：按发布快照逐路由写出 `index.html` 与 `page-data.json`，并生成 `404.html`、`sitemap.xml`、`robots.txt`、`redirects.json`，客户端启动时对预渲染内容做 hydration。构建脚本分两条路径，发布口径必须区分：
+
+| 脚本 | 行为 | 快照来源 | 允许用途 |
+| --- | --- | --- | --- |
+| `build` | 对客户端与 SSR 构建都显式设置 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`，再执行 prerender | 未配置 `CMS_SITE_SNAPSHOT` 时回退 `web/site/fixtures/demo-release.json` | 本地开发、CI 构建验证；**不得用于生产发布** |
+| `build:release` | 不设置任何演示放行开关，直接执行客户端构建 → SSR 构建 → prerender | 只读 `CMS_SITE_SNAPSHOT`；缺失或文件不可读时 `resolveSnapshotSource` 抛 `SnapshotSourceError`，命令非 0 退出，**不回退演示快照** | 生产/发布构建（唯一允许的路径） |
+
+生产构建必须在 `web/` 下执行 `build:release`，并显式提供该发布批次的快照文件：
+
+```bash
+cd web
+rm -rf site/dist  # build:release 不会在失败时清理旧产物，必须从干净 dist 开始
+CMS_SITE_SNAPSHOT=/path/to/release-snapshot.json \
+CMS_SITE_BASE_URL=https://www.example.com \
+  pnpm --filter @cms/site build:release
+```
+
+等价写法是在 `web/site/` 下执行 `CMS_SITE_SNAPSHOT=... pnpm build:release`；相对路径按脚本工作目录 `web/site` 解析，建议始终使用绝对路径。`web/package.json` 没有聚合的 `build:release` 别名，`pnpm build` 会递归执行各包的默认 `build`，其中 `@cms/site` 走演示快照，因此**生产构建禁止使用 `pnpm build`**，也不得通过 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true` 让 `build:release` 回退。
+
+脚本本身没有清理 `dist` 的步骤：`CMS_SITE_SNAPSHOT` 缺失或不可读时，`vite.config.ts` 在加载配置阶段即失败（尚未进入 Vite 构建），已有 `dist` 会原样保留；快照 JSON 非法或结构校验失败时，客户端与 SSR 构建已经完成，`dist` 会残留部分产物。因此每次生产构建前都必须删除 `web/site/dist`（或在干净工作区构建），构建失败后不得上传 `dist`。
+
+**构建期变量**：
+
+| 变量 | 必填 | 作用 | 生产约束 |
+| --- | --- | --- | --- |
+| `CMS_SITE_SNAPSHOT` | 是 | 发布批次导出的内容快照 JSON 路径；结构同 `web/site/fixtures/demo-release.json`（`release_id`、`site`、`channels`、`items`、`redirects`、`sitemap`，其中 `items` 来自该批次 `release_items.snapshot`，只含已发布内容） | 必须指向目标批次且可读；缺失、路径错误或 JSON 非法都让构建失败；禁止用 fixtures 代替真实快照 |
+| `CMS_SITE_BASE_URL` | 否 | 覆盖站点域名，用于 canonical、`sitemap.xml`、`robots.txt` 的绝对地址；留空时由快照 `site.domain` 推导 | 生产使用正式 `https://` 域名；产物中出现 `localhost` 会被 prerender 校验拒绝 |
+| `CMS_PUBLIC_API_BASE_URL` | 否 | 设置后构建期改用公开 API 仓储（`/public/v1/*`），不设置则读取发布快照 | 仅在公开端 API 可用且可缓存时启用；仍必须提供 `CMS_SITE_SNAPSHOT` 通过 fail-fast 校验 |
+| `CMS_SITE_ALLOW_DEMO_SNAPSHOT` | 否 | `true` 时允许构建回退演示快照 | **生产构建禁止设置**；出现即视为构建口径错误，部署 smoke 应拒绝该版本 |
+
+> `CMS_SITE_SNAPSHOT` 指向的导出来源尚未在仓库落地：M3 已有 `release_items.snapshot` 与 `snapshot_manifest`，但还没有导出脚本或公开端快照接口。M5 接入部署流水线前必须先确定导出方式（脚本或内部接口），且导出内容只含该批次已发布条目。
+
+无论由部署 workflow 还是 M3 Worker 触发，公开站点的生产产物只能来自 `build:release` + 该批次快照；`pnpm build` 的演示产物不得上传、不得写入 `current` 指针。产物上传、校验与指针切换仍按 3.3 和 3.1 的激活协议执行。
 
 **M3 整站构建**：Worker 复用同一 SSR 渲染思路，为每个页面/文章生成 HTML，并生成 `sitemap.xml`、`robots.txt`、重定向规则与资源清单。构建数据来源需要明确：
 
@@ -680,19 +720,29 @@ add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style
 
 当前 CI 仍**没有**部署 job、Dockerfile 或镜像构建；部署 workflow 按 7.2 扩展。B-03 已落地（PR #7），不再列为未实施阻断项。
 
+**公开站点构建口径**：`web` job 执行的 `pnpm build` 会进入 `@cms/site` 的默认 `build`，显式设置 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true` 并使用演示快照，只证明代码可构建，**不是生产产物**。CI 不产出公开站点发布版本；生产构建必须在部署 workflow 中通过 `build:release` + `CMS_SITE_SNAPSHOT` 完成（见 7.2 的 M5 接入点）。
+
 
 ### 7.2 部署流水线建议
 
 | 阶段 | 触发 | 内容 | 门禁 / 证据 |
 | --- | --- | --- | --- |
 | PR 门禁 | 每个 PR | 现有 `quality`、`contract`、`web`、`mysql-migrations`、`secret_scan`、`dependency_audit`，由 `ci-gate` 汇总；PR #9 合入后 `web` job 自动启用组件覆盖率与 18 张视觉基线 | 全绿才可合并；保留 CI run URL |
-| 主干部署构建 | `push main` | 重复 PR 门禁；构建不可变镜像/后端包、管理端 `dist`、公开站点 shell；生成 SBOM 与校验和 | 构建产物绑定 commit SHA；不重建 |
+| 主干部署构建 | `push main` | 重复 PR 门禁；构建不可变镜像/后端包、管理端 `dist`、公开站点 `dist`（`pnpm --filter @cms/site build:release` + 目标批次 `CMS_SITE_SNAPSHOT`）；生成 SBOM 与校验和 | 缺少 `CMS_SITE_SNAPSHOT` 时构建失败并阻断；产物绑定 commit SHA 与发布批次；不重建 |
 | Staging 部署 | main 合并后自动 | 备份/快照 → 迁移 → 部署 API/Worker → 部署管理端 → smoke | smoke 通过；保留日志与产物摘要 |
 | 生产部署 | 手动审批 + GitHub Environment | 备份校验 → 迁移 → 滚动 API → Worker → 管理端 → CDN 刷新/静态切换 | 审批记录、迁移日志、smoke 结果 |
 | 事后观察 | 部署后 30 分钟 | 5xx、p95、发布队列、Worker 心跳、证书/磁盘 | 异常触发回滚；记录观察结论 |
 | Nightly | 每日 | 全量测试、MySQL 迁移往返、依赖/密钥扫描、核心 E2E、备份抽样恢复（M4） | 红灯必须定位，不得静默覆盖 |
 
 **构建一次、多环境部署**：镜像/包以 commit SHA 或内容摘要命名，staging 与 production 使用同一产物，不在部署环境重新构建，避免“测试的产物不是上线的产物”。
+
+**公开站点生产构建门禁（M5 上线阻断项）**：
+
+- **接入点**：新建 `.github/workflows/deploy.yml`（仓库当前只有 `.github/workflows/ci.yml`，没有部署 workflow），在部署 job 的公开站点构建步骤执行；不要在现有 `ci.yml` 的 `web` job 上追加发布构建。
+- **命令**：`working-directory: web`，执行 `pnpm --filter @cms/site build:release`（等价于 `web/site` 下的 `pnpm build:release`）。不得执行 `pnpm build`，也不得设置 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`。
+- **变量**：`CMS_SITE_SNAPSHOT` 必需，指向本次发布批次导出的快照文件（由 M3 `release_items.snapshot` 打包而成，只含已发布内容；导出脚本或内部接口尚未在仓库落地，属 M5 接入前置）；`CMS_SITE_BASE_URL` 使用正式站点 `https://` 域名；`CMS_PUBLIC_API_BASE_URL` 可选，仅在公开端 API 可用时设置，且不能替代 `CMS_SITE_SNAPSHOT`。
+- **门禁**：命令非 0 退出即视为部署失败——`CMS_SITE_SNAPSHOT` 缺失或不可读时，`vite.config.ts` 在加载配置阶段即失败（尚未进入客户端构建）；快照 JSON 非法或结构校验失败则在 prerender 阶段失败；Vite 客户端/SSR 构建错误则在构建阶段失败。失败不会清理已有 `dist`：干净工作区下不会生成完整可部署产物，复用工作区时必须在构建前执行 `rm -rf site/dist`（`working-directory: web`），失败后不得上传 `dist`。`ci-gate` 必须为成功，`workflow_run` 只接受 main 上成功的 CI run。生产构建成功后才能上传静态产物并切换 `current` 指针。
+- **阻断**：部署 workflow 未接入 `build:release` 或仍使用演示快照时，M5 不得上线；上线检查表保留对应核对项（第 8 节）。
 
 **部署 workflow 的衔接方式**：
 
@@ -727,7 +777,27 @@ jobs:
           # 必须检出 CI 实际验证的 commit；workflow_run 默认检出默认分支，不能直接使用
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       # 校验 checkout 的 SHA 与 workflow_run.head_sha 一致
-      # 构建/拉取同一 commit 的不可变产物
+      - name: Set up pnpm
+        uses: pnpm/action-setup@<pinned-sha>
+        with:
+          version: 10.29.2
+      - name: Set up Node.js
+        uses: actions/setup-node@<pinned-sha>
+        with:
+          node-version: 22.22.1
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build public site from release snapshot
+        working-directory: web
+        env:
+          # 路径为示例：由发布批次导出/下载的 release-snapshot.json；缺失或不可读时本步骤失败
+          CMS_SITE_SNAPSHOT: ${{ github.workspace }}/release-snapshot.json
+          CMS_SITE_BASE_URL: https://www.example.com
+          # 禁止设置 CMS_SITE_ALLOW_DEMO_SNAPSHOT
+        run: |
+          rm -rf site/dist
+          pnpm install --frozen-lockfile
+          pnpm --filter @cms/site build:release
       # 备份校验 → 迁移 → 部署 API/Worker → 管理端 → smoke
 ```
 
@@ -770,6 +840,7 @@ jobs:
 | 发布链路 E2E | M3 | 登录 → 创建内容 → 审核 → 发布 → 公开读取 → 回滚；产物 checksum 与 HTTP 断言。 |
 | 视觉回归 | **PR #9 已提供（开放中）**；M3 扩展 | PR #9 提供六类区块 × 375/768/1440 共 18 张基线（Playwright 1.65.2 + Chromium 159.0.8154.6、内置 Noto Sans SC）；合入后 `web` job 自动执行。 |
 | 部署 workflow | M4 | 独立 `deploy.yml`，环境审批、OIDC、迁移、smoke。 |
+| 公开站点生产构建门禁 | M5 | `deploy.yml` 的公开站点步骤接入 `pnpm --filter @cms/site build:release` + `CMS_SITE_SNAPSHOT`；缺少快照必须失败，未接入不得上线。 |
 | 备份恢复演练 | M4 | 定时/发布前执行，记录 RPO/RTO 证据。 |
 | 汇总 required check | **已落地（PR #7）** | `ci-gate` 以 `always()` 汇总全部 required job，任何 skip/cancel/缺失都判失败（ci-gates 第 3 节）。 |
 
@@ -807,6 +878,7 @@ jobs:
 
 - [ ] PR required checks 全绿，分支保护生效；`ci-gate` 已覆盖 skip/cancel/缺失（PR #7），Web 覆盖率/18 张视觉基线在 PR #9 合入后生效。
 - [ ] 部署 workflow 仅 main/手动触发，环境审批与 secrets 隔离；checkout 钉住 CI 验证的 `workflow_run.head_sha`。
+- [ ] 公开站点生产构建只走 `build:release`：`CMS_SITE_SNAPSHOT` 指向目标发布批次，缺失时命令非 0 退出；构建前已清理 `web/site/dist` 或使用干净工作区（失败构建不会自动清理旧产物）；构建日志与流程中没有 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`，部署产物不是 `fixtures/demo-release.json` 的演示内容（M5 上线阻断）。
 - [ ] 迁移在备份后执行，失败可中止；`mysql-migrations` 门禁（PR #7）通过。
 - [ ] 部署后 smoke 与 30 分钟观察完成，回滚镜像/静态版本可用；单机可用性偏差已签收（B-05）。
 
