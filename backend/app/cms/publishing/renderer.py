@@ -163,6 +163,7 @@ class SimpleTemplateRenderer:
         domain = str(site.get("domain", "localhost"))
         base_url = f"https://{domain}"
         sitemap_entries: list[str] = []
+        sitemap_data: list[dict[str, Any]] = []
         for item in items:
             snapshot = item["snapshot"]
             path = snapshot["path"]
@@ -193,9 +194,22 @@ class SimpleTemplateRenderer:
                     content=content,
                 )
             )
+            changefreq = "weekly" if resource_type == "article" or path == "/" else "monthly"
+            priority = 1.0 if path == "/" else 0.7 if resource_type == "article" else 0.8
             sitemap_entries.append(
                 f"<url><loc>{_text(base_url + path)}</loc>"
-                f"<lastmod>{_text(snapshot.get('updated_at'))}</lastmod></url>"
+                f"<lastmod>{_text(snapshot.get('updated_at'))}</lastmod>"
+                f"<changefreq>{changefreq}</changefreq>"
+                f"<priority>{priority}</priority>"
+                "</url>"
+            )
+            sitemap_data.append(
+                {
+                    "loc": f"{base_url}{path}",
+                    "lastmod": snapshot.get("updated_at"),
+                    "changefreq": changefreq,
+                    "priority": priority,
+                }
             )
 
         sitemap = (
@@ -221,11 +235,34 @@ class SimpleTemplateRenderer:
                 content=robots.encode("utf-8"),
             )
         )
+        redirects = site.get("redirects", [])
         artifacts.append(
             RenderArtifact(
                 url_path="redirects.json",
                 artifact_type="redirects",
-                content=b"[]",
+                content=json.dumps(redirects, ensure_ascii=False, indent=2).encode("utf-8"),
+            )
+        )
+        content_bundle = {
+            "release_id": release_id,
+            "site": site,
+            "channels": site.get("channels", []),
+            "items": [item["snapshot"] for item in items],
+            "redirects": redirects,
+            "sitemap": {
+                "site_url": base_url,
+                "entries": sitemap_data,
+            },
+        }
+        artifacts.append(
+            RenderArtifact(
+                url_path="content.json",
+                artifact_type="content",
+                content=json.dumps(
+                    content_bundle,
+                    ensure_ascii=False,
+                    indent=2,
+                ).encode("utf-8"),
             )
         )
         manifest = {

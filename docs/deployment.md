@@ -62,7 +62,7 @@
 | 编号 | 阻断项 | 验收标准 | 责任落点 |
 | --- | --- | --- | --- |
 | B-01 | 生产数据库默认凭据启动拒绝（AC-SEC-23 第 4 条） | `CMS_ENV=prod` 且 `CMS_DATABASE_URL` 使用默认凭据对（user=`cms` 且 password=`cms`，含完整默认 URL `cms:cms@127.0.0.1:3306/cms`）时，`Settings` 抛错、进程非零退出；pytest 覆盖默认 pair 换主机/库名仍拒绝、仅用户名相同但强密码通过、仅库名相同但不同主机通过、自定义生产 URL 通过、非生产默认 URL 通过 | `backend/app/config.py`、`backend/tests/test_config.py`（本轮未改，实现要求见 4.2） |
-| B-02 | 发布激活协议统一与故障注入 | 按 3.1 的“数据库 CAS → 指针同步 → active 确认”实现；`/public/v1/*` 只暴露 `activation_state='active'` 快照；pending/unknown 有修复 SLA 与告警；故障注入覆盖指针同步失败、active 更新失败、租约丢失、并发激活 | M3 Worker 由 PR #24 实施；公开端 active 过滤归 M4 |
+| B-02 | 发布激活协议统一与故障注入 | 按 3.1 的“数据库 CAS → 指针同步 → active 确认”实现；`/public/v1/*` 只暴露 `activation_state='active'` 快照；pending/unknown 有修复 SLA 与告警；故障注入覆盖指针同步失败、active 更新失败、租约丢失、并发激活 | M3 Worker 与 M4 公开端 active 过滤均已实施 |
 | B-04 | 审计只追加权限 | 按 4.4 的授权模型落地；应用账号对审计表无 UPDATE/DELETE；清理任务独立账号；权限审查与测试留证 | DBA/迁移与安全测试（本轮未改） |
 | B-05 | 单机可用性偏差签收 | 产品/运维书面接受 2.2 的 MVP 单机目标，并写入 spec M4 退出条件；未签收不得上线 | 产品/运维（本轮未改） |
 

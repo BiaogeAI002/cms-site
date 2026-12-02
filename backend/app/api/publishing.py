@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from sqlalchemy.orm import Session
 
 from app.cms.publishing import service
+from app.config import Settings, get_settings
 from app.db import get_db
 from app.schemas import (
     ReleaseCreateRequest,
@@ -21,6 +22,7 @@ from app.security.service import Actor
 
 router = APIRouter(prefix="/publishing", tags=["publishing"])
 Db = Annotated[Session, Depends(get_db)]
+Config = Annotated[Settings, Depends(get_settings)]
 PageNumber = Annotated[int, Query(ge=1)]
 PageSize = Annotated[int, Query(ge=1, le=100)]
 IdempotencyKey = Annotated[
@@ -62,6 +64,7 @@ def list_releases(
 )
 def create_release(
     db: Db,
+    settings: Config,
     request: Request,
     idempotency_key: IdempotencyKey,
     payload: ReleaseCreateRequest | None = None,
@@ -73,6 +76,7 @@ def create_release(
         payload or ReleaseCreateRequest(),
         idempotency_key,
         _request_id(request),
+        settings,
     )
 
 
@@ -108,6 +112,7 @@ def retry_release(release_id: uuid.UUID, db: Db, request: Request) -> ReleaseVie
 )
 def rollback_release(
     db: Db,
+    settings: Config,
     request: Request,
     payload: RollbackRequest,
     idempotency_key: IdempotencyKey,
@@ -118,4 +123,5 @@ def rollback_release(
         payload,
         idempotency_key,
         _request_id(request),
+        settings,
     )

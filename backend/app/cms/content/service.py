@@ -30,6 +30,7 @@ from app.models import (
     Page,
     PageRevision,
     PreviewToken,
+    Redirect,
     Site,
     SiteMembership,
     SiteNavigation,
@@ -507,18 +508,94 @@ def _content_paths_for_channels(db: Session, site_id: uuid.UUID, channels: list[
     for _, page_revision, registry in page_rows:
         channel = by_id.get(page_revision.channel_id)
         if channel is not None:
-            registry.path = f"{channel.path}/{page_revision.slug}"
+            old_path = registry.path
+            new_path = f"{channel.path}/{page_revision.slug}"
+            registry.path = new_path
             registry.revision += 1
             registry.updated_at = _now()
+            _upsert_redirect(
+                db,
+                site_id,
+                old_path,
+                new_path,
+                "page",
+                registry.resource_id,
+            )
     for _, article_revision, registry in article_rows:
         channel = by_id.get(article_revision.channel_id)
         if channel is not None:
-            registry.path = f"{channel.path}/{article_revision.slug}"
+            old_path = registry.path
+            new_path = f"{channel.path}/{article_revision.slug}"
+            registry.path = new_path
             registry.revision += 1
             registry.updated_at = _now()
+            _upsert_redirect(
+                db,
+                site_id,
+                old_path,
+                new_path,
+                "article",
+                registry.resource_id,
+            )
 
 
-def _rebuild_channel_paths(db: Session, actor: Actor, root: Channel) -> None:
+def _upsert_redirect(
+    db: Session,
+    site_id: uuid.UUID,
+    from_path: str,
+    to_path: str,
+    source_type: str,
+    source_id: uuid.UUID,
+) -> None:
+    if from_path == to_path:
+        return
+    db.execute(
+        delete(Redirect).where(
+            Redirect.site_id == site_id,
+            Redirect.from_path == to_path,
+        )
+    )
+    for chained in db.scalars(
+        select(Redirect).where(
+            Redirect.site_id == site_id,
+            Redirect.to_path == from_path,
+        )
+    ).all():
+        chained.to_path = to_path
+        chained.updated_at = _now()
+    row = db.scalar(
+        select(Redirect).where(
+            Redirect.site_id == site_id,
+            Redirect.from_path == from_path,
+        )
+    )
+    if row is None:
+        db.add(
+            Redirect(
+                site_id=site_id,
+                from_path=from_path,
+                to_path=to_path,
+                status_code=301,
+                source_type=source_type,
+                source_id=source_id,
+                active=True,
+            )
+        )
+    else:
+        row.to_path = to_path
+        row.status_code = 301
+        row.source_type = source_type
+        row.source_id = source_id
+        row.active = True
+        row.updated_at = _now()
+
+
+def _rebuild_channel_paths(
+    db: Session,
+    actor: Actor,
+    root: Channel,
+    old_root_path: str,
+) -> None:
     children = db.scalars(
         select(Channel).where(
             Channel.site_id == actor.site_id,
@@ -527,9 +604,28 @@ def _rebuild_channel_paths(db: Session, actor: Actor, root: Channel) -> None:
         )
     ).all()
     touched = [root, *children]
+    if root.path != old_root_path:
+        _upsert_redirect(
+            db,
+            actor.site_id,
+            old_root_path,
+            root.path,
+            "channel",
+            root.id,
+        )
     for child in children:
-        child.path = f"{root.path}/{child.slug}"
+        old_path = child.path
+        new_path = f"{root.path}/{child.slug}"
+        child.path = new_path
         child.updated_at = _now()
+        _upsert_redirect(
+            db,
+            actor.site_id,
+            old_path,
+            new_path,
+            "channel",
+            child.id,
+        )
     _content_paths_for_channels(db, actor.site_id, touched)
 
 
@@ -552,6 +648,7 @@ def update_channel(
     if channel is None:
         raise ApiError(404, ErrorCode.NOT_FOUND)
     _validate_revision(channel.revision, request.revision)
+    old_path = channel.path
     payload = request.model_dump(exclude_none=True, exclude={"revision"})
     if "slug" in payload:
         _ensure_slug(str(payload["slug"]))
@@ -566,7 +663,7 @@ def update_channel(
             setattr(channel, field, payload[field])
     channel.revision += 1
     channel.updated_at = _now()
-    _rebuild_channel_paths(db, actor, channel)
+    _rebuild_channel_paths(db, actor, channel, old_path)
     _audit(db, actor, request_id, "channel.updated", "channel", channel.id)
     db.commit()
     return _channel_view(channel)
@@ -591,6 +688,7 @@ def move_channel(
     if channel is None:
         raise ApiError(404, ErrorCode.NOT_FOUND)
     _validate_revision(channel.revision, request.revision)
+    old_path = channel.path
     parent_id = _parse_uuid(request.parent_id) if request.parent_id else None
     if parent_id == channel.id:
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CHANNEL_CYCLE"})
@@ -614,7 +712,7 @@ def move_channel(
     channel.path = _channel_path(db, actor.site_id, parent_id, channel.slug)
     channel.revision += 1
     channel.updated_at = _now()
-    _rebuild_channel_paths(db, actor, channel)
+    _rebuild_channel_paths(db, actor, channel, old_path)
     _audit(db, actor, request_id, "channel.moved", "channel", channel.id)
     db.commit()
     return _channel_view(channel)
@@ -736,10 +834,20 @@ def _set_content_path(
         )
         db.add(row)
     else:
+        old_path = row.path
+        new_path = f"{channel.path}/{slug}"
         row.slug = slug
-        row.path = f"{channel.path}/{slug}"
+        row.path = new_path
         row.revision += 1
         row.updated_at = _now()
+        _upsert_redirect(
+            db,
+            site_id,
+            old_path,
+            new_path,
+            resource_type,
+            resource_id,
+        )
     db.flush()
     return row
 

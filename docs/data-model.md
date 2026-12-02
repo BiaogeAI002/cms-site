@@ -817,6 +817,7 @@ CREATE TABLE content_path_registry (
 | `0001_baseline` | M0 | 空基线、Alembic 版本表 | PR #1 |
 | `0002_m1_identity_content_media` | M1 | 身份、站点、内容、媒体与审计表 | `0001` |
 | `0003_m3_publishing` | M3 | 审核修订指针、发布、预览、幂等、outbox/job_runs、默认 `publish_slots` 种子 | `0002` |
+| `0004_m4_public_redirects` | M4 | 301 路径重定向登记表 | `0003` |
 
 迁移原则：
 

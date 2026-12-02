@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
     preview_token_ttl_seconds: int = 30 * 60
+    preview_rate_limit: int = 60
+    preview_rate_window_seconds: int = 60
     upload_max_bytes: int = 10 * 1024 * 1024
     json_max_bytes: int = 1024 * 1024
     multipart_overhead_bytes: int = 1024 * 1024

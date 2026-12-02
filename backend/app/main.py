@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
 from app import models as _models  # noqa: F401
-from app.api import health
+from app.api import health, public
 from app.api.auth import login_router
 from app.api.body_limit import RequestBodyLimitMiddleware
 from app.api.router import management_router
@@ -65,8 +66,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     register_exception_handlers(app)
+
+    @app.middleware("http")
+    async def public_security_headers(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        response = await call_next(request)
+        if request.url.path.startswith(("/public/v1", "/preview/")):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
     app.include_router(health.router)
     app.include_router(login_router)
+    app.include_router(public.router)
+    app.include_router(public.preview_router)
     app.include_router(management_router)
     return app
 

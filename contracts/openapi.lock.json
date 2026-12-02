@@ -1390,7 +1390,7 @@
             "type": "string"
           },
           "url": {
-            "description": "带签名令牌的预览地址，渲染草稿内容并输出 noindex。",
+            "description": "预览入口地址；签名令牌通过 `X-Preview-Token` 请求头传递。",
             "format": "uri",
             "type": "string"
           }
@@ -5097,6 +5097,72 @@
         "x-trace-id": "API-058"
       }
     },
+    "/preview/{resource_type}/{resource_id}": {
+      "get": {
+        "description": "返回绑定资源修订的 noindex HTML；令牌无权限读取其他资源。",
+        "operationId": "getPreview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "page",
+                "article"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Preview-Token",
+            "required": true,
+            "schema": {
+              "maxLength": 2048,
+              "minLength": 16,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "预览 HTML。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "消费页面或文章预览令牌",
+        "tags": [
+          "public"
+        ],
+        "x-required-permission": "public",
+        "x-trace-id": "API-062"
+      }
+    },
     "/public/v1/articles": {
       "get": {
         "description": "仅返回已发布文章，按发布时间倒序；供 SSG 生成列表页与归档。",
@@ -5434,6 +5500,6 @@
   "x-lock": {
     "generator": "scripts/generate_openapi_lock.py",
     "source": "contracts/openapi.yaml",
-    "source_sha256": "ddd6a195060c0dd2ec96e81de750b7d8ad5abf57b5ce843fbc4b7cdf2a9bd066"
+    "source_sha256": "bbba6d49b6de0ff57af7803c0fa4e90f6676fc781b0d26de9d693c4158a4bc3b"
   }
 }

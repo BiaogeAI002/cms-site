@@ -1184,7 +1184,7 @@ components:
         url:
           type: string
           format: uri
-          description: 带签名令牌的预览地址，渲染草稿内容并输出 noindex。
+          description: 预览入口地址；签名令牌通过 `X-Preview-Token` 请求头传递。
         token:
           type: string
         expires_at:
@@ -3374,6 +3374,48 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RedirectList'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /preview/{resource_type}/{resource_id}:
+    get:
+      tags: [public]
+      operationId: getPreview
+      summary: 消费页面或文章预览令牌
+      description: 返回绑定资源修订的 noindex HTML；令牌无权限读取其他资源。
+      x-trace-id: API-062
+      x-required-permission: public
+      security: []
+      parameters:
+        - name: resource_type
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [page, article]
+        - name: resource_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: X-Preview-Token
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 2048
+      responses:
+        '200':
+          description: 预览 HTML。
+          content:
+            text/html:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         default:
           $ref: '#/components/responses/Error'
 

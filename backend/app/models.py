@@ -832,6 +832,35 @@ class PreviewToken(Base):
     )
 
 
+class Redirect(Base):
+    """路径变更产生的 301 重定向，发布时冻结进批次快照。"""
+
+    __tablename__ = "redirects"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    from_path: Mapped[str] = mapped_column(String(255), nullable=False)
+    to_path: Mapped[str] = mapped_column(String(255), nullable=False)
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False, default=301)
+    source_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    source_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint("site_id", "from_path", name="uq_redirects_site_from"),
+        CheckConstraint("status_code = 301", name="redirect_status_code_valid"),
+        CheckConstraint(
+            "source_type IN ('page','article','channel','tag')",
+            name="redirect_source_type_valid",
+        ),
+        Index("ix_redirects_active", "site_id", "active", "from_path"),
+    )
+
+
 class IdempotencyKey(Base):
     """发布与回滚命令的 24 小时幂等记录。"""
 
