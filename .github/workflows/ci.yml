@@ -221,6 +221,35 @@ jobs:
           --vulnerability-service osv
           --progress-spinner off
 
+  supply_chain:
+    name: security / supply chain (lock + SBOM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9  # v9.0.0
+
+      - name: Audit locked Python dependencies
+        run: >-
+          uvx --from pip-audit==2.9.0 pip-audit -r requirements.lock
+          --strict
+          --vulnerability-service osv
+          --progress-spinner off
+
+      - name: Generate CycloneDX SBOM
+        run: >-
+          uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements requirements.lock
+          --output-file sbom.cdx.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          retention-days: 30
+
   ci-gate:
     name: ci-gate
     if: always()
@@ -230,6 +259,7 @@ jobs:
       - web
       - secret_scan
       - dependency_audit
+      - supply_chain
       - mysql-migrations
     runs-on: ubuntu-latest
     steps:
@@ -240,6 +270,7 @@ jobs:
           WEB: ${{ needs.web.result }}
           SECRET_SCAN: ${{ needs.secret_scan.result }}
           DEPENDENCY_AUDIT: ${{ needs.dependency_audit.result }}
+          SUPPLY_CHAIN: ${{ needs.supply_chain.result }}
           MYSQL_MIGRATIONS: ${{ needs['mysql-migrations'].result }}
         run: |
           failed=0
@@ -249,6 +280,7 @@ jobs:
             "web=$WEB" \
             "secret_scan=$SECRET_SCAN" \
             "dependency_audit=$DEPENDENCY_AUDIT" \
+            "supply_chain=$SUPPLY_CHAIN" \
             "mysql-migrations=$MYSQL_MIGRATIONS"; do
             name="${entry%%=*}"
             result="${entry#*=}"
