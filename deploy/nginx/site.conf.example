@@ -4,7 +4,9 @@
 # 示例使用 Nginx >= 1.25.1 的 `http2 on`；更早版本改为 `listen 443 ssl http2;`。
 # 安全响应头统一来自 deploy/nginx/security-headers.conf；因为 add_header 不继承，
 # server 与每个声明了 add_header 的 location 都要 include 一次。
-# 预览路由 /preview/ 使用 deploy/nginx/preview-headers.conf，避免重复 API 自带 CSP。
+# 公开 API /public/v1/ 使用 deploy/nginx/public-api-headers.conf，固定
+# Referrer-Policy: no-referrer；预览路由 /preview/ 使用 preview-headers.conf，
+# 避免重复 API 自带的 CSP。
 #
 # 前置条件：
 #   - http 块已 include /etc/nginx/mime.types;
@@ -45,10 +47,12 @@ server {
     # CMS_TRUST_PROXY_HEADERS=true 时才读取该头（见 docs/deployment.md 4.6）。
     location /public/v1/ {
         # API 对 /public/v1/* 已设置 nosniff 与 Referrer-Policy: no-referrer；
-        # 先隐藏上游同名头，再由安全头片段统一注入，避免同名头叠加/冲突。
+        # 先隐藏上游同名头，再由 /public/v1/ 专用片段统一注入，保证每个响应
+        # 只有一份同名头；Referrer-Policy 固定为 no-referrer，不能改用标准
+        # 片段，否则 strict-origin-when-cross-origin 会放宽 API 策略。
         proxy_hide_header X-Content-Type-Options;
         proxy_hide_header Referrer-Policy;
-        include /etc/nginx/snippets/cms-security-headers.conf;
+        include /etc/nginx/snippets/cms-public-api-headers.conf;
 
         proxy_pass http://cms_api;
         proxy_http_version 1.1;
