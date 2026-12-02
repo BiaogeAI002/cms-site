@@ -116,6 +116,8 @@ pnpm test:visual
 pnpm check:api
 ```
 
+> 生产公开站点构建在 `web/` 下执行：先 `rm -rf site/dist`（构建失败不会自动清理旧产物），再设置 `CMS_SITE_SNAPSHOT=<发布批次快照路径>` 并运行 `pnpm --filter @cms/site build:release`。缺少 `CMS_SITE_SNAPSHOT` 时命令非 0 退出且不回退演示快照，不得用上面的 `pnpm build` 代替。
+
 CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `coverage:changed` 后，CI 自动启用 `blocks`/`ui` 的 line、branch 和 changed coverage 90% 硬门禁；视觉回归脚本存在时同样自动执行导航、Hero、富文本、图片、列表、页脚 × 375/768/1440（18 张基线）。覆盖率不能替代行为断言。
 
 ## 契约覆盖检查与追踪链

@@ -14,7 +14,7 @@
 | [security-ac.md](security-ac.md) | 安全验收标准（AC-SEC-01~24）：P0 认证/RBAC/站点隔离/XSS/上传安全，P1 CSRF、审计、响应头、供应链与配置。 | M0 设计，P0 随 M1 落地，P1 在 M5 安全验收前关闭 | 安全/后端负责人维护；编号只追加、不删除已生效条目；spec AC 编号变化时复核第 6 章映射。 |
 | [ci-gates.md](ci-gates.md) | CI 门禁设计：三级门禁（PR 快速档 / Premerge / 主干与夜间）、覆盖率门槛、契约/追踪链/迁移/前端门禁与 M0 收口清单。 | M0 冻结 PR 级门禁；M1 数据层与 nightly，M2 前端，M3 视觉回归/E2E，M4 发布门禁，M5 门禁补齐与安全验收 | CI/平台负责人维护；门禁变更同步 `.github/workflows/ci.yml` 与 spec 11.8。 |
 | [traceability.json](traceability.json) | 机器可读追踪链：F → WF → SM → CMP → API → AC → 测试，由 `scripts/check_traceability.py` 校验。 | M0–M4 全程，CI 强制 | 所有修改契约或功能的人同步更新；条目须与 OpenAPI 方法和路径逐项一致。 |
-| deployment.md（文档就绪；B-03 已落地（PR #7），B-01/02/04/05 阻断实施） | M4 部署方案：拓扑、发布与回滚流程、配置与密钥、可观测性、上线阻断项。 | M4 | 平台/运维负责人维护；B-01/02/04/05 关闭前不得视为可上线。 |
+| deployment.md（文档就绪；B-03 已落地（PR #7），B-01/02/04/05 阻断实施；1.5 增加 M5 生产构建门禁） | M4 部署方案：拓扑、发布与回滚流程、配置与密钥、可观测性、上线阻断项；1.5 规定公开站点生产构建必须使用 `build:release` + `CMS_SITE_SNAPSHOT`。 | M4 | 平台/运维负责人维护；B-01/02/04/05 关闭前不得视为可上线；未接入 `build:release` 的部署 workflow 不得上线（M5）。 |
 
 > 里程碑口径：M0–M5 见 `spec.md` 第 13 章与根目录 README；M5（门禁补齐 + 安全验收）的门禁细则见 `ci-gates.md` 2.4。
 

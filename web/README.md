@@ -26,8 +26,11 @@ web/
 │   ├── src/views/            # 概览 / 页面 / 文章 / 媒体库 / 404
 │   └── vite.config.ts
 ├── site/                     # 公开站点（Vite 构建 + 构建期预渲染 + 区块装配）
-│   ├── scripts/prerender.mjs # 把 SSR 输出写回 dist/index.html
-│   ├── src/demo-page.ts      # M2 演示页面数据与 mock resolver
+│   ├── scripts/prerender.mjs # 按发布快照输出页面、page-data、sitemap、robots 与 redirects
+│   ├── src/data/             # 发布快照解析、仓储与公开 API 适配
+│   ├── src/pages/            # 频道、文章与 404 页面视图
+│   ├── src/ssg/              # 路由、页面数据与站点构建
+│   ├── src/seo/              # meta、canonical、OG/Twitter 与 JSON-LD
 │   └── src/entry-server.ts   # SSG 渲染入口
 ├── packages/
 │   ├── blocks/               # 区块协议、六个区块、定义注册表、取数接口与降级渲染
@@ -169,12 +172,15 @@ pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwri
 生产构建在 `web/` 下执行：
 
 ```bash
+rm -rf site/dist  # build:release 不会在失败时清理旧产物
 CMS_SITE_SNAPSHOT=/path/to/release-snapshot.json \
 CMS_SITE_BASE_URL=https://www.example.com \
   pnpm --filter @cms/site build:release
 ```
 
 `CMS_SITE_SNAPSHOT` 必须指向该发布批次导出的快照（结构同 `fixtures/demo-release.json`，`items` 只含已发布内容）；相对路径按脚本工作目录 `web/site` 解析，建议使用绝对路径。生产构建不得设置 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`。`web/package.json` 没有聚合的 `build:release` 别名，`pnpm build` 始终走演示快照。产物可直接静态托管，客户端启动时对预渲染内容做 hydration。
+
+`build:release` 不会在失败时清理已有 `dist`：缺少快照时会在配置加载阶段退出，旧产物原样保留；快照 JSON 非法或结构校验失败时，Vite 构建已经完成，`dist` 会残留部分产物。因此构建前必须清理 `dist`（或在干净工作区构建），且只上传本次成功构建的产物。
 
 ## M2 边界与假设
 
