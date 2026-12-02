@@ -1,0 +1,16 @@
+{
+  "name": "@cms/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "node scripts/generate-types.mjs",
+    "generate:check": "node scripts/generate-types.mjs --check"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.13.0"
+  }
+}

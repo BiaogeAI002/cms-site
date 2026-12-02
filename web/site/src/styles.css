@@ -1,0 +1,19 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--cms-color-surface);
+  color: var(--cms-color-text);
+  font-family: var(--cms-font-family);
+  line-height: var(--cms-line-height);
+}
