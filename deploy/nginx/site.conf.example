@@ -1,0 +1,135 @@
+# 公开站点（SSG 静态产物）Nginx 示例配置。
+#
+# 本文件是模板：域名、证书路径、站点根目录与媒体目录必须按实际部署替换。
+# 示例使用 Nginx >= 1.25.1 的 `http2 on`；更早版本改为 `listen 443 ssl http2;`。
+# 安全响应头统一来自 deploy/nginx/security-headers.conf；因为 add_header 不继承，
+# server 与每个声明了 add_header 的 location 都要 include 一次。
+#
+# 前置条件：
+#   - http 块已 include /etc/nginx/mime.types;
+#   - /srv/cms/current 指向 /srv/cms/releases/<release_id>；
+#   - API 仅监听 127.0.0.1 或私网，且只有本 Nginx 能访问；
+#   - 若前面还有 CDN/LB，先按实际可信网段配置 ngx_http_realip_module（见文件末尾）。
+
+upstream cms_api {
+    server 127.0.0.1:8000;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    server_name www.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name www.example.com;
+    server_tokens off;
+
+    ssl_certificate     /etc/letsencrypt/live/www.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/www.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    root /srv/cms/current;
+    index index.html;
+
+    include /etc/nginx/snippets/cms-security-headers.conf;
+
+    # 公开只读 API：与公开站点同源，CSP connect-src 'self' 成立。
+    # X-Forwarded-For 必须由本代理覆盖为 $remote_addr，不能使用
+    # $proxy_add_x_forwarded_for 追加客户端可伪造的值；应用只有在
+    # CMS_TRUST_PROXY_HEADERS=true 时才读取该头（见 docs/deployment.md 4.6）。
+    location /public/v1/ {
+        include /etc/nginx/snippets/cms-security-headers.conf;
+
+        proxy_pass http://cms_api;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID      $request_id;
+
+        proxy_connect_timeout 5s;
+        proxy_read_timeout    30s;
+    }
+
+    # SSG 页面：HTML 短缓存，发布后由刷新/短 TTL 收敛。
+    location / {
+        include /etc/nginx/snippets/cms-security-headers.conf;
+        add_header Cache-Control "public, max-age=60, must-revalidate" always;
+        try_files $uri $uri/index.html $uri/ =404;
+    }
+
+    # Vite 带内容哈希的静态资源：长缓存；文件名变化即失效。
+    location /assets/ {
+        include /etc/nginx/snippets/cms-security-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    location = /sitemap.xml {
+        include /etc/nginx/snippets/cms-security-headers.conf;
+        add_header Cache-Control "public, max-age=300" always;
+        try_files $uri =404;
+    }
+
+    location = /robots.txt {
+        include /etc/nginx/snippets/cms-security-headers.conf;
+        add_header Cache-Control "public, max-age=300" always;
+        try_files $uri =404;
+    }
+
+    error_page 404 /404.html;
+    location = /404.html {
+        internal;
+        include /etc/nginx/snippets/cms-security-headers.conf;
+    }
+}
+
+# 独立媒体域（AC-SEC-14）：媒体不与管理端同域执行脚本；只读静态文件。
+# 若暂时无法拆域，可在 www server 内保留等价的 /media/ location，但必须使用
+# 同样的 nosniff、PDF Content-Disposition 与禁止 SVG/HTML 规则。
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name media.example.com;
+    server_tokens off;
+
+    ssl_certificate     /etc/letsencrypt/live/media.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/media.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    root /srv/cms/media;
+    # 未知扩展名按二进制下载，避免浏览器按内容嗅探执行。
+    default_type application/octet-stream;
+
+    include /etc/nginx/snippets/cms-security-headers.conf;
+
+    location / {
+        include /etc/nginx/snippets/cms-security-headers.conf;
+        add_header Cache-Control "public, max-age=86400" always;
+        try_files $uri =404;
+    }
+
+    # PDF 强制下载；该 location 声明了自己的 add_header，必须重复 include 安全头。
+    location ~* \.pdf$ {
+        include /etc/nginx/snippets/cms-security-headers.conf;
+        default_type application/pdf;
+        add_header Content-Disposition "attachment" always;
+        add_header Cache-Control "public, max-age=86400" always;
+        try_files $uri =404;
+    }
+}
+
+# 若 Nginx 前面还有 CDN / 负载均衡，只信任其明确网段，并使用 real_ip 还原客户端：
+#
+# set_real_ip_from 203.0.113.0/24;   # 示例网段，替换为 CDN/LB 出口网段
+# real_ip_header X-Forwarded-For;
+# real_ip_recursive on;
+#
+# 还原后仍由本 Nginx 用 proxy_set_header X-Forwarded-For $remote_addr 覆盖给应用。
+# 不要把 set_real_ip_from 配成 0.0.0.0/0，也不要在 API 端口直接暴露时启用
+# CMS_TRUST_PROXY_HEADERS；否则客户端可自行伪造 X-Forwarded-For 绕过限流。
