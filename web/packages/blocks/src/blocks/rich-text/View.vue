@@ -70,7 +70,9 @@ const segments = computed<Segment[]>(() => {
         {{ segment.text }}
       </p>
       <ul v-else class="cms-rich-text__list">
-        <li v-for="item in segment.items ?? []" :key="item">{{ item }}</li>
+        <li v-for="(item, itemIndex) in segment.items ?? []" :key="`${itemIndex}-${item}`">
+          {{ item }}
+        </li>
       </ul>
     </template>
     <p v-if="segments.length === 0" class="cms-rich-text__empty">暂无正文内容。</p>
