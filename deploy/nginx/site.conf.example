@@ -4,10 +4,12 @@
 # 示例使用 Nginx >= 1.25.1 的 `http2 on`；更早版本改为 `listen 443 ssl http2;`。
 # 安全响应头统一来自 deploy/nginx/security-headers.conf；因为 add_header 不继承，
 # server 与每个声明了 add_header 的 location 都要 include 一次。
+# 预览路由 /preview/ 使用 deploy/nginx/preview-headers.conf，避免重复 API 自带 CSP。
 #
 # 前置条件：
 #   - http 块已 include /etc/nginx/mime.types;
 #   - /srv/cms/current 指向 /srv/cms/releases/<release_id>；
+#   - CMS_PREVIEW_BASE_URL 指向本域 /preview/，由下方 location /preview/ 反代；
 #   - API 仅监听 127.0.0.1 或私网，且只有本 Nginx 能访问；
 #   - 若前面还有 CDN/LB，先按实际可信网段配置 ngx_http_realip_module（见文件末尾）。
 
@@ -42,6 +44,10 @@ server {
     # $proxy_add_x_forwarded_for 追加客户端可伪造的值；应用只有在
     # CMS_TRUST_PROXY_HEADERS=true 时才读取该头（见 docs/deployment.md 4.6）。
     location /public/v1/ {
+        # API 对 /public/v1/* 已设置 nosniff 与 Referrer-Policy: no-referrer；
+        # 先隐藏上游同名头，再由安全头片段统一注入，避免同名头叠加/冲突。
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Referrer-Policy;
         include /etc/nginx/snippets/cms-security-headers.conf;
 
         proxy_pass http://cms_api;
@@ -51,6 +57,26 @@ server {
         proxy_set_header X-Forwarded-For   $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Request-ID      $request_id;
+
+        proxy_connect_timeout 5s;
+        proxy_read_timeout    30s;
+    }
+
+    # 预览：CMS_PREVIEW_BASE_URL 指向本域 /preview/，必须反向代理到 API；
+    # 否则预览链接会落入静态根并 404。预览响应已由 API 下发严格 CSP、
+    # no-store、no-referrer、nosniff；这里只 include 预览专用片段，补
+    # HSTS/Permissions-Policy/X-Robots-Tag，不重复添加 CSP 或 Referrer-Policy。
+    location /preview/ {
+        include /etc/nginx/snippets/cms-preview-headers.conf;
+
+        proxy_pass http://cms_api;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID      $request_id;
+        proxy_set_header X-Preview-Token   $http_x_preview_token;
 
         proxy_connect_timeout 5s;
         proxy_read_timeout    30s;

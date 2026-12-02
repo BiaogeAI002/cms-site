@@ -1,9 +1,9 @@
 # cms-site 部署方案（M4–M5）
 
 - **文档状态**：方案设计稿；M5 已新增 dry-run 部署 workflow 与 Nginx 安全头模板，仍未实际部署，不包含可用基础设施
-- **基线**：`main` @ `b558b66`（M3 发布 Worker、M4 公开 API 与站点渲染、M5 生产构建口径已合入）；本分支新增 `.github/workflows/deploy.yml`、`deploy/nginx/` 模板并更新本文
+- **基线**：分支起点 `b558b66`（M4 公开 API 与站点渲染）；PR #32 评审基线 `main` @ `56ffdee`（含 #30 M5 安全验收记录）；评审修复已 rebase 到 `main` @ `33f5215`（含 #31 供应链门禁）。这些提交只增加文档/CI/锁文件，不改变本文引用的应用行为；本文以当前分支代码与 `main` 的部署事实为准
 - **日期**：2026-12-02
-- **关联文档**：[产品与技术规格](./spec.md)、[数据模型](./data-model.md)、[安全验收标准](./security-ac.md)、[CI 门禁](./ci-gates.md)、[验收测试计划](./acceptance-tests.md)、[API 契约](../contracts/openapi.yaml)
+- **关联文档**：[产品与技术规格](./spec.md)、[数据模型](./data-model.md)、[安全验收标准](./security-ac.md)、[CI 门禁](./ci-gates.md)、[验收测试计划](./acceptance-tests.md)、[M5 安全验收记录](./m5-security-acceptance.md)、[API 契约](../contracts/openapi.yaml)
 
 **标记约定**：
 
@@ -132,6 +132,7 @@ flowchart TB
 2. 访客访问 `https://www.example.com`，Nginx 直接返回 `current` 快照中的静态文件；页面不依赖 API 运行时。媒体优先由独立域名 `https://media.example.com` 提供（AC-SEC-14），`/public/v1/*` 在同一域名下反向代理到 API，作为公开只读投影（可缓存、仅返回已激活快照）。
 3. 健康检查访问 `https://admin.example.com/healthz` 或内网 `http://127.0.0.1:8000/healthz`。生产环境的 `/docs` 已由应用关闭，`/openapi.json` 仍存在，需在 Nginx 层限制（见 6.2）。
 4. `/public/v1/*` 是当前已激活发布快照的只读投影，供验收、CDN 缓存层或外部 SSG 使用；它不是新批次构建的数据来源（见 3.2）。它与公开站点同域，CSP `connect-src 'self'` 成立；若后续迁到独立 `api.example.com`，必须同步更新 CSP 与 CORS。
+5. 编辑/审核打开预览链接时，`CMS_PREVIEW_BASE_URL=https://www.example.com/preview` 指向同域 `/preview/{resource_type}/{resource_id}`；Nginx 必须把 `/preview/` 反向代理到 API，不能让它落到静态根。预览响应由 API 下发严格 CSP、`no-store`、`no-referrer`、`nosniff`，入口层只补 HSTS/Permissions-Policy/`X-Robots-Tag`（见 6.2/6.3）。
 
 **进程**：
 
@@ -163,7 +164,8 @@ flowchart TB
 | `www.example.com /` | `root /srv/cms/current`；`try_files $uri $uri/index.html =404`；HTML 短缓存，带哈希静态资源长缓存。 |
 | `media.example.com /`（推荐） | `root /srv/cms/media/`；按扩展名/MIME 返回 Content-Type；PDF 使用 `Content-Disposition: attachment`；无扩展名或未知类型按 `application/octet-stream` 处理；所有响应带 `X-Content-Type-Options: nosniff`（见 6.3、`deploy/nginx/site.conf.example`）。 |
 | `www.example.com /media/`（临时同域回退） | `alias /srv/cms/media/`；响应头与独立媒体域一致；不能因为同域而省略 nosniff/PDF 下载头；媒体域可用后移除该 location。 |
-| `www.example.com /public/v1/` | 反向代理到 API；公开只读、仅返回已激活快照；按 3.3 配置短缓存；与公开站点同源，CSP `connect-src 'self'` 成立。 |
+| `www.example.com /public/v1/` | 反向代理到 API；公开只读、仅返回已激活快照；按 3.3 配置短缓存；与公开站点同源，CSP `connect-src 'self'` 成立。代理层先隐藏 API 的 `X-Content-Type-Options`/`Referrer-Policy`，再由安全头片段统一注入，避免同名头叠加。 |
+| `www.example.com /preview/` | 反向代理到 API，供 `CMS_PREVIEW_BASE_URL=https://www.example.com/preview` 使用；不落在静态根。预览响应由 API 下发严格 CSP、`no-store`、`no-referrer`、`nosniff`；Nginx 只补 HSTS/Permissions-Policy/`X-Robots-Tag`，不重复 CSP（见 6.2/6.3）。 |
 | `admin.example.com /` | `root /srv/cms/admin/current`；SPA 回退 `try_files $uri /index.html`；HTML `Cache-Control: no-store`；部署只切换 `current` 符号链接，不原地覆盖。 |
 | `admin.example.com /api/v1/` | 反向代理到 `127.0.0.1:8000`；透传 `X-Request-ID`、`X-CSRF-Token`、`Idempotency-Key`；`client_max_body_size 12m`（略高于应用 multipart 11 MiB，确保应用返回统一 413；Nginx 兜底 413 JSON 见 6.3）。 |
 | `admin.example.com /healthz` | 反向代理到 API；也可仅供内网/探针使用。 |
@@ -739,8 +741,9 @@ CMS_TRUST_PROXY_HEADERS=true
 
 按 AC-SEC-19，管理端、公开站点与 API 响应统一注入；静态站点由 Nginx 配置，应用响应由 Nginx 统一补齐。仓库内提供了可直接引用的模板：
 
-- `deploy/nginx/security-headers.conf`：安全头 include 片段，包含 CSP、HSTS、`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`。
-- `deploy/nginx/site.conf.example`：公开站点与独立媒体域的 server/location 示例，演示在每个自行声明 `add_header` 的 location 重复 include，避免继承丢失。
+- `deploy/nginx/security-headers.conf`：公开站点与管理端的安全头 include 片段，包含 CSP、HSTS、`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`。
+- `deploy/nginx/preview-headers.conf`：预览路由专用片段，只补 API 未下发的 HSTS、Permissions-Policy 与 `X-Robots-Tag`，不重复 CSP/Referrer-Policy/nosniff。
+- `deploy/nginx/site.conf.example`：公开站点、`/public/v1/` 与 `/preview/` 反代、独立媒体域的 server/location 示例，演示在每个自行声明 `add_header` 的 location 重复 include，避免继承丢失。
 
 ```nginx
 # 与 deploy/nginx/security-headers.conf 保持一致；media.example.com 按实际域名替换
@@ -761,9 +764,10 @@ add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style
   - 若业务必须允许外部图片，代码白名单与 CSP 必须使用同一份显式域名清单并同步评审，不能只改其中一侧。
 - `connect-src` 按最终 API 域名生成：本方案公开站点与 `/public/v1/*` 同域、管理端与 `/api/v1/*` 同域，因此 `'self'` 成立；若 API 迁到独立 `api.example.com`，必须把该域加入 `connect-src` 并同步 CORS。若设置 `CMS_PUBLIC_API_BASE_URL` 指向独立 API 域，构建产物会从该域取数，CSP 必须同步放行。
 - `frame-ancestors 'none'` 防止点击劫持；`base-uri`、`form-action`、`object-src` 收紧默认行为。
-- CSP 先以 `Content-Security-Policy-Report-Only` 短窗口收集违规，确认无阻断后再切强制；报告端点不要记录 Cookie、查询串或表单内容。
+- CSP 强制上线流程：① 先注释强制 CSP、启用 `Content-Security-Policy-Report-Only`，用 9.2.1 确认只返回 report-only；② 观察 24–72 小时，修正 `safeImageSrc` 外链、JSON-LD 或第三方资源违规；③ 无阻断后切强制 CSP，保留报告端点一个短窗口；④ 归档报告样例与 `curl -sI` 输出。报告端点不要记录 Cookie、查询串或表单内容。
 - 管理端与公开站点都必须配置；CDN 回源与边缘响应头需一致，避免 CDN 覆盖或剥离安全头。
-- **Nginx `add_header` 继承陷阱**：任一 `location` 内再次使用 `add_header` 后，server 级响应头不会自动继承，`/media/`、`/assets/` 等 location 可能丢失 HSTS/CSP/Referrer-Policy。`site.conf.example` 在每个相关 location 重复 include；上线时用 9.2.1 的 `curl -sI` 命令对 `/`、`/assets/<file>`、媒体域、`/public/v1/site` 逐项验证。
+- **预览响应头分层**：`CMS_PREVIEW_BASE_URL=https://www.example.com/preview` 时，Nginx 必须提供 `location /preview/` 反代；否则预览链接会落入静态根并 404。预览 HTML 由 API 自带严格 CSP（`default-src 'none'`）、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`，因此该 location 只 include `preview-headers.conf`，不得再 include 标准安全头片段或添加第二个 CSP；否则会出现重复 CSP 或覆盖更严格的预览策略。`/public/v1/` 同理：先 `proxy_hide_header` 掉 API 已设置的 `X-Content-Type-Options`/`Referrer-Policy`，再 include 标准片段。
+- **Nginx `add_header` 继承陷阱**：任一 `location` 内再次使用 `add_header` 后，server 级响应头不会自动继承，`/media/`、`/assets/`、`/preview/` 等 location 可能丢失 HSTS/CSP/Referrer-Policy。`site.conf.example` 在每个相关 location 重复 include；上线时用 9.2.1 的 `curl -sI` 命令对 `/`、`/assets/<file>`、媒体域、`/public/v1/site`、`/preview/<resource_type>/<id>` 逐项验证。
 - HSTS 只在 HTTPS server 下发，`includeSubDomains` 要求所有子域已启用 HTTPS；`preload` 需单独评审（提交后难以撤回）。
 - 安全头的部署后验证命令与期望值见 9.2.1（AC-SEC-19），本轮不伪造真实响应头证据。
 
@@ -775,7 +779,7 @@ add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style
 - **媒体 MIME / PDF 处置（M1 已实现扩展名，部署侧配置）**：M1 媒体服务按 magic number 检测并生成受控扩展名（`.jpg/.png/.webp/.gif/.pdf`）；Nginx `types` 按扩展名返回 Content-Type，`default_type application/octet-stream`；`location ~* \.pdf$` 追加 `Content-Disposition: attachment`，图片内联。若改为无扩展名 key，媒体必须由应用/独立媒体服务按数据库 MIME 返回，不能依赖 Nginx 猜测。部署 smoke 覆盖：图片浏览器渲染、PDF 触发下载、未知扩展名返回 `application/octet-stream`。
 - **上传限制与 413**：应用 `CMS_UPLOAD_MAX_BYTES=10 MiB`，multipart 请求体上限 11 MiB（含 1 MiB overhead），由 `RequestBodyLimitMiddleware` 在解析前执行；Nginx `client_max_body_size 12m`，略高于应用上限，让请求先进入应用并返回统一 `PAYLOAD_TOO_LARGE` JSON。超过 12 MiB 的请求由 Nginx `error_page 413` 返回同样结构（`code=PAYLOAD_TOO_LARGE`、`request_id=$request_id`），不得返回 Nginx 默认 HTML。smoke 覆盖：≤10 MiB 文件成功、文件超 10 MiB 应用 413、multipart 请求体超 11 MiB 应用 413、>12 MiB Nginx 413，格式一致。应用侧已按 magic number 与尺寸校验（M1，PR #8）。
 - **Cookie / CORS / CSRF**：生产 Cookie `Secure + HttpOnly + SameSite=Lax`；CORS 只允许显式来源且禁止 `*`；管理端写请求必须携带 `X-CSRF-Token`（M1 实现）。
-- **预览**：预览令牌 HMAC 签名、短 TTL、`noindex`、不进 sitemap（M3）；预览域名/路径不要被 CDN 缓存。
+- **预览**：预览令牌 HMAC 签名、短 TTL、`noindex`、不进 sitemap（M3）；`CMS_PREVIEW_BASE_URL` 指向的 `/preview/` 必须由 `deploy/nginx/site.conf.example` 的 `location /preview/` 反代到 API，不能落到静态根；预览响应由 API 下发 CSP/no-store/no-referrer/nosniff，Nginx 只补 HSTS/Permissions-Policy/`X-Robots-Tag`（`deploy/nginx/preview-headers.conf`）。预览域名/路径不要被 CDN 缓存，`X-Robots-Tag: noindex, nofollow` 与 API 的 `noindex` 共同防索引。
 - **错误响应**：统一错误结构已实现白名单 `details`；500 不返回堆栈、SQL 或内部路径。
 
 ### 6.4 备份与恢复演练（MySQL + 产物目录）
@@ -988,7 +992,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 | --- | --- | --- | --- |
 | `deploy_mode` | 是 | `dry-run` | `dry-run` 只构建/校验；`production` 是预留扩展点，需 `CMS_DEPLOY_ENABLED=true` 且仍会在占位步骤失败 |
 | `snapshot_source` | 是 | `artifact` | `artifact` 从发布链路的 artifact 下载真实快照；`sample` 仅允许 `dry-run`，使用仓库演示快照验证流水线 |
-| `snapshot_run_id` | `artifact` 时是 | 空 | 提供 `cms-site-release-snapshot` artifact 的 workflow run id |
+| `snapshot_run_id` | `artifact` 时是 | 空 | 提供 `cms-site-release-snapshot` artifact 的 workflow run id；必须是本仓库 `main` 上 `completed/success` 的 run，PR/分支 run 会被拒绝 |
 | `snapshot_artifact_name` | 否 | `cms-site-release-snapshot` | 发布快照 artifact 名称 |
 | `site_base_url` | 否 | `https://www.example.com` | 写入 canonical、sitemap、robots 的公开站点地址，必须是 `https://` |
 
@@ -998,15 +1002,16 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 
 | Job | 内容 | 权限/门禁 |
 | --- | --- | --- |
-| `build` | 校验输入 → 安装 pnpm/Node → `pnpm install --frozen-lockfile` → 下载/校验快照 → `rm -rf site/dist` → `pnpm --filter @cms/site build:release` → 校验 SSG 产物 → 生成 sha256 清单 → 上传 `site-dist-<run_id>-<run_attempt>` 与 `site-dist-sha256-<run_id>-<run_attempt>` | `contents: read`、`actions: read`；真实快照产物保留 14 天，`sample` 产物保留 3 天 |
+| `build` | 校验输入（含 production 预检）→ 安装 pnpm/Node → `pnpm install --frozen-lockfile` → 校验快照 run 来源（本仓库/main/completed/success）→ 下载快照并精确匹配 `release-snapshot.json` → `rm -rf site/dist` → `pnpm --filter @cms/site build:release` → 校验 SSG 产物（含每个页面的 `page-data.json`）→ 生成 sha256 清单 → 上传 `site-dist-<run_id>-<run_attempt>` 与 `site-dist-sha256-<run_id>-<run_attempt>` | `contents: read`、`actions: read`；真实快照产物保留 14 天，`sample` 产物保留 3 天；production 未开启时在预检直接失败，workflow 为红色 |
 | `deploy-dry-run` | 下载产物与校验和 → `sha256sum -c` → 校验 `index.html`/`404.html`/`sitemap.xml`/`robots.txt`/`redirects.json` 与无 `server/` 目录 → 输出部署计划 | 不连接服务器；`sample` 产物只打印警告，不进入任何环境 |
-| `deploy-production` | 预留扩展点；校验只能用 `snapshot_source=artifact` → 下载并校验同一产物 → 占位步骤显式失败 | `if: deploy_mode == 'production' && vars.CMS_DEPLOY_ENABLED == 'true'`；`environment: production`；未配置审批/目标/凭据前保持关闭 |
+| `deploy-production` | 预留扩展点；校验只能用 `snapshot_source=artifact` → 下载并校验同一产物 → 占位步骤固定 `exit 1` | `if: deploy_mode == 'production' && vars.CMS_DEPLOY_ENABLED == 'true'`；`environment: production`。**生产模式不会出现 skipped 绿灯**：`build` 预检在 `CMS_DEPLOY_ENABLED != true` 时直接失败，因此 production job 被跳过也仍是红色；启用后占位步骤继续固定失败 |
 
 **构建口径**：
 
 - 只执行 `pnpm --filter @cms/site build:release`，不执行 `pnpm build`，也不设置 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`；构建步骤会显式检查该变量，出现 `true` 即失败。
-- `CMS_SITE_SNAPSHOT` 来自下载的 `release-snapshot.json`（或 `sample` 模式的仓库演示快照）；缺失、不可读、JSON 非法或缺少 `site`/`items` 字段都失败。
-- 构建前 `rm -rf site/dist`，避免 `build:release` 失败后残留旧产物；构建后校验 SSG 关键文件与 `localhost` 泄漏。
+- `CMS_SITE_SNAPSHOT` 来自下载的 `release-snapshot.json`（或 `sample` 模式的仓库演示快照）；artifact 中必须**恰好有一个**文件名精确为 `release-snapshot.json` 的文件，缺失、多个或只有其它 `*.json` 都失败，不做任意 JSON 回退。
+- `snapshot_run_id` 先用 GitHub API 校验：run 必须属于本仓库、`head_branch=main`、`status=completed`、`conclusion=success`；PR/分支 run、失败 run 或其它仓库的 run 都在下载前失败。
+- 构建前 `rm -rf site/dist`，避免 `build:release` 失败后残留旧产物；构建后校验 SSG 关键文件、每个目录 `index.html` 对应的 `page-data.json` 与 `localhost` 泄漏。
 - 构建产物只通过 artifact 传递；生产 job 与 dry-run 使用同一份 artifact，不在部署环境重建。
 
 **所需 secrets / vars**：
@@ -1014,9 +1019,11 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 | 名称 | 用途 | 当前是否需要 |
 | --- | --- | --- |
 | `GITHUB_TOKEN`（自动） | 从 `snapshot_run_id` 下载 artifact | 是；workflow 已限制为 `actions: read` |
-| `CMS_DEPLOY_ENABLED`（repository variable） | 生产 job 总开关，值为 `true` 才运行；默认不设置即关闭 | 否；生产扩展时设置 |
+| `CMS_DEPLOY_ENABLED`（repository variable） | 生产总开关：`build` 预检要求 `deploy_mode=production` 时必须为 `true`，否则 build 直接失败；`deploy-production` job 也用同一条件。默认不设置即关闭 | 否；生产扩展时设置 |
 | `CMS_DEPLOY_HOST` / `CMS_DEPLOY_USER` / `CMS_DEPLOY_SSH_KEY`（Environment secrets，示例名） | 真实部署目标与凭据；也可改用 OIDC 换取短期凭据而不落长期 SSH key | 否；仅在替换占位步骤后使用 |
 | `production` Environment 审批人/分支限制 | 生产部署审批与 `main` 限制 | 否；生产扩展时配置 |
+
+**生产模式失败语义**：`deploy_mode=production` 且 `CMS_DEPLOY_ENABLED` 不为 `true` 时，`build` 预检直接 `exit 1`，`deploy-dry-run`/`deploy-production` 因 `needs` 未成功而不会成功，workflow 结论为 failure；不存在“production job skipped、build/dry-run 绿灯、workflow 全绿”的组合。即使总开关为 `true`，占位步骤仍固定 `exit 1`，直到真实部署步骤替换它。
 
 **生产扩展点**（按顺序落地）：
 
@@ -1026,7 +1033,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 4. 如需自动触发，增加 `workflow_run`（仅 `main`、仅成功的发布/CI workflow），checkout 必须钉住 `github.event.workflow_run.head_sha` 并校验与触发 run 一致；不要让 fork/PR 进入带 secrets 的部署 job。
 5. `deploy.yml` 的 `concurrency` 使用 `deploy-${workflow}-${ref}` 且 `cancel-in-progress: false`，与 `ci.yml` 的取消策略区分，避免部署被新 push 中断。
 
-**已验证/未验证边界**：本 PR 只做 YAML 解析与静态审查；workflow 未在真实 GitHub runner 上手动 dispatch，也没有生产目标，因此“构建成功、artifact 上传、dry-run 校验”属于**部署后/手动 dispatch 验收**，不在本轮伪造运行证据。PR 的 `ci.yml` 会按现有门禁验证文档与仓库文件。
+**已验证/未验证边界**：本 PR 只做 YAML 解析、actionlint 与本地 sample 构建/校验；workflow 未在真实 GitHub runner 上手动 dispatch，也没有生产目标，因此“artifact 上传、真实快照 run 校验、production 失败语义”属于**手动 dispatch 验收**，不在本轮伪造运行证据。PR 的 `ci.yml` 会按现有门禁验证文档与仓库文件。
 
 ### 7.3 数据库迁移
 
@@ -1082,6 +1089,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 - [ ] `CMS_ALLOWED_ORIGINS` 仅包含显式 HTTPS 来源，不含 `*`。
 - [ ] `/docs` 返回 404；`/openapi.json` 仅内网/CI 可访问。
 - [ ] TLS 证书有效，80 重定向 443；用 9.2 的 `curl -sI` 验证 `/`、`/assets/<file>`、`media.example.com/<file>`、`/api/v1/healthz`、`/public/v1/site` 均带 HSTS/CSP/Referrer-Policy/nosniff（含 `add_header` 继承陷阱）。
+- [ ] `CMS_PREVIEW_BASE_URL` 指向的 `/preview/` 已反代到 API，未落入静态根；预览响应只有一份 CSP（`default-src 'none'`），且带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`X-Robots-Tag: noindex, nofollow`、HSTS/Permissions-Policy（9.2.1）。
 - [ ] 媒体独立域名（或独立 `/media/` 路径）已生效：PDF 返回 `Content-Disposition: attachment` 与 `X-Content-Type-Options: nosniff`；图片返回正确 `Content-Type`；管理端不同域执行媒体脚本（AC-SEC-14）。
 - [ ] `CMS_TRUST_PROXY_HEADERS=true` 只在 API 仅经可信入口代理可达时设置；入口代理用 `$remote_addr` 覆盖 `X-Forwarded-For`，Uvicorn `--forwarded-allow-ips` 不含 `*`；伪造 XFF 的直连请求不能改变限流键（AC-SEC-16）。
 - [ ] 登录/公开读取/预览限流与 5 秒公开缓存已切共享存储；双 worker 下 429 合计计数不被放大，重启 worker 后计数保留（AC-SEC-16，按 4.6.5）。
@@ -1093,6 +1101,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 - [ ] `releases`、`media`、`admin/<build_id>`、`admin/current`、`current` 目录权限与磁盘容量满足保留策略；管理端回滚保留上一版本。
 - [ ] 发布 Worker 与 API 同版本，租约/重试/死信/优雅退出配置完成。
 - [ ] 发布 smoke：创建批次 → 构建 → 激活 → 公开页面/sitemap/robots 正确。
+- [ ] 公开站点每个内容路由的 `index.html` 都有同目录非空 `page-data.json`；用 `find web/site/dist -name index.html` 与 `-name page-data.json` 逐个核对，不允许只有顶层 `page-data.json`。
 - [ ] 回滚 smoke：回滚到上一个成功批次，线上与目标快照一致，幂等键防重复。
 - [ ] 失败演练：构建失败/租约丢失/指针同步失败/active 更新失败不产生混合或损坏内容，公开 API 保持旧 active，失败批次可重试；`pending/unknown` 修复 SLA 已验证（B-02）。
 
@@ -1110,6 +1119,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 
 - [ ] PR required checks 全绿，分支保护生效；`ci-gate` 已覆盖 skip/cancel/缺失（PR #7），Web 覆盖率与 18 张视觉基线已启用。
 - [ ] `deploy.yml` 手动 dry-run 已跑通：`build:release` 构建、sha256 校验、`site-dist` artifact 上传与 `deploy-dry-run` 全部成功；`sample` 产物未被当作发布产物。
+- [ ] 生产失败语义已验证：`deploy_mode=production` + `CMS_DEPLOY_ENABLED` 未开启时 `build` 预检失败、workflow 红色；开启后占位部署步骤仍固定失败，不存在 skipped 绿灯。
 - [ ] 部署 workflow 仅 main/手动触发，环境审批与 secrets 隔离；启用自动 `workflow_run` 后 checkout 钉住 CI 验证的 `workflow_run.head_sha`。
 - [ ] 公开站点生产构建只走 `build:release`：`CMS_SITE_SNAPSHOT` 指向目标发布批次，缺失时命令非 0 退出；构建前已清理 `web/site/dist` 或使用干净工作区（失败构建不会自动清理旧产物）；构建日志与流程中没有 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`，部署产物不是 `fixtures/demo-release.json` 的演示内容（M5 上线阻断）。
 - [ ] 迁移在备份后执行，失败可中止；`mysql-migrations` 门禁（PR #7）通过。
@@ -1127,7 +1137,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 | AC-SEC-16 | 登录/公开/预览限流共享存储；真实 IP 与可信代理链 | 4.6、7.2；`deploy/nginx/site.conf.example` 的 `X-Forwarded-For $remote_addr`；Uvicorn `--forwarded-allow-ips` | 9.2.3 | 现有 XFF/429 行为由 `backend/tests/test_public.py::test_preview_route_headers_binding_rate_limit_and_no_token_logging` 在 PR CI 覆盖；共享存储、双 worker、伪造 XFF 与故障降级**部署后验收** |
 | AC-SEC-17 | 审计字段与事件覆盖 | 5.2、4.4；`backend/app/models.py` 的 `AuditLog` | 9.2.4 | 事件写入由 `test_review_action_matrix_audits_transition`、`test_long_request_id_is_persisted_in_audit` 在 PR CI 覆盖；**当前 `audit_logs` 没有 `ip`/`user_agent` 列，AC-SEC-17 未关闭**，需后续迁移与代码变更（不在本 PR 范围） |
 | AC-SEC-18 / B-04 | 审计只追加、180 天保留、最小权限账号 | 4.4、9.2.4；DBA 执行授权 | 9.2.4 | 授权 SQL 已给出；`SHOW GRANTS`、UPDATE/DELETE 拒绝与清理任务**部署后验收** |
-| AC-SEC-19 | CSP、HSTS、Permissions-Policy、nosniff，覆盖公开端/管理端/各 location | 6.2；`deploy/nginx/security-headers.conf`；`deploy/nginx/site.conf.example` | 9.2.1 | 安全头模板已提交并通过静态检查；真实响应头与 Report-Only 违规样本**部署后验收** |
+| AC-SEC-19 | CSP、HSTS、Permissions-Policy、nosniff，覆盖公开端/管理端/各 location 与预览路由 | 6.2/6.3；`deploy/nginx/security-headers.conf`；`deploy/nginx/preview-headers.conf`；`deploy/nginx/site.conf.example` | 9.2.1 | 安全头模板已提交并通过静态检查；预览 `/preview/` 反代与单份 CSP 检查已写入 9.2.1；真实响应头与 Report-Only 违规样本**部署后验收** |
 
 ### 9.2 部署后 smoke 命令与期望输出
 
@@ -1160,7 +1170,8 @@ for url in \
   "https://www.example.com/public/v1/site" \
   "https://admin.example.com/"; do
   echo "== $url"
-  curl -sI "$url" | grep -iE '^(HTTP/|content-security-policy:|x-content-type-options:|referrer-policy:|permissions-policy:)' || true
+  # API/预览用 GET 看响应头，避免 HEAD 被 405；静态资源用 GET 同样成立。
+  curl -s -D - -o /dev/null "$url" | grep -iE '^(HTTP/|content-security-policy:|x-content-type-options:|referrer-policy:|permissions-policy:)' || true
 done
 ```
 
@@ -1172,6 +1183,20 @@ curl -sI https://www.example.com/ | grep -i '^content-security-policy-report-onl
 ```
 
 期望：灰度期返回 `content-security-policy-report-only`；切强制后该头移除、`content-security-policy` 存在。浏览器控制台/报告端点应无阻断性违规；CSP 报告样例归档。
+
+```bash
+# 预览：/preview/ 必须反代到 API（不能落到静态根 404）；只允许 API 下发的一份 CSP
+curl -s -D - -o /dev/null -H "X-Preview-Token: <preview-token>" \
+  "https://www.example.com/preview/page/<page_id>" \
+  | grep -iE '^(HTTP/|content-security-policy:|cache-control:|referrer-policy:|x-content-type-options:|x-robots-tag:|strict-transport-security:|permissions-policy:)'
+curl -s -D - -o /dev/null -H "X-Preview-Token: <preview-token>" \
+  "https://www.example.com/preview/page/<page_id>" \
+  | grep -ci '^content-security-policy:'
+```
+
+期望：`HTTP/2 200`（不是 404）；`content-security-policy` 为 API 的 `default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'`；`cache-control: no-store`；`referrer-policy: no-referrer`；`x-content-type-options: nosniff`；`x-robots-tag: noindex, nofollow`；HSTS 与 Permissions-Policy 存在。第二条命令的计数必须为 `1`：若为 `2`，说明 Nginx 又加了一份 CSP，违反“预览专用头不叠加”的约定。
+
+> 预览 token 属于敏感凭证：命令历史、CI 日志与截图不得保留真实 token；验收后用短 TTL 让其自然失效。
 
 #### 9.2.2 AC-SEC-14：媒体交付头与媒体域分离
 
@@ -1375,12 +1400,19 @@ grep -n "img-src 'self' https://media.example.com" deploy/nginx/security-headers
 # 3) 媒体模板包含 PDF 下载头、nosniff 与独立媒体域
 grep -nE 'server_name media\.example\.com|Content-Disposition "attachment"|default_type application/octet-stream' deploy/nginx/site.conf.example
 
-# 4) 工作区无空白错误
+# 4) 预览反代与头部分层：/preview/ location、预览片段、public API 去重
+grep -nE 'location /preview/|cms-preview-headers\.conf|proxy_hide_header X-Content-Type-Options' deploy/nginx/site.conf.example
+if grep -q 'Content-Security-Policy' deploy/nginx/preview-headers.conf; then
+  echo "::error::预览片段不得添加 CSP，否则会与 API 响应叠加"; exit 1
+fi
+grep -n 'X-Robots-Tag' deploy/nginx/preview-headers.conf
+
+# 5) 工作区无空白错误
 git diff --check
 ```
 
 ```bash
-# 5) 本地流水线 smoke：仅用 sample 快照验证 build:release 与产物校验，不是发布产物
+# 6) 本地流水线 smoke：仅用 sample 快照验证 build:release 与产物校验，不是发布产物
 cd web
 rm -rf site/dist
 CMS_SITE_SNAPSHOT="$PWD/site/fixtures/demo-release.json" \
@@ -1391,9 +1423,11 @@ find . -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/site-dist.sha256
 sha256sum -c /tmp/site-dist.sha256 | tail -1
 ```
 
-本轮实际结果（2026-12-02，M5 分支）：`build:release` 退出码 0，SSG 产出 9 个页面与 404/sitemap/robots/redirects；生成 31 个文件，`sha256sum -c` 全部 `OK`。该产物来自 `sample` 快照，**只能证明构建链与校验步骤可执行，不能当作生产内容或上线证据**。
+本轮实际结果（2026-12-02，M5 分支）：`build:release` 退出码 0，SSG 产出 9 个页面与 404/sitemap/robots/redirects；每个 `index.html` 都有同目录 `page-data.json`（共 9 个 `page-data.json`）；生成 31 个文件，`sha256sum -c` 全部 `OK`。该产物来自 `sample` 快照，**只能证明构建链与校验步骤可执行，不能当作生产内容或上线证据**。
 
-**证据边界**：以上只证明文件存在、语法可解析、关键配置项齐全、构建链可执行，不证明 Nginx 实际加载、响应头真实下发、数据库权限已生效、共享限流已运行。9.2 的服务端命令必须在部署/预发环境执行并归档输出；PR 的 `ci-gate` 只覆盖现有测试与文档/构建门禁。
+本轮还用本地 bash 模拟了生产预检与快照文件名逻辑：`deploy_mode=production` + `CMS_DEPLOY_ENABLED` 未设置时 exit 1，设置为 `true` 时通过；artifact 只有 `other.json` 时 `matches=0` 失败，两个 `release-snapshot.json` 时 `matches=2` 失败，恰好一个时通过。快照 run 来源校验使用 GitHub API 元数据（`repository.full_name` / `head_branch` / `status` / `conclusion`），本轮用 `main` 上成功的 run `46844345269` 与 `m5/deploy` 上的 run `46842934192` 验证了正/反例字段。
+
+**证据边界**：以上只证明文件存在、语法可解析、关键配置项齐全、构建链可执行、脚本分支逻辑可模拟，不证明 Nginx 实际加载、响应头真实下发、数据库权限已生效、共享限流已运行。9.2 的服务端命令必须在部署/预发环境执行并归档输出；PR 的 `ci-gate` 只覆盖现有测试与文档/构建门禁。
 
 ## 10. 未决事项
 
@@ -1416,3 +1450,4 @@ sha256sum -c /tmp/site-dist.sha256 | tail -1
 15. **审计保留清理任务**：180 天清理的存储过程/定时任务尚未实现；4.4 与 9.2.4 给出授权与验证方式，落地时补迁移/部署脚本。
 16. **发布快照导出**：`cms-site-release-snapshot` artifact 的生成脚本/内部接口未落地（D-17）；`deploy.yml` 的 `artifact` 模式在导出接入前无法完成真实快照构建。
 17. **生产部署目标与凭据**：目标主机、OIDC/SSH 凭据、`CMS_DEPLOY_ENABLED` 开关与 `production` Environment 审批未配置；`deploy-production` 保持占位失败，启用前不得视为可上线。
+18. **M5 安全验收结论**：`docs/m5-security-acceptance.md` 当前结论为 **NOT PASS**（P0/P1 未关闭项见该记录）；本 PR 只补部署 workflow/文档与 smoke 命令，不能改变该结论。复验需在最新 `main` 上重跑 CI，并归档 9.2 的部署后证据。
