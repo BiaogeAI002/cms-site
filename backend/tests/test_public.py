@@ -18,18 +18,19 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.api.public import reset_preview_rate_limits
 from app.cms.content.service import _upsert_redirect
 from app.cms.publishing import worker
 from app.config import Settings, get_settings
-from app.models import ContentPath, PublishSlot, Redirect, Release, ReleaseItem
+from app.models import ContentPath, PublishSlot, Redirect, Release, ReleaseItem, SharedRateLimit
 from app.schemas import RedirectView
+from app.shared_runtime import clear_shared_runtime
 from tests.conftest import SeedData
 
 
 @pytest.fixture(autouse=True)
-def _reset_public_state() -> None:
-    reset_preview_rate_limits()
+def _reset_public_state(session_factory: sessionmaker[Session]) -> None:
+    with session_factory() as db:
+        clear_shared_runtime(db)
 
 
 def _png() -> bytes:
@@ -605,9 +606,11 @@ def test_preview_route_headers_binding_rate_limit_and_no_token_logging(
     client: TestClient,
     app: FastAPI,
     settings: Settings,
+    session_factory: sessionmaker[Session],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    reset_preview_rate_limits()
+    with session_factory() as db:
+        clear_shared_runtime(db)
     author = authenticated("author")
     editor = authenticated("editor")
     channel = editor.post(
@@ -652,19 +655,28 @@ def test_preview_route_headers_binding_rate_limit_and_no_token_logging(
     )
     assert limited.status_code == 429
 
-    reset_preview_rate_limits()
+    with session_factory() as db:
+        clear_shared_runtime(db)
     wrong_resource = client.get(
         f"/preview/page/{uuid.uuid4()}",
         headers={"X-Preview-Token": token},
     )
     assert wrong_resource.status_code == 401
 
-    reset_preview_rate_limits()
+    with session_factory() as db:
+        clear_shared_runtime(db)
     assert client.get("/public/v1/site").status_code == 404
     limited_public = client.get("/public/v1/channels")
     assert limited_public.status_code == 429
+    with session_factory() as db:
+        public_limits = db.scalars(
+            select(SharedRateLimit).where(SharedRateLimit.scope == "public")
+        ).all()
+    assert len(public_limits) == 1
+    assert public_limits[0].count == 2
 
-    reset_preview_rate_limits()
+    with session_factory() as db:
+        clear_shared_runtime(db)
     assert (
         client.get(
             "/public/v1/site",

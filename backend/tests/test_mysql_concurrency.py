@@ -21,6 +21,7 @@ from app.cms.publishing import worker
 from app.cms.publishing.renderer import RenderArtifact, SimpleTemplateRenderer
 from app.config import Settings
 from app.db import Base
+from app.errors import ApiError, ErrorCode
 from app.models import (
     Channel,
     ContentPath,
@@ -37,6 +38,11 @@ from app.models import (
 )
 from app.schemas import ReleaseCreateRequest
 from app.security.service import Actor
+from app.shared_runtime import (
+    consume_rate_limit,
+    read_public_cache,
+    write_public_cache,
+)
 
 MYSQL_URL = os.environ.get("CMS_TEST_MYSQL_URL")
 pytestmark = [
@@ -457,3 +463,49 @@ def test_real_mysql_stage_and_unpublish_use_same_lock_order(
         assert current_release.trigger == "unpublish"
     sitemap = (settings.release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
     assert "page-lock-order" not in sitemap
+
+
+def test_real_mysql_shared_rate_limit_and_cache_are_cross_session(
+    mysql_context: tuple[sessionmaker[Session], Actor, Settings, uuid.UUID],
+) -> None:
+    sessions, _, _, site_id = mysql_context
+    now = datetime(2026, 12, 2, 8, 0, tzinfo=UTC)
+    barrier = threading.Barrier(11)
+
+    def attempt() -> bool:
+        with sessions() as db:
+            barrier.wait(timeout=10)
+            try:
+                consume_rate_limit(
+                    db,
+                    site_id,
+                    "public",
+                    "203.0.113.90",
+                    limit=10,
+                    window_seconds=60,
+                    now=now,
+                )
+                return True
+            except ApiError as exc:
+                assert exc.code is ErrorCode.RATE_LIMITED
+                return False
+
+    with ThreadPoolExecutor(max_workers=11) as executor:
+        futures = [executor.submit(attempt) for _ in range(11)]
+        barrier.wait(timeout=10)
+        results = [future.result(timeout=20) for future in futures]
+    assert results.count(True) == 10
+    assert results.count(False) == 1
+
+    cache_key = f"{site_id}:{uuid.uuid4()}:home"
+    with sessions() as db:
+        write_public_cache(
+            db,
+            site_id,
+            cache_key,
+            {"title": "MySQL shared"},
+            ttl_seconds=30,
+            now=now,
+        )
+    with sessions() as db:
+        assert read_public_cache(db, cache_key, now=now) == {"title": "MySQL shared"}
