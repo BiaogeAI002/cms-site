@@ -92,6 +92,7 @@ class SiteView(OutputModel):
     locale: str
     seo_defaults: dict[str, Any]
     organization: dict[str, Any]
+    home_page_id: str | None
     updated_at: datetime
     revision: int
     created_at: datetime
@@ -103,6 +104,7 @@ class SiteUpdateRequest(StrictModel):
     locale: str | None = Field(default=None, min_length=1, max_length=20)
     seo_defaults: SeoDefaults | None = None
     organization: OrganizationJsonLd | None = None
+    home_page_id: UUID | None = None
     revision: int = Field(ge=1)
 
 
@@ -432,6 +434,87 @@ class RollbackRequest(StrictModel):
 class ReleaseList(OutputModel):
     items: list[ReleaseView]
     pagination: Pagination
+
+
+class PublicSiteView(OutputModel):
+    id: str
+    name: str
+    domain: str
+    locale: str
+    navigation: NavigationView
+    seo_defaults: dict[str, Any]
+    organization: dict[str, Any]
+    updated_at: datetime
+
+
+class PublicChannelView(OutputModel):
+    id: str
+    name: str
+    slug: Slug
+    path: UrlPath
+    description: str | None
+    children: list[PublicChannelView] = Field(default_factory=list)
+
+
+class PublicPageView(OutputModel):
+    title: str
+    slug: Slug
+    path: UrlPath
+    blocks: list[Block] = Field(default_factory=list, max_length=200)
+    seo: dict[str, Any]
+    published_at: datetime
+    updated_at: datetime
+
+
+class PublicArticleSummary(OutputModel):
+    title: str
+    slug: Slug
+    path: UrlPath
+    summary: str
+    cover_url: str | None
+    tags: list[TagRef]
+    published_at: datetime
+
+
+class PublicArticleView(PublicArticleSummary):
+    body_html: str
+    seo: dict[str, Any]
+    updated_at: datetime
+    author_name: str
+
+
+class PublicArticleList(OutputModel):
+    items: list[PublicArticleSummary]
+    pagination: Pagination
+
+
+class SitemapEntryView(OutputModel):
+    loc: str
+    lastmod: datetime
+    changefreq: Literal["daily", "weekly", "monthly", "yearly"]
+    priority: float = Field(ge=0, le=1)
+
+
+class SitemapResponse(OutputModel):
+    site_url: str
+    entries: list[SitemapEntryView]
+
+
+class RedirectView(OutputModel):
+    from_path: UrlPath
+    to_path: UrlPath
+    status_code: Literal[301]
+
+    @field_validator("from_path", "to_path")
+    @classmethod
+    def reject_unsafe_path(cls, value: str) -> str:
+        if "\\" in value or ".." in value.split("/") or value.startswith("//"):
+            raise ValueError("重定向路径不安全")
+        return value
+
+
+class RedirectList(OutputModel):
+    items: list[RedirectView]
 
 
 class WorkflowActionRequest(StrictModel):

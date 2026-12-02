@@ -1471,8 +1471,16 @@ def test_manual_process_fails_when_unpublish_interposes_before_confirm(
     with session_factory() as db:
         failed = db.get(Release, (seeded.site_id, manual_claim.release_id))
         page = db.get(Page, (seeded.site_id, uuid.UUID(page_id)))
+        slot = db.scalar(
+            select(PublishSlot).where(
+                PublishSlot.site_id == seeded.site_id,
+                PublishSlot.slot_key == "default",
+            )
+        )
         assert failed is not None and failed.status == "failed"
         assert page is not None and page.status == "offline"
+        assert slot is not None
+        assert slot.current_release_id == initial_claim.release_id
     assert (worker_settings.release_root / "current").resolve() == initial_target
 
     with session_factory() as db:

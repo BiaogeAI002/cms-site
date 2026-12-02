@@ -1390,7 +1390,7 @@
             "type": "string"
           },
           "url": {
-            "description": "带签名令牌的预览地址，渲染草稿内容并输出 noindex。",
+            "description": "预览入口地址；签名令牌通过 `X-Preview-Token` 请求头传递。",
             "format": "uri",
             "type": "string"
           }
@@ -1879,6 +1879,10 @@
             "maxLength": 255,
             "type": "string"
           },
+          "home_page_id": {
+            "$ref": "#/components/schemas/Id",
+            "nullable": true
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -1926,6 +1930,10 @@
           "domain": {
             "maxLength": 255,
             "type": "string"
+          },
+          "home_page_id": {
+            "$ref": "#/components/schemas/Id",
+            "nullable": true
           },
           "locale": {
             "maxLength": 20,
@@ -5097,18 +5105,84 @@
         "x-trace-id": "API-058"
       }
     },
+    "/preview/{resource_type}/{resource_id}": {
+      "get": {
+        "description": "返回绑定资源修订的 noindex HTML；令牌无权限读取其他资源。",
+        "operationId": "getPreview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "page",
+                "article"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Preview-Token",
+            "required": true,
+            "schema": {
+              "maxLength": 2048,
+              "minLength": 16,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "预览 HTML。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "消费页面或文章预览令牌",
+        "tags": [
+          "public"
+        ],
+        "x-required-permission": "public",
+        "x-trace-id": "API-062"
+      }
+    },
     "/public/v1/articles": {
       "get": {
         "description": "仅返回已发布文章，按发布时间倒序；供 SSG 生成列表页与归档。",
         "operationId": "listPublicArticles",
         "parameters": [
           {
-            "description": "频道 slug。",
+            "description": "频道 path；用于区分不同父频道下的同名 slug。",
             "in": "query",
             "name": "channel",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Slug"
+              "$ref": "#/components/schemas/Path"
             }
           },
           {
@@ -5222,6 +5296,37 @@
         ],
         "x-required-permission": "public",
         "x-trace-id": "API-051"
+      }
+    },
+    "/public/v1/home": {
+      "get": {
+        "description": "返回当前 active 发布快照中 path 为根路径 `/` 的页面。",
+        "operationId": "getPublicHomePage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicPage"
+                }
+              }
+            },
+            "description": "公开首页。"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "获取公开首页",
+        "tags": [
+          "public"
+        ],
+        "x-required-permission": "public",
+        "x-trace-id": "API-063"
       }
     },
     "/public/v1/pages/{slug}": {
@@ -5434,6 +5539,6 @@
   "x-lock": {
     "generator": "scripts/generate_openapi_lock.py",
     "source": "contracts/openapi.yaml",
-    "source_sha256": "ddd6a195060c0dd2ec96e81de750b7d8ad5abf57b5ce843fbc4b7cdf2a9bd066"
+    "source_sha256": "d1d976e259a14679158fe5f0a6e83e816c6228dfe761a088a7c997b2b6e9f62b"
   }
 }

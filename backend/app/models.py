@@ -102,12 +102,21 @@ class Site(Base):
     seo_defaults: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     organization: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    home_page_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
 
-    __table_args__ = (CheckConstraint("revision >= 1", name="site_revision_positive"),)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["id", "home_page_id"],
+            ["pages.site_id", "pages.id"],
+            name="fk_sites_home_page",
+            use_alter=True,
+        ),
+        CheckConstraint("revision >= 1", name="site_revision_positive"),
+    )
 
 
 class SiteMembership(Base):
@@ -829,6 +838,35 @@ class PreviewToken(Base):
             "resource_id",
             "expires_at",
         ),
+    )
+
+
+class Redirect(Base):
+    """路径变更产生的 301 重定向，发布时冻结进批次快照。"""
+
+    __tablename__ = "redirects"
+
+    site_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("sites.id"), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    from_path: Mapped[str] = mapped_column(String(255), nullable=False)
+    to_path: Mapped[str] = mapped_column(String(255), nullable=False)
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False, default=301)
+    source_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    source_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint("site_id", "from_path", name="uq_redirects_site_from"),
+        CheckConstraint("status_code = 301", name="redirect_status_code_valid"),
+        CheckConstraint(
+            "source_type IN ('page','article','channel','tag')",
+            name="redirect_source_type_valid",
+        ),
+        Index("ix_redirects_active", "site_id", "active", "from_path"),
     )
 
 

@@ -30,6 +30,7 @@ from app.models import (
     Page,
     PageRevision,
     PreviewToken,
+    Redirect,
     Site,
     SiteMembership,
     SiteNavigation,
@@ -257,6 +258,7 @@ def get_site(db: Session, actor: Actor) -> SiteView:
         locale=site.locale,
         seo_defaults=site.seo_defaults,
         organization=site.organization,
+        home_page_id=str(site.home_page_id) if site.home_page_id else None,
         updated_at=site.updated_at,
         revision=site.revision,
         created_at=site.created_at,
@@ -276,7 +278,26 @@ def update_site(db: Session, actor: Actor, request: SiteUpdateRequest, request_i
                 "current_revision": site.revision,
             },
         )
-    payload = request.model_dump(exclude_none=True, exclude={"revision"})
+    payload = request.model_dump(
+        exclude_unset=True,
+        exclude_none=True,
+        exclude={"revision", "home_page_id"},
+    )
+    if "home_page_id" in request.model_fields_set:
+        payload["home_page_id"] = request.home_page_id
+    old_home_page_id = site.home_page_id
+    new_home_page_id = payload.get("home_page_id", old_home_page_id)
+    if new_home_page_id is not None:
+        _home_page_path_row(db, actor.site_id, new_home_page_id)
+    if old_home_page_id != new_home_page_id:
+        if old_home_page_id is not None and _page_exists(
+            db,
+            actor.site_id,
+            old_home_page_id,
+        ):
+            _restore_page_channel_path(db, actor.site_id, old_home_page_id, actor)
+        if new_home_page_id is not None:
+            _set_page_home_path(db, actor.site_id, new_home_page_id, actor)
     if "domain" in payload:
         payload["domain"] = str(payload["domain"]).strip().lower()
     for field, value in payload.items():
@@ -418,6 +439,7 @@ def create_channel(
     _ensure_slug(request.slug)
     parent_id = _parse_uuid(request.parent_id) if request.parent_id else None
     path = _channel_path(db, actor.site_id, parent_id, request.slug)
+    _clear_redirect_for_path(db, actor.site_id, path)
     channel = Channel(
         site_id=actor.site_id,
         parent_id=parent_id,
@@ -504,21 +526,214 @@ def _content_paths_for_channels(db: Session, site_id: uuid.UUID, channels: list[
         )
     ).all()
     by_id = {channel.id: channel for channel in channels}
+    home_page_id = db.scalar(select(Site.home_page_id).where(Site.id == site_id))
     for _, page_revision, registry in page_rows:
         channel = by_id.get(page_revision.channel_id)
         if channel is not None:
-            registry.path = f"{channel.path}/{page_revision.slug}"
+            old_path = registry.path
+            new_path = (
+                "/"
+                if home_page_id == registry.resource_id
+                else f"{channel.path}/{page_revision.slug}"
+            )
+            registry.path = new_path
             registry.revision += 1
             registry.updated_at = _now()
+            _upsert_redirect(
+                db,
+                site_id,
+                old_path,
+                new_path,
+                "page",
+                registry.resource_id,
+            )
     for _, article_revision, registry in article_rows:
         channel = by_id.get(article_revision.channel_id)
         if channel is not None:
-            registry.path = f"{channel.path}/{article_revision.slug}"
+            old_path = registry.path
+            new_path = f"{channel.path}/{article_revision.slug}"
+            registry.path = new_path
             registry.revision += 1
             registry.updated_at = _now()
+            _upsert_redirect(
+                db,
+                site_id,
+                old_path,
+                new_path,
+                "article",
+                registry.resource_id,
+            )
 
 
-def _rebuild_channel_paths(db: Session, actor: Actor, root: Channel) -> None:
+def _upsert_redirect(
+    db: Session,
+    site_id: uuid.UUID,
+    from_path: str,
+    to_path: str,
+    source_type: str,
+    source_id: uuid.UUID,
+) -> None:
+    if from_path == to_path:
+        return
+    db.execute(
+        delete(Redirect).where(
+            Redirect.site_id == site_id,
+            Redirect.from_path == to_path,
+        )
+    )
+    for chained in db.scalars(
+        select(Redirect).where(
+            Redirect.site_id == site_id,
+            Redirect.to_path == from_path,
+        )
+    ).all():
+        if chained.from_path == to_path:
+            db.delete(chained)
+        else:
+            chained.to_path = to_path
+            chained.updated_at = _now()
+    row = db.scalar(
+        select(Redirect).where(
+            Redirect.site_id == site_id,
+            Redirect.from_path == from_path,
+        )
+    )
+    if row is None:
+        db.add(
+            Redirect(
+                site_id=site_id,
+                from_path=from_path,
+                to_path=to_path,
+                status_code=301,
+                source_type=source_type,
+                source_id=source_id,
+                active=True,
+            )
+        )
+    else:
+        row.to_path = to_path
+        row.status_code = 301
+        row.source_type = source_type
+        row.source_id = source_id
+        row.active = True
+        row.updated_at = _now()
+    db.flush()
+
+
+def _clear_redirect_for_path(
+    db: Session,
+    site_id: uuid.UUID,
+    path: str,
+) -> None:
+    db.execute(
+        delete(Redirect).where(
+            Redirect.site_id == site_id,
+            Redirect.from_path == path,
+        )
+    )
+
+
+def _home_page_path_row(
+    db: Session,
+    site_id: uuid.UUID,
+    page_id: uuid.UUID,
+) -> tuple[Page, PageRevision, Channel, ContentPath]:
+    row = db.execute(
+        select(Page, PageRevision, Channel, ContentPath)
+        .join(
+            PageRevision,
+            (PageRevision.site_id == Page.site_id) & (PageRevision.id == Page.current_revision_id),
+        )
+        .join(
+            Channel,
+            (Channel.site_id == PageRevision.site_id) & (Channel.id == PageRevision.channel_id),
+        )
+        .join(
+            ContentPath,
+            (ContentPath.site_id == Page.site_id)
+            & (ContentPath.resource_type == "page")
+            & (ContentPath.resource_id == Page.id),
+        )
+        .where(
+            Page.site_id == site_id,
+            Page.id == page_id,
+            Page.deleted_at.is_(None),
+            Channel.deleted_at.is_(None),
+        )
+    ).one_or_none()
+    if row is None:
+        raise ApiError(
+            422,
+            ErrorCode.VALIDATION_ERROR,
+            details={"field": "home_page_id", "reason": "HOME_PAGE_NOT_FOUND"},
+        )
+    return row
+
+
+def _set_page_home_path(
+    db: Session,
+    site_id: uuid.UUID,
+    page_id: uuid.UUID,
+    actor: Actor,
+) -> None:
+    page, revision, _, registry = _home_page_path_row(db, site_id, page_id)
+    old_path = registry.path
+    registry.path = "/"
+    registry.revision += 1
+    registry.updated_at = _now()
+    _upsert_redirect(db, site_id, old_path, "/", "page", page.id)
+    _refresh_page_approval_for_site_path(page, revision, actor)
+
+
+def _restore_page_channel_path(
+    db: Session,
+    site_id: uuid.UUID,
+    page_id: uuid.UUID,
+    actor: Actor,
+) -> None:
+    page, revision, channel, registry = _home_page_path_row(db, site_id, page_id)
+    new_path = f"{channel.path}/{revision.slug}"
+    registry.path = new_path
+    registry.revision += 1
+    registry.updated_at = _now()
+    _upsert_redirect(db, site_id, "/", new_path, "page", page.id)
+    _refresh_page_approval_for_site_path(page, revision, actor)
+
+
+def _refresh_page_approval_for_site_path(
+    page: Page,
+    revision: PageRevision,
+    actor: Actor,
+) -> None:
+    """首页路径是站点配置变更；仅让已批准或已发布内容随下一批发布换路径。"""
+    if page.status not in {"approved", "published"}:
+        return
+    page.status = "approved"
+    page.approved_revision_id = revision.id
+    page.approved_by = actor.membership_id
+    page.approved_at = _now()
+    page.updated_at = _now()
+
+
+def _page_exists(db: Session, site_id: uuid.UUID, page_id: uuid.UUID) -> bool:
+    return (
+        db.scalar(
+            select(Page.id).where(
+                Page.site_id == site_id,
+                Page.id == page_id,
+                Page.deleted_at.is_(None),
+            )
+        )
+        is not None
+    )
+
+
+def _rebuild_channel_paths(
+    db: Session,
+    actor: Actor,
+    root: Channel,
+    old_root_path: str,
+) -> None:
     children = db.scalars(
         select(Channel).where(
             Channel.site_id == actor.site_id,
@@ -527,9 +742,28 @@ def _rebuild_channel_paths(db: Session, actor: Actor, root: Channel) -> None:
         )
     ).all()
     touched = [root, *children]
+    if root.path != old_root_path:
+        _upsert_redirect(
+            db,
+            actor.site_id,
+            old_root_path,
+            root.path,
+            "channel",
+            root.id,
+        )
     for child in children:
-        child.path = f"{root.path}/{child.slug}"
+        old_path = child.path
+        new_path = f"{root.path}/{child.slug}"
+        child.path = new_path
         child.updated_at = _now()
+        _upsert_redirect(
+            db,
+            actor.site_id,
+            old_path,
+            new_path,
+            "channel",
+            child.id,
+        )
     _content_paths_for_channels(db, actor.site_id, touched)
 
 
@@ -552,6 +786,7 @@ def update_channel(
     if channel is None:
         raise ApiError(404, ErrorCode.NOT_FOUND)
     _validate_revision(channel.revision, request.revision)
+    old_path = channel.path
     payload = request.model_dump(exclude_none=True, exclude={"revision"})
     if "slug" in payload:
         _ensure_slug(str(payload["slug"]))
@@ -566,7 +801,7 @@ def update_channel(
             setattr(channel, field, payload[field])
     channel.revision += 1
     channel.updated_at = _now()
-    _rebuild_channel_paths(db, actor, channel)
+    _rebuild_channel_paths(db, actor, channel, old_path)
     _audit(db, actor, request_id, "channel.updated", "channel", channel.id)
     db.commit()
     return _channel_view(channel)
@@ -591,6 +826,7 @@ def move_channel(
     if channel is None:
         raise ApiError(404, ErrorCode.NOT_FOUND)
     _validate_revision(channel.revision, request.revision)
+    old_path = channel.path
     parent_id = _parse_uuid(request.parent_id) if request.parent_id else None
     if parent_id == channel.id:
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CHANNEL_CYCLE"})
@@ -614,7 +850,7 @@ def move_channel(
     channel.path = _channel_path(db, actor.site_id, parent_id, channel.slug)
     channel.revision += 1
     channel.updated_at = _now()
-    _rebuild_channel_paths(db, actor, channel)
+    _rebuild_channel_paths(db, actor, channel, old_path)
     _audit(db, actor, request_id, "channel.moved", "channel", channel.id)
     db.commit()
     return _channel_view(channel)
@@ -726,20 +962,41 @@ def _set_content_path(
         )
     )
     if row is None:
+        new_path = f"{channel.path}/{slug}"
+        _clear_redirect_for_path(db, site_id, new_path)
         row = ContentPath(
             site_id=site_id,
             resource_type=resource_type,
             resource_id=resource_id,
             slug=slug,
-            path=f"{channel.path}/{slug}",
+            path=new_path,
             revision=1,
         )
         db.add(row)
     else:
+        old_path = row.path
+        home_page_id = (
+            db.scalar(select(Site.home_page_id).where(Site.id == site_id))
+            if resource_type == "page"
+            else None
+        )
+        new_path = (
+            "/"
+            if resource_type == "page" and home_page_id == resource_id
+            else f"{channel.path}/{slug}"
+        )
         row.slug = slug
-        row.path = f"{channel.path}/{slug}"
+        row.path = new_path
         row.revision += 1
         row.updated_at = _now()
+        _upsert_redirect(
+            db,
+            site_id,
+            old_path,
+            new_path,
+            resource_type,
+            resource_id,
+        )
     db.flush()
     return row
 
@@ -1128,11 +1385,37 @@ def save_page_blocks(
 
 
 def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) -> None:
-    page, revision, _ = _page_row(db, actor.site_id, page_id)
-    del revision
+    page, revision, registry = _page_row(db, actor.site_id, page_id)
     _enforce_owner(actor, page.owner_id)
     if page.published_revision_id is not None and page.status != "offline":
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
+    site = db.scalar(select(Site).where(Site.id == actor.site_id).with_for_update())
+    if site is not None and site.home_page_id == page.id:
+        site.home_page_id = None
+        # 首页删除只释放根路径；原频道路径继续占用，软删除页面不可被同 slug 静默复用。
+        if registry.path == "/":
+            channel = db.scalar(
+                select(Channel).where(
+                    Channel.site_id == actor.site_id,
+                    Channel.id == revision.channel_id,
+                )
+            )
+            if channel is None:
+                raise ApiError(
+                    409,
+                    ErrorCode.CONFLICT,
+                    details={"reason": "PAGE_CHANNEL_MISSING"},
+                )
+            registry.path = f"{channel.path}/{revision.slug}"
+            registry.revision += 1
+            registry.updated_at = _now()
+            db.execute(
+                delete(Redirect).where(
+                    Redirect.site_id == actor.site_id,
+                    Redirect.source_type == "page",
+                    Redirect.source_id == page.id,
+                )
+            )
     page.deleted_at = _now()
     page.updated_at = _now()
     _revoke_preview_tokens(db, actor.site_id, "page", page.id)

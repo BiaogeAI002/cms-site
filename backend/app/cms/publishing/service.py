@@ -10,7 +10,6 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
-from urllib.parse import quote
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -18,20 +17,23 @@ from sqlalchemy.orm import Session
 
 from app.cms.content import service as content_service
 from app.cms.publishing.renderer import SimpleTemplateRenderer
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.errors import ApiError, ErrorCode
 from app.models import (
     Article,
     ArticleRevision,
     ArticleRevisionTag,
     AuditLog,
+    Channel,
     ContentPath,
     IdempotencyKey,
     JobRun,
+    Media,
     Page,
     PageRevision,
     PreviewToken,
     PublishSlot,
+    Redirect,
     Release,
     ReleaseItem,
     Site,
@@ -110,6 +112,56 @@ def _site_snapshot(db: Session, site_id: uuid.UUID) -> dict[str, Any]:
     if site is None:
         raise ApiError(404, ErrorCode.NOT_FOUND)
     navigation = db.scalar(select(SiteNavigation).where(SiteNavigation.site_id == site_id))
+    channels = db.scalars(
+        select(Channel)
+        .where(
+            Channel.site_id == site_id,
+            Channel.deleted_at.is_(None),
+            Channel.status == "enabled",
+        )
+        .order_by(Channel.parent_id, Channel.sort_order, Channel.id)
+    ).all()
+    by_parent: dict[uuid.UUID | None, list[Channel]] = {}
+    for channel in channels:
+        by_parent.setdefault(channel.parent_id, []).append(channel)
+
+    def channel_node(channel: Channel) -> dict[str, Any]:
+        return {
+            "id": str(channel.id),
+            "name": channel.name,
+            "slug": channel.slug,
+            "path": channel.path,
+            "description": channel.description,
+            "children": [channel_node(child) for child in by_parent.get(channel.id, [])],
+        }
+
+    redirects = db.scalars(
+        select(Redirect)
+        .where(
+            Redirect.site_id == site_id,
+            Redirect.active.is_(True),
+        )
+        .order_by(Redirect.from_path)
+    ).all()
+    content_paths = set(
+        db.scalars(select(ContentPath.path).where(ContentPath.site_id == site_id)).all()
+    )
+    channel_paths = {channel.path for channel in channels}
+    public_paths = content_paths | channel_paths
+    redirect_from_paths = {redirect.from_path for redirect in redirects}
+    for redirect in redirects:
+        if redirect.from_path in public_paths or redirect.to_path in redirect_from_paths:
+            raise ApiError(
+                409,
+                ErrorCode.CONFLICT,
+                details={"reason": "REDIRECT_PATH_INVALID"},
+            )
+        if redirect.to_path not in public_paths:
+            raise ApiError(
+                409,
+                ErrorCode.CONFLICT,
+                details={"reason": "REDIRECT_TARGET_INVALID"},
+            )
     return {
         "id": str(site.id),
         "name": site.name,
@@ -117,7 +169,20 @@ def _site_snapshot(db: Session, site_id: uuid.UUID) -> dict[str, Any]:
         "locale": site.locale,
         "seo_defaults": site.seo_defaults,
         "organization": site.organization,
-        "navigation": navigation.items if navigation else [],
+        "navigation": {
+            "items": navigation.items if navigation else [],
+            "revision": navigation.revision if navigation else 1,
+        },
+        "channels": [channel_node(channel) for channel in by_parent.get(None, [])],
+        "redirects": [
+            {
+                "from_path": redirect.from_path,
+                "to_path": redirect.to_path,
+                "status_code": redirect.status_code,
+            }
+            for redirect in redirects
+        ],
+        "updated_at": _iso(site.updated_at),
     }
 
 
@@ -149,6 +214,7 @@ def _article_snapshot(
     revision: ArticleRevision,
     path: str,
     published_at: datetime | None,
+    settings: Settings,
 ) -> dict[str, Any]:
     tags = db.execute(
         select(Tag)
@@ -163,6 +229,25 @@ def _article_snapshot(
         )
         .order_by(ArticleRevisionTag.sort_order)
     ).scalars()
+    author_name = db.scalar(
+        select(User.display_name)
+        .join(SiteMembership, SiteMembership.user_id == User.id)
+        .where(
+            SiteMembership.site_id == article.site_id,
+            SiteMembership.id == article.author_id,
+        )
+    )
+    cover_url = None
+    if revision.cover_media_id:
+        media = db.scalar(
+            select(Media).where(
+                Media.site_id == article.site_id,
+                Media.id == revision.cover_media_id,
+                Media.deleted_at.is_(None),
+            )
+        )
+        if media is not None:
+            cover_url = f"{settings.media_base_url.rstrip('/')}/{media.storage_key}"
     return {
         "resource_type": "article",
         "resource_id": str(article.id),
@@ -175,6 +260,8 @@ def _article_snapshot(
         "summary": revision.summary,
         "body_html": revision.body_html,
         "cover_media_id": str(revision.cover_media_id) if revision.cover_media_id else None,
+        "cover_url": cover_url,
+        "author_name": author_name,
         "seo": revision.seo,
         "tags": [{"id": str(tag.id), "name": tag.name, "slug": tag.slug} for tag in tags],
         "published_at": _iso(published_at or _now()),
@@ -183,7 +270,7 @@ def _article_snapshot(
 
 
 def _approved_snapshots(
-    db: Session, site_id: uuid.UUID
+    db: Session, site_id: uuid.UUID, settings: Settings
 ) -> dict[tuple[str, str], tuple[dict[str, Any], uuid.UUID]]:
     snapshots: dict[tuple[str, str], tuple[dict[str, Any], uuid.UUID]] = {}
     page_rows = db.execute(
@@ -235,6 +322,7 @@ def _approved_snapshots(
             article_revision,
             registry.path,
             article.published_at,
+            settings,
         )
         snapshots[("article", str(article.id))] = (snapshot, article.id)
     return snapshots
@@ -333,6 +421,7 @@ def _snapshot_content(
     note: str | None,
     target_release: Release | None = None,
     excluded: tuple[str, uuid.UUID] | None = None,
+    settings: Settings | None = None,
 ) -> tuple[
     dict[tuple[str, str], tuple[dict[str, Any], uuid.UUID]],
     dict[str, Any],
@@ -350,7 +439,7 @@ def _snapshot_content(
                 _release_items(db, actor.site_id, slot.current_release_id),
             )
         if trigger == "manual":
-            snapshots.update(_approved_snapshots(db, actor.site_id))
+            snapshots.update(_approved_snapshots(db, actor.site_id, settings or get_settings()))
         if excluded is not None:
             snapshots.pop((excluded[0], str(excluded[1])), None)
 
@@ -613,6 +702,7 @@ def create_release(
     request: ReleaseCreateRequest,
     idempotency_key: str,
     request_id: str,
+    settings: Settings | None = None,
 ) -> ReleaseView:
     now = _now()
     payload_hash = _hash_json({"operation": "release.create", "note": request.note})
@@ -626,6 +716,7 @@ def create_release(
         trigger="manual",
         slot=slot,
         note=request.note,
+        settings=settings,
     )
     release = _insert_queued_release(
         db,
@@ -758,6 +849,7 @@ def rollback_release(
     request: RollbackRequest,
     idempotency_key: str,
     request_id: str,
+    settings: Settings | None = None,
 ) -> ReleaseView:
     now = _now()
     payload_hash = _hash_json(
@@ -795,6 +887,7 @@ def rollback_release(
         slot=slot,
         note=request.note,
         target_release=target,
+        settings=settings,
     )
     release = _insert_queued_release(
         db,
@@ -1013,10 +1106,7 @@ def _create_preview(
     )
     db.commit()
     return PreviewLink(
-        url=(
-            f"{settings.preview_base_url.rstrip('/')}/{resource_type}/"
-            f"{resource_id}?token={quote(token)}"
-        ),
+        url=f"{settings.preview_base_url.rstrip('/')}/{resource_type}/{resource_id}",
         token=token,
         expires_at=expires_at,
         resource_type=resource_type,
@@ -1081,8 +1171,19 @@ def resolve_preview_html(
     db: Session,
     settings: Settings,
     token: str,
+    *,
+    expected_resource_type: str | None = None,
+    expected_resource_id: uuid.UUID | None = None,
 ) -> bytes:
     preview = _verify_preview_token(db, settings, token)
+    if (expected_resource_type is not None and preview.resource_type != expected_resource_type) or (
+        expected_resource_id is not None and preview.resource_id != expected_resource_id
+    ):
+        raise ApiError(
+            401,
+            ErrorCode.UNAUTHENTICATED,
+            details={"reason": "PREVIEW_INVALID"},
+        )
     site = _site_snapshot(db, settings.site_id)
     if preview.resource_type == "page":
         page_row = db.execute(
@@ -1150,5 +1251,6 @@ def resolve_preview_html(
             article_revision,
             registry.path,
             article.published_at,
+            settings,
         )
     return SimpleTemplateRenderer().render_preview(site=site, snapshot=snapshot)

@@ -160,6 +160,7 @@
 | `locale` | `VARCHAR(20)` | 首版单 locale |
 | `seo_defaults` | `JSON` | 对应 OpenAPI `SeoDefaults` |
 | `organization` | `JSON` | 对应 `OrganizationJsonLd` |
+| `home_page_id` | `BINARY(16) NULL` | 站点首页；对应页面路径固定为 `/` |
 | `current_navigation_revision_id` | `BINARY(16) NULL` | 当前导航文档 |
 | `version` | `BIGINT UNSIGNED` | 配置 CAS 版本 |
 | `created_at`/`updated_at` | `DATETIME(6)` | UTC |
@@ -817,6 +818,8 @@ CREATE TABLE content_path_registry (
 | `0001_baseline` | M0 | 空基线、Alembic 版本表 | PR #1 |
 | `0002_m1_identity_content_media` | M1 | 身份、站点、内容、媒体与审计表 | `0001` |
 | `0003_m3_publishing` | M3 | 审核修订指针、发布、预览、幂等、outbox/job_runs、默认 `publish_slots` 种子 | `0002` |
+| `0004_m4_public_redirects` | M4 | 301 路径重定向登记表 | `0003` |
+| `0005_m4_home_page` | M4 | `sites.home_page_id` 与首页外键 | `0004` |
 
 迁移原则：
 
