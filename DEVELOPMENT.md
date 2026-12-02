@@ -108,6 +108,7 @@ make check           # 与 CI 相同：lint + typecheck + 覆盖率 + 契约覆�
   - `gate`：`tests` 必须是 `scripts/*.py` 门禁脚本，脚本需存在且出现在 `.github/workflows/ci.yml` 中。
   - `planned`：尚未实现，允许 `tests` 为空，并写明验证方式。
 - 先运行 `make test` 生成 JUnit，再运行 `make check-traceability`；`make check` 会自动按顺序执行。
+- nightly 在 Playwright E2E 完成后运行 `check_traceability.py --web-junit web/test-results/e2e-junit.xml`；提供 Web JUnit 时，E2E 证据必须按实际 testcase 对账并通过，不再只检查文件路径或 workflow 文本。
 - 新增或删除编号时同步更新 `docs/spec.md` 第 11 章。
 
 ## 9. CI 与三级门禁

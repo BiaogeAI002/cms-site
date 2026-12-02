@@ -261,7 +261,7 @@ pnpm -r run build
 7. 富文本与上传文件的恶意输入被拒绝；
 8. 站点 `site_id` 过滤生效，不能读取其他站点草稿或发布记录。
 
-当前核心 E2E 位于 `web/tests/e2e/lifecycle.spec.ts`，在 nightly 的真实 MySQL 上执行 API + 浏览器混合链路，并验证 built-site CSP、媒体 PDF 响应头、发布、下线与回滚。首版不支持自定义 HTML/JS，相关限制由编辑器、清洗和 SSG 测试共同验证。
+当前核心 E2E 位于 `web/tests/e2e/lifecycle.spec.ts`，在 nightly 的真实 MySQL 上执行 API + 浏览器混合链路，并验证 built-site CSP、媒体 PDF 响应头、发布、下线与回滚。nightly 随后使用后端 JUnit 与 Playwright `e2e-junit.xml` 运行追踪链对账，Web E2E testcase 必须实际执行且通过。首版不支持自定义 HTML/JS，相关限制由编辑器、清洗和 SSG 测试共同验证。
 
 ## 9. 证据与失败处理
 

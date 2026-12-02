@@ -9,7 +9,7 @@
 - 受保护的端点均被 RBAC 工作流覆盖；
 - 每条工作流要么绑定状态机，要么给出机器可校验的无状态机理由码；
 - `covered` 的后端验收必须绑定 pytest nodeid，并在 JUnit 报告中有实际通过记录；
-- `covered` 的前端验收必须绑定 CI 实际执行的前端测试文件，且文件真实存在；
+- `covered` 的前端验收必须绑定 CI 实际执行的前端测试文件；提供 Web JUnit 时必须实际通过；
 - `gate` 的验收标准必须绑定由 CI 工作流实际执行的仓库脚本。
 """
 
@@ -231,6 +231,32 @@ def _load_junit(path: Path, errors: list[str]) -> JUnitResult:
     )
 
 
+def load_web_junit(path: Path, errors: list[str]) -> dict[str, list[bool]]:
+    """把 Playwright JUnit testcase 映射为 traceability 的 Web E2E nodeid。"""
+    if not path.is_file():
+        errors.append(f"缺少 Web JUnit 报告 {_display_path(path)}；先运行 pnpm test:e2e")
+        return {}
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError as exc:
+        errors.append(f"Web JUnit 报告解析失败 {_display_path(path)}: {exc}")
+        return {}
+
+    executed: dict[str, list[bool]] = {}
+    for testcase in root.iter("testcase"):
+        name = testcase.get("name", "")
+        classname = testcase.get("classname", "")
+        if not name or not classname.endswith(".spec.ts"):
+            continue
+        nodeid = f"web/tests/e2e/{classname}::{name}"
+        if testcase.find("skipped") is not None:
+            errors.append(f"Web JUnit testcase 被跳过：{nodeid}")
+        executed.setdefault(nodeid, []).append(_testcase_passed(testcase))
+    if not executed:
+        errors.append(f"Web JUnit 报告 {_display_path(path)} 中没有可对账的 E2E testcase")
+    return executed
+
+
 def _check_covered_tests(
     ac_id: str,
     tests: list[str],
@@ -238,6 +264,7 @@ def _check_covered_tests(
     junit_path: Path,
     ci_text: str,
     nightly_text: str,
+    web_executed: dict[str, list[bool]] | None,
     errors: list[str],
 ) -> None:
     if not tests:
@@ -269,6 +296,12 @@ def _check_covered_tests(
         if "/__tests__/" in file_part:
             if "pnpm test" not in ci_text:
                 errors.append(f"{ac_id}: {file_part} 未由 CI 的 pnpm test 执行")
+        elif web_executed is not None:
+            results = web_executed.get(test)
+            if not results:
+                errors.append(f"{ac_id}: Web JUnit 中找不到实际执行的测试节点 {test}")
+            elif not all(results):
+                errors.append(f"{ac_id}: Web 测试节点 {test} 未通过，不能标 covered")
         elif "pnpm test:e2e" not in nightly_text:
             errors.append(f"{ac_id}: {file_part} 未由 nightly 的 pnpm test:e2e 执行")
 
@@ -480,6 +513,7 @@ def _check_acceptance(
     executed: dict[str, list[bool]],
     ci_text: str,
     nightly_text: str,
+    web_executed: dict[str, list[bool]] | None,
     junit_path: Path,
     errors: list[str],
 ) -> None:
@@ -496,7 +530,16 @@ def _check_acceptance(
         errors.append(f"{owner}: test_status 必须是 covered/gate/planned，实际 {test_status!r}")
     tests = _string_list(ac, "tests", owner, errors, allow_empty=True)
     if test_status == "covered":
-        _check_covered_tests(owner, tests, executed, junit_path, ci_text, nightly_text, errors)
+        _check_covered_tests(
+            owner,
+            tests,
+            executed,
+            junit_path,
+            ci_text,
+            nightly_text,
+            web_executed,
+            errors,
+        )
     elif test_status == "gate":
         _check_gate_tests(owner, tests, ci_text, errors)
     elif test_status == "pending_milestone":
@@ -516,6 +559,12 @@ def main(argv: list[str] | None = None) -> int:
         default=JUNIT_PATH,
         help="pytest JUnit XML 路径（默认 reports/junit.xml）",
     )
+    parser.add_argument(
+        "--web-junit",
+        type=Path,
+        default=None,
+        help="Playwright E2E JUnit XML 路径；提供后 Web E2E 证据按实际 testcase 对账",
+    )
     args = parser.parse_args(argv)
     junit_path = Path(args.junit)
 
@@ -525,6 +574,9 @@ def main(argv: list[str] | None = None) -> int:
     contract_ops = {op.trace_id: op for op in iter_operations(spec)}
     junit = _load_junit(junit_path, errors)
     executed = junit.executed
+    web_executed = (
+        load_web_junit(Path(args.web_junit), errors) if args.web_junit is not None else None
+    )
     if junit.skipped:
         errors.append("JUnit 中存在被跳过的测试，CI 不允许跳过用例：" + "、".join(junit.skipped))
     ci_text = CI_WORKFLOW_PATH.read_text(encoding="utf-8") if CI_WORKFLOW_PATH.is_file() else ""
@@ -574,6 +626,7 @@ def main(argv: list[str] | None = None) -> int:
             executed,
             ci_text,
             nightly_text,
+            web_executed,
             junit_path,
             errors,
         )
