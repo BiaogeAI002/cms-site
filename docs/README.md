@@ -8,15 +8,15 @@
 
 | 文档 | 一句话说明 | 适用阶段 | 维护约定 |
 | --- | --- | --- | --- |
-| [spec.md](spec.md) | 产品与技术规格：MVP 范围、角色权限、内容模型、区块协议、状态机、SEO、安全、API 约定、追踪链编号与里程碑（M0 已冻结）。 | M0–M4（编号与契约在 M0 冻结，各章能力随里程碑实现） | 产品/架构负责人维护；任何变更按 spec 11.6 流程同步契约、锁文件、`traceability.json` 与测试。 |
+| [spec.md](spec.md) | 产品与技术规格：MVP 范围、角色权限、内容模型、区块协议、状态机、SEO、安全、API 约定、追踪链编号与里程碑（M0 已冻结）。 | M0–M5（编号与契约在 M0 冻结，各章能力随里程碑实现） | 产品/架构负责人维护；任何变更按 spec 11.6 流程同步契约、锁文件、`traceability.json` 与测试。 |
 | [data-model.md](data-model.md) | 数据模型设计：表结构、站点隔离、软删除与版本分工、发布批次与 outbox/job_runs 等数据层规则。 | M0 设计基线，M1 用于 Alembic 迁移与领域实现 | 后端/数据负责人维护；改表结构必须同步迁移与契约，第 11 节待协调项关闭前不得视为已对齐。 |
 | [acceptance-tests.md](acceptance-tests.md) | MVP 验收测试计划：测试层级与证据约定、测试数据基线、AC 用例与 CRUD/E2E 补充用例、GAP 清单。 | M0 计划冻结，M1–M4 随实现逐条转为自动化 | QA/测试负责人维护；AC 落地后绑定真实 pytest nodeid/JUnit 结果，并更新 `traceability.json` 的 `test_status`。 |
-| [security-ac.md](security-ac.md) | 安全验收标准（AC-SEC-01~24）：P0 认证/RBAC/站点隔离/XSS/上传安全，P1 CSRF、审计、响应头、供应链与配置。 | M0 设计，P0 随 M1 落地，P1 最迟 M4 上线前关闭，M5 安全验收复核 | 安全/后端负责人维护；编号只追加、不删除已生效条目；spec AC 编号变化时复核第 6 章映射。 |
+| [security-ac.md](security-ac.md) | 安全验收标准（AC-SEC-01~24）：P0 认证/RBAC/站点隔离/XSS/上传安全，P1 CSRF、审计、响应头、供应链与配置。 | M0 设计，P0 随 M1 落地，P1 在 M5 安全验收前关闭 | 安全/后端负责人维护；编号只追加、不删除已生效条目；spec AC 编号变化时复核第 6 章映射。 |
 | [ci-gates.md](ci-gates.md) | CI 门禁设计：三级门禁（PR 快速档 / Premerge / 主干与夜间）、覆盖率门槛、契约/追踪链/迁移/前端门禁与 M0 收口清单。 | M0 冻结 PR 级门禁；M1 数据层与 nightly，M2 前端，M3 视觉回归/E2E，M4 发布门禁，M5 门禁补齐与安全验收 | CI/平台负责人维护；门禁变更同步 `.github/workflows/ci.yml` 与 spec 11.8。 |
 | [traceability.json](traceability.json) | 机器可读追踪链：F → WF → SM → CMP → API → AC → 测试，由 `scripts/check_traceability.py` 校验。 | M0–M4 全程，CI 强制 | 所有修改契约或功能的人同步更新；条目须与 OpenAPI 方法和路径逐项一致。 |
-| deployment.md（文档就绪，B-01/03/04/05 阻断实施） | M4 部署方案：拓扑、发布与回滚流程、配置与密钥、可观测性、上线阻断项。 | M4 | 平台/运维负责人维护；B-01/03/04/05 关闭前不得视为可上线。 |
+| deployment.md（文档就绪；B-03 已落地（PR #7），B-01/02/04/05 阻断实施） | M4 部署方案：拓扑、发布与回滚流程、配置与密钥、可观测性、上线阻断项。 | M4 | 平台/运维负责人维护；B-01/02/04/05 关闭前不得视为可上线。 |
 
-> 里程碑口径：M0–M4 见 `spec.md` 第 13 章与根目录 README；M5（门禁补齐 + 安全验收）见 `ci-gates.md` 2.4 与根目录 README。spec 第 13 章由规格起草单独 PR 更新，本索引与 M5 相关文档依赖该 PR 合入后保持一致。
+> 里程碑口径：M0–M5 见 `spec.md` 第 13 章与根目录 README；M5（门禁补齐 + 安全验收）的门禁细则见 `ci-gates.md` 2.4。
 
 ## 2. 文档关系与优先级
 

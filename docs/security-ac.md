@@ -13,7 +13,7 @@
 | 优先级 | 含义 | 门禁 |
 | --- | --- | --- |
 | P0 | 上线阻断 | 未通过不得进入发布候选，对应功能不得标记完成。 |
-| P1 | 上线前完成 | 允许随里程碑分批合入，但 M4 上线检查前必须全部关闭。 |
+| P1 | 上线前完成 | 允许随里程碑分批合入，但 M5 安全验收前必须全部关闭。 |
 
 ### 0.2 验证方式
 
@@ -252,7 +252,7 @@
   1. 生产环境仅 HTTPS 并启用 HSTS；管理端与公开端均配置 CSP：`default-src 'self'`，`script-src` 不含 `unsafe-inline`（首版无自定义 JS），`frame-ancestors 'none'`，`img-src` 仅当前站点与媒体域，`connect-src` 仅 API 域。
   2. 响应头至少包含 `X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、最小化 `Permissions-Policy`。
   3. 管理端响应 `Cache-Control: no-store`。
-- **实现约束**：响应头由后端中间件或反向代理/CDN 统一注入；SSG 静态托管同样配置；CSP 可先 Report-Only 短窗口收集，再切强制。
+- **实现约束**：响应头由后端中间件或反向代理/CDN 统一注入；SSG 静态托管同样配置；CSP 可先 Report-Only 短窗口收集，再切强制。PR #7 未实现运行时 CSP 响应头；CSP/安全响应头仍属 M4 实施项，落地位置为部署层（Nginx/CDN）或后端中间件。
 - **验证方法**：集成测试断言响应头；E2E 浏览器检查无 CSP 违规；手工审查部署配置。
 - **证据形式**：响应头测试节点 + 部署配置审查记录 + CSP 报告样例。
 
@@ -276,9 +276,10 @@
   1. CI 增加依赖漏洞扫描（pip-audit 或 osv-scanner；M2 起增加 npm/pnpm audit）、SAST（bandit 或 semgrep）、密钥扫描（gitleaks）。
   2. 高危结果（CVSS ≥ 7 或工具 high 级）阻断合并；豁免需记录理由、责任人与到期日。
   3. 扫描结果作为 CI 证据存档，不得只在本地运行。
-- **实现约束**：在 `.github/workflows/ci.yml` 新增独立 job，失败即使 PR 变红；扫描范围包含锁文件；工具版本固定。
+- **实现约束**：在 `.github/workflows/ci.yml` 新增独立 job，失败即使 PR 变红；扫描范围包含锁文件；工具版本固定。Gitleaks 与 pip-audit/OSV 已由 PR #7 落地为 `secret_scan`、`dependency_audit` 并纳入 `ci-gate`；SAST 尚未接入。
 - **验证方法**：用一个故意引入测试密钥/已知漏洞依赖的分支演练，确认 CI 拦截；手工审查 CI 配置。
 - **证据形式**：CI 运行链接 + 演练分支记录 + CI 配置审查。
+- **未关闭 P1**：SAST（bandit 或 semgrep）尚未接入，须在 M5 安全验收前完成工具选型与 CI 接入；排期占位：M4 末完成选型 → M5 前接入 `ci-gate` 并完成首次基线扫描与豁免台账。
 
 #### AC-SEC-22 依赖与构建供应链
 
@@ -354,7 +355,7 @@ spec 现行 AC-001~AC-034 已冻结；本文件建议的新增项需从 AC-035 �
 
 1. **测试组织**：建议在 `backend/tests/security/` 下按章节拆分（`test_authn.py`、`test_rbac.py`、`test_session.py`、`test_login.py`、`test_site_scope.py`、`test_richtext.py`、`test_upload.py`、`test_csrf.py`、`test_audit.py`、`test_headers.py`），节点名与 AC-SEC 一一对应，便于追踪链绑定。
 2. **契约门禁扩展**：在现有 `scripts/check_contract.py` 基础上增加两项检查：非 public 操作必须声明 `sessionCookie`（已实现）；公开操作仅允许出现在 `/public/v1/*`、`/healthz` 与登录接口。
-3. **CI 安全 job**：新增 `security` job（pip-audit / gitleaks；M2 起 npm audit），与现有 `quality`、`contract` 并列，任一失败阻断合并。
+3. **CI 安全 job**：Gitleaks 全历史密钥扫描与 pip-audit/OSV 依赖审计已由 PR #7 落地为 `secret_scan`、`dependency_audit`，并由 `ci-gate` 汇总阻断；M2 起按需增加 npm/pnpm audit。
 4. **上线检查清单**：生产环境变量（AC-SEC-23）、Cookie 属性、CSP/响应头、`/docs` 关闭、审计保留策略、依赖扫描结果，全部留档。
 
 ## 8. 假设与未决项
@@ -363,5 +364,5 @@ spec 现行 AC-001~AC-034 已冻结；本文件建议的新增项需从 AC-035 �
 - 审计日志存储介质未定（数据库表或外部日志服务）；本文件只约束字段、事件、保留期与去敏，不约束实现选型。
 - CSP 与安全响应头的下发位置取决于部署（后端、反向代理或 CDN）；验收以最终响应头为准，不限定实现层。
 - 媒体独立域名尚未确定；若与站点同域，必须启用 `nosniff`、`Content-Disposition` 并继续禁止 SVG，验收标准不变。
-- 依赖扫描与 SAST 工具（pip-audit/osv-scanner、bandit/semgrep）以 P1 阶段选型为准；验收标准不绑定具体工具。
+- 依赖扫描已由 PR #7 落地（pip-audit/OSV、Gitleaks）；SAST（bandit/semgrep）仍待选型，属未关闭 P1，M5 前完成接入，验收标准不绑定具体工具。
 - “首版禁用自定义 HTML/JS”是硬约束；若未来开放，需重新安全评审本文件与 spec 第 9 章，并新增 CSP 例外评审流程。
