@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["brand"],
+  "properties": {
+    "brand": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "title": "站点名称"
+    },
+    "aria_label": {
+      "type": "string",
+      "maxLength": 60,
+      "title": "导航无障碍名称"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 30,
+      "title": "导航项",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "href"],
+        "properties": {
+          "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "href": { "type": "string", "minLength": 1, "maxLength": 2048 }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600" viewBox="0 0 1200 600" role="img" aria-label="区块装配示意">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d4ed8"/>
+      <stop offset="1" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="600" fill="url(#bg)"/>
+  <g fill="#ffffff" opacity="0.16">
+    <rect x="90" y="110" width="320" height="150" rx="18"/>
+    <rect x="440" y="110" width="300" height="150" rx="18"/>
+    <rect x="770" y="110" width="340" height="150" rx="18"/>
+    <rect x="90" y="300" width="480" height="190" rx="18"/>
+    <rect x="600" y="300" width="510" height="190" rx="18"/>
+  </g>
+</svg>

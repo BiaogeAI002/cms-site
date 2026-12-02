@@ -96,6 +96,16 @@ a {
   font-size: var(--cms-font-size-sm);
 }
 
+.notice--danger {
+  border-left-color: var(--cms-color-danger);
+  color: var(--cms-color-danger);
+}
+
+.notice--success {
+  border-left-color: var(--cms-color-primary);
+  color: var(--cms-color-text);
+}
+
 @media (max-width: 600px) {
   .page__header {
     flex-direction: column;

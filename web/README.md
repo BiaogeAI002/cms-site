@@ -1,15 +1,15 @@
-# web 前端工作区（M0）
+# web 前端工作区（M2）
 
 Vue 3 + TypeScript + Vite 的 pnpm workspace：管理端、公开站点、区块协议包、设计系统与契约类型生成。
 
-M0 只搭建可运行、可检查的壳，不实现 CMS 业务页面，也不连接真实后端接口。
+M2 在 M0 脚手架上实现区块协议 v1、六个内置区块、管理端页面区块编辑器与公开站点装配；保存与取数仍使用本地 mock，不连接真实后端接口。
 
 ## 约定
 
 - 技术栈：Vue 3 + TypeScript + Vite。
 - 类型来源：由 `contracts/openapi.lock.json` 生成，不手写接口类型。M2 接入前端构建时，CI 增加“重新生成类型后 `git diff --exit-code`”的零漂移门禁；M0 的契约覆盖检查只覆盖运行时 path/method，见 `docs/spec.md` 11.7。
 - 目录规划：管理端与公开站点在同一工作区的两个应用。
-- 区块编辑器按 `GET /api/v1/blocks/schemas` 返回的 JSON Schema 渲染配置表单，不在前端硬编码组件字段。
+- 区块编辑器按 `GET /api/v1/blocks/schemas` 返回的 JSON Schema 渲染配置表单；M2 先用随包 schema，简单字段由 `SchemaForm` 自动生成，复杂字段由区块 `Edit.vue` 自定义。
 - 所有管理端写请求必须携带登录响应中的 `X-CSRF-Token`。
 - 前端校验仅用于体验，服务端仍会重新校验权限、区块协议与富文本白名单。
 
@@ -19,17 +19,23 @@ M0 只搭建可运行、可检查的壳，不实现 CMS 业务页面，也不连
 
 ```text
 web/
-├── admin/                    # 管理端壳（Vue Router 占位页 + 基础布局）
-│   ├── src/views/            # 概览 / 页面占位 / 404
+├── admin/                    # 管理端：页面列表 + 区块编辑器（本地 mock）
+│   ├── src/editor/           # 页面文档操作、校验与 mock 仓库边界
+│   ├── src/views/            # 概览 / 页面列表 / 页面区块编辑 / 404
 │   └── vite.config.ts
-├── site/                     # 公开站点壳（Vite 构建 + 构建期预渲染）
+├── site/                     # 公开站点（Vite 构建 + 构建期预渲染 + 区块装配）
 │   ├── scripts/prerender.mjs # 把 SSR 输出写回 dist/index.html
+│   ├── src/demo-page.ts      # M2 演示页面数据与 mock resolver
 │   └── src/entry-server.ts   # SSG 渲染入口
 ├── packages/
-│   ├── blocks/               # 区块协议：注册表、schema 加载、校验、View/Edit/Unknown 组件
+│   ├── blocks/               # 区块协议、六个区块、定义注册表、取数接口与降级渲染
 │   ├── ui/                   # 设计令牌 + Button 基础组件
 │   └── api-client/           # 契约类型生成脚本与已提交的生成类型
+├── tests/visual/             # Playwright 区块视觉回归基线
+│   └── blocks.spec.ts-snapshots/ # 18 张固定 Chromium/字体基线
+├── scripts/changed-coverage.mjs
 ├── eslint.config.js
+├── playwright.config.ts
 ├── tsconfig.base.json
 ├── tsconfig.json
 ├── vitest.config.ts
@@ -52,7 +58,12 @@ web/
 | `pnpm dev:site` | 公开站点开发服务器（http://localhost:5174） |
 | `pnpm lint` | ESLint（TS + Vue） |
 | `pnpm typecheck` | `vue-tsc --noEmit`，覆盖全部应用与包（strict） |
-| `pnpm test` | Vitest（jsdom）；无测试的包不会失败 |
+| `pnpm test` | Vitest（jsdom）；找不到测试时非 0 退出（`passWithNoTests: false`） |
+| `pnpm test:coverage` | Vitest coverage（v8）；blocks/ui/admin 编辑器/site 纳入同一组全局 90% 阈值，产物在 `coverage/` |
+| `pnpm coverage:changed` | 相对 `origin/main` 的变更行覆盖率（读取 `coverage/coverage-final.json`，含 admin/site） |
+| `pnpm test:visual` | Playwright 视觉回归（375/768/1440，六个区块） |
+| `pnpm ci:web` | 本地串联 lint / typecheck / test / coverage / build / check:api |
+| `pnpm test:visual:update` | 更新视觉回归基线 |
 | `pnpm build` | 递归构建 admin 与 site；site 产出预渲染静态 HTML |
 | `pnpm generate:api` | 从 `contracts/openapi.lock.json` 生成类型 |
 | `pnpm check:api` | 校验生成类型与契约锁文件零漂移 |
@@ -62,6 +73,53 @@ web/
 ```bash
 pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 ```
+
+## M2 区块编辑与装配
+
+- `packages/blocks` 内置六类区块（Hero、富文本、图片、列表、导航、页脚），实例协议为
+  `{ id, type, schema_version, config, slots }`。
+- 管理端 `/pages/:pageId/edit` 提供区块增删、上下移动、schema 驱动配置表单、实时预览与槽位内子区块的查看/编辑/移除；
+  槽位存在非 deprecated 允许类型时可新增子区块。已有区块可切换 type/version：目标只列非 deprecated 版本
+  （当前版本若本身 deprecated 仅保留自身用于展示），嵌套区块还受父槽位 `allowed_types` 限制；
+  切换时按目标 schema 迁移配置并提示被丢弃字段/槽位。
+  保存/加载通过 `admin/src/editor/page-document.ts` 的 `PageDocumentRepository` 边界，
+  M2 实现是 localStorage mock，M4 换 API-014 / API-019。
+- 未保存修改时，路由离开弹出确认，刷新/关闭页签触发 `beforeunload` 提示；脏状态来自页面区块快照比较。
+- 编辑器通过可替换的 `BlockSchemaProvider` 读取 schema：默认随包数据，M4 用
+  `createHttpBlockSchemaProvider` 接 API-044/045；加载失败回退到随包 schema 并提示。
+- 动态区块（列表）只声明 `dataRequirement`，渲染层用 `BlockDataResolver` 批量解析后按区块 id 注入；
+  M2 使用 mock resolver，M4 接公开 API。
+- 渲染层校验槽位 `allowed_types`，越界子区块降级；降级事件通过可注入 `BlockDegradationReporter`
+  上报（默认 console.warn），供公开端监控采集。
+- 未知区块在管理端显示可编辑的安全占位；公开站点输出 `data-cms-degraded-block` 标记并继续渲染其余区块。
+- 旧版 `hero_banner@1.0` 的 `button-link` 槽位有兼容定义，`image_media_id` 通过可注入
+  `BlockMediaResolver` 解析；无法解析时显示可见占位而不是静默丢弃。
+
+## 覆盖率口径
+
+`vitest.config.ts` 的 90% line/branch/function/statement 阈值是**全局聚合**（blocks、ui、admin 编辑器、site 一起计算），
+不是按目录分别设阈值；`pnpm coverage:changed` 则逐文件统计相对基线的可执行变更行。当前全局
+lines 98%+、branches 90%+，blocks/ui 单独也均 ≥90%；admin 模板的防御性分支会拉低该目录的单独 branch 值，
+改动行覆盖率仍按文件统计。若 CI 需要按目录阈值，应在 CI lane 单独约定。
+
+## 视觉回归
+
+视觉回归固定使用 `@playwright/test@1.65.2` 自带的 Chromium（`159.0.8154.6`，revision 1255），
+不使用系统 Chrome；`playwright.config.ts` 固定 `deviceScaleFactor: 1`、viewport、`reducedMotion: 'reduce'`、
+`animations: 'disabled'`、`caret: 'hide'`，截图只做逐像素比较。公开站点字体来自
+`site/public/fonts/noto-sans-sc-{regular,bold}.woff2`（Noto Sans SC 子集，OFL 1.1，许可证同目录），
+测试在 `document.fonts.ready` 后截图；`blocks.spec.ts` 还用 `addInitScript` 固定 `Date.now` / `Math.random`。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm test:visual:install   # playwright install chromium-headless-shell（CI 安装完整 chromium）
+pnpm test:visual           # 校验
+pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwright 版本
+```
+
+基线位于 `tests/visual/blocks.spec.ts-snapshots/`，覆盖导航、Hero、富文本、图片、列表、页脚
+× 375/768/1440，共 18 张。CI（main 的 web job）执行 `playwright install --with-deps chromium chrome`
+后运行 `pnpm test:visual`；更新基线需使用同一 Playwright/Chromium 版本，不能用系统 Chrome。
 
 ## 契约类型生成
 
@@ -80,12 +138,18 @@ pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pn
 1. Vite 客户端构建生成 `dist/index.html` 与静态资源；
 2. Vite SSR 构建 `src/entry-server.ts`，`scripts/prerender.mjs` 用 `vue/server-renderer` 输出替换 `index.html` 中的 `<!--app-html-->`，随后删除临时 SSR 目录。
 
-产物是可直接静态托管的 `dist/index.html`；客户端启动时若检测到预渲染内容则走 hydration。M0 只有单页壳，M3 由发布 Worker 复用同一渲染思路生成整站。
+产物是可直接静态托管的 `dist/index.html`；客户端启动时若检测到预渲染内容则走 hydration。M2 的演示页已由区块装配，M3 由发布 Worker 复用同一渲染思路生成整站。
 
-## M0 边界与假设
+## M2 边界与假设
 
 - 只改动 `web/`；仓库根配置、`contracts/`、`docs/` 与 CI 由其他轨道负责。
-- 管理端默认部署在根路径 `/`，生产路径（独立域名或 `/admin/`）待 M2 部署评审。
-- 不实现登录、内容 CRUD、导入导出、真实 API 请求或富文本；`Button` 的示例为禁用态。
-- 区块包内置 `hero_banner` / `button_link` 样本 schema 仅用于联调；M2 以服务端 `GET /api/v1/blocks/schemas`（API-044）为准。
-- 根 CI 已存在但只覆盖后端；web 门禁尚未接入，接入时使用上面的五条命令，契约漂移检查加 `pnpm check:api`。
+- 管理端默认部署在根路径 `/`，生产路径（独立域名或 `/admin/`）待部署评审。
+- 不实现登录、真实内容 CRUD、媒体上传或真实 API 请求；页面保存与区块取数都是本地 mock。
+- 区块 schema 随包发布；M4 接入 `GET /api/v1/blocks/schemas`（API-044）后以其为准，前端定义仍需存在对应 type@version 的 View/Edit 才能渲染。
+- 区块级富文本使用结构化片段（段落/小标题/列表项），不保存任意 HTML；文章正文的 HTML 白名单清洗仍由服务端负责。
+- 根 CI 已包含 web job（PR #7 合入 `0f10ed4`），依次执行 frozen install、lint、typecheck、test、
+  `test:coverage`、`coverage:changed`、build、`test:visual` 与 `check:api`；本地 `pnpm ci:web` 与这些命令保持一致。
+- `coverage:changed` 默认基线为 `CI_BASE_SHA`、`GITHUB_BASE_REF` 或 `origin/main`；CI 使用 `fetch-depth: 0`，
+  脚本在 remote-tracking 缺失时会尝试 `git fetch origin main`。覆盖率产物为 `web/coverage/coverage-final.json`、
+  `coverage-summary.json`、`lcov.info` 与 HTML 报告。
+- `packages/api-client` 没有单元测试，由 `pnpm check:api` 的契约零漂移检查覆盖；其余 package 均有测试。

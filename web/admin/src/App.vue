@@ -16,13 +16,13 @@ const navItems = [
           {{ item.label }}
         </RouterLink>
       </nav>
-      <p class="app-sidebar__note">M0 脚手架：仅占位，无 CMS 业务</p>
+      <p class="app-sidebar__note">M2：区块编辑与预览（本地 mock）</p>
     </aside>
 
     <div class="app-main">
       <header class="app-header">
         <span>企业官网内容管理</span>
-        <span class="app-badge">M0</span>
+        <span class="app-badge">M2</span>
       </header>
       <main class="app-content">
         <RouterView />

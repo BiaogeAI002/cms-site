@@ -65,5 +65,26 @@ describe('BlockRegistry', () => {
     expect(compareVersions('1.10', '1.9')).toBeGreaterThan(0)
     expect(compareVersions('2.0', '1.9')).toBeGreaterThan(0)
     expect(compareVersions('1.0', '1.0')).toBe(0)
+    expect(compareVersions('', '')).toBe(0)
+  })
+
+  it('拒绝 slots 非数组与非法槽位名', () => {
+    const invalidSlots = { ...makeSchema(), slots: 'oops' } as unknown as BlockSchema
+    expect(() => new BlockRegistry().register(invalidSlots)).toThrow(/slots 必须是数组/)
+
+    expect(() =>
+      new BlockRegistry().register(
+        makeSchema({ slots: [{ name: 'Bad-Name', description: '坏槽位' }] }),
+      ),
+    ).toThrow(/槽位名/)
+  })
+
+  it('has 对未注册版本返回 false', () => {
+    const registry = new BlockRegistry()
+    registry.register(makeSchema())
+
+    expect(registry.has('hero_banner', '1.0')).toBe(true)
+    expect(registry.has('hero_banner', '1.1')).toBe(false)
+    expect(registry.has('button_link', '1.0')).toBe(false)
   })
 })

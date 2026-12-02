@@ -1,0 +1,49 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import LinkListEditor from '../../components/LinkListEditor.vue'
+import SchemaForm from '../../components/SchemaForm.vue'
+import { readLinkItems } from '../../link-items'
+import type { BlockEditProps, LinkItem } from '../../types'
+
+const props = defineProps<BlockEditProps>()
+const emit = defineEmits<{ 'update:config': [value: Record<string, unknown>] }>()
+
+const prefix = `${props.block.id ?? props.schema.type}-${props.schema.schema_version}`
+const links = computed<LinkItem[]>(() => readLinkItems(props.config.links))
+
+function updateLinks(next: LinkItem[]): void {
+  emit('update:config', { ...props.config, links: next })
+}
+</script>
+
+<template>
+  <div class="cms-footer-edit">
+    <SchemaForm
+      :schema="schema.config_schema"
+      :model-value="config"
+      :id-prefix="prefix"
+      @update:model-value="emit('update:config', $event)"
+    />
+    <section class="cms-footer-edit__links">
+      <h3>页脚链接</h3>
+      <LinkListEditor :items="links" @update:items="updateLinks" />
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.cms-footer-edit {
+  display: grid;
+  gap: var(--cms-space-4);
+}
+
+.cms-footer-edit__links {
+  display: grid;
+  gap: var(--cms-space-2);
+}
+
+.cms-footer-edit__links h3 {
+  margin: 0;
+  font-size: var(--cms-font-size-md);
+}
+</style>

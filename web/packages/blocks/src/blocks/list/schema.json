@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "列表标题"
+    },
+    "layout": {
+      "type": "string",
+      "enum": ["grid", "stack"],
+      "title": "布局"
+    },
+    "empty_text": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "空状态文案"
+    }
+  }
+}

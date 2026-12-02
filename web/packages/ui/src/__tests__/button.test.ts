@@ -39,4 +39,20 @@ describe('Button', () => {
     expect(wrapper.emitted('click')).toBeUndefined()
     expect(wrapper.attributes('disabled')).toBeDefined()
   })
+
+  it('程序化触发时禁用态仍由组件兜底拦截', async () => {
+    // Arrange：绕过原生 disabled 的事件拦截，直接让监听器收到点击。
+    const wrapper = mount(Button, {
+      props: { disabled: true },
+      slots: { default: '不可用' },
+    })
+    const element = wrapper.find('button').element as HTMLButtonElement
+    element.disabled = false
+
+    // Act
+    await wrapper.find('button').trigger('click')
+
+    // Assert
+    expect(wrapper.emitted('click')).toBeUndefined()
+  })
 })

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import DashboardView from './views/DashboardView.vue'
 import NotFoundView from './views/NotFoundView.vue'
+import PageEditorView from './views/PageEditorView.vue'
 import PagesView from './views/PagesView.vue'
 
 const APP_TITLE = 'CMS 管理端'
@@ -10,7 +11,14 @@ export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     { path: '/', name: 'dashboard', component: DashboardView, meta: { title: '概览' } },
-    { path: '/pages', name: 'pages', component: PagesView, meta: { title: '页面（占位）' } },
+    { path: '/pages', name: 'pages', component: PagesView, meta: { title: '页面' } },
+    {
+      path: '/pages/:pageId/edit',
+      name: 'page-editor',
+      component: PageEditorView,
+      props: (route) => ({ pageId: String(route.params.pageId) }),
+      meta: { title: '页面区块编辑' },
+    },
     {
       path: '/:pathMatch(.*)*',
       name: 'not-found',

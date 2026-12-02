@@ -1,10 +1,19 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { defaultBlockRegistry } from '../default-registry'
+import { computed, watch } from 'vue'
+import { defaultBlockDefinitions } from '../default-definitions'
+import { consoleBlockDegradationReporter } from '../degradation-reporter'
+import type { BlockDefinitionRegistry } from '../definition-registry'
 import { isRecord } from '../guards'
-import type { BlockRegistry } from '../registry'
-import type { BlockNode, BlockSchema, BlockSlotSchema } from '../types'
-import BlockView from './BlockView.vue'
+import type {
+  BlockDefinition,
+  BlockDegradationEvent,
+  BlockDegradationReporter,
+  BlockFallbackReason,
+  BlockMediaResolver,
+  BlockNode,
+  BlockRenderMode,
+  BlockSlotSchema,
+} from '../types'
 import UnknownBlock from './UnknownBlock.vue'
 
 interface SlotEntry {
@@ -15,37 +24,94 @@ interface SlotEntry {
 const props = withDefaults(
   defineProps<{
     block: BlockNode
-    registry?: BlockRegistry
+    definitions?: BlockDefinitionRegistry
+    data?: Readonly<Record<string, unknown>>
     depth?: number
     maxDepth?: number
+    mode?: BlockRenderMode
+    /** 父槽位声明的 allowed_types；渲染层据此拒绝放错类型的子区块。 */
+    allowedTypes?: readonly string[] | null
+    /** 当前区块所在槽位名，仅用于降级上报。 */
+    slotName?: string
+    degradationReporter?: BlockDegradationReporter
+    mediaResolver?: BlockMediaResolver
   }>(),
   {
-    registry: () => defaultBlockRegistry,
+    definitions: () => defaultBlockDefinitions,
+    data: () => ({}),
     depth: 0,
     maxDepth: 5,
+    mode: 'site',
+    slotName: undefined,
+    degradationReporter: () => consoleBlockDegradationReporter,
+    mediaResolver: undefined,
   },
 )
 
 /**
- * 先查注册表得到 type@version 对应的 schema。
- * 超过最大嵌套深度（服务端限制 5 层）时停止递归，避免损坏数据导致无限渲染。
+ * 先查 type@version 定义。超过服务端允许的嵌套深度（5 层）时停止递归，
+ * 避免损坏数据导致无限渲染；未知类型交给 UnknownBlock 按端降级。
  */
-const renderableSchema = computed<BlockSchema | undefined>(() => {
-  if (props.depth > props.maxDepth) return undefined
-
-  const type = props.block.type
-  const version = props.block.schema_version
-  if (typeof type !== 'string' || typeof version !== 'string') return undefined
-  return props.registry.get(type, version)
+const typeAllowed = computed(() => {
+  const allowed = props.allowedTypes
+  if (!allowed || allowed.length === 0) return true
+  return typeof props.block.type === 'string' && allowed.includes(props.block.type)
 })
 
-const fallbackReason = computed<'unknown-type' | 'depth-exceeded'>(() =>
-  props.depth > props.maxDepth ? 'depth-exceeded' : 'unknown-type',
+const definition = computed<BlockDefinition | undefined>(() => {
+  if (props.depth > props.maxDepth) return undefined
+  if (!typeAllowed.value) return undefined
+  if (typeof props.block.type !== 'string' || typeof props.block.schema_version !== 'string') {
+    return undefined
+  }
+  return props.definitions.get(props.block.type, props.block.schema_version)
+})
+
+const fallbackReason = computed<BlockFallbackReason>(() => {
+  if (props.depth > props.maxDepth) return 'depth-exceeded'
+  if (typeof props.block.type !== 'string' || typeof props.block.schema_version !== 'string') {
+    return 'invalid-block'
+  }
+  if (!typeAllowed.value) return 'disallowed-type'
+  return 'unknown-type'
+})
+
+// 降级事件在 SSR 与客户端都会上报，便于监控采集未知/越权/超深区块（AC-033）。
+// 正常区块不产生事件；上报器可注入替换为 metrics 实现。
+const degradation = computed<BlockDegradationEvent | null>(() => {
+  if (definition.value) return null
+  return {
+    reason: fallbackReason.value,
+    mode: props.mode,
+    blockId: typeof props.block.id === 'string' ? props.block.id : undefined,
+    type: typeof props.block.type === 'string' ? props.block.type : undefined,
+    version: typeof props.block.schema_version === 'string' ? props.block.schema_version : undefined,
+    slot: props.slotName,
+  }
+})
+
+watch(
+  degradation,
+  (event) => {
+    if (event) props.degradationReporter.report(event)
+  },
+  { immediate: true },
 )
 
-// 只渲染 schema 声明过的槽位；槽位内数据损坏时按空槽处理，不影响同级区块。
+const config = computed<Record<string, unknown>>(() =>
+  isRecord(props.block.config) ? props.block.config : {},
+)
+
+// 取数结果按区块 id 注入；没有 id 的损坏数据不会拿到其他区块的数据。
+const blockData = computed(() => {
+  const blockId = props.block.id
+  if (typeof blockId !== 'string' || blockId.length === 0) return undefined
+  return props.data[blockId]
+})
+
+// 只渲染 schema 声明过的槽位；槽位数据损坏时按空槽处理，不影响同级区块。
 const slotEntries = computed<SlotEntry[]>(() => {
-  const schema = renderableSchema.value
+  const schema = definition.value?.schema
   const slots = props.block.slots
   if (!schema || !isRecord(slots)) return []
 
@@ -64,26 +130,38 @@ function readChildBlocks(value: unknown): BlockNode[] {
 </script>
 
 <template>
-  <BlockView v-if="renderableSchema" :block="block" :schema="renderableSchema">
-    <template v-if="slotEntries.length > 0">
-      <div
-        v-for="entry in slotEntries"
-        :key="entry.schema.name"
-        class="cms-block-slot"
-        :data-slot="entry.schema.name"
-      >
-        <BlockRenderer
-          v-for="(child, index) in entry.blocks"
-          :key="child.id ?? `${entry.schema.name}-${index}`"
-          :block="child"
-          :registry="registry"
-          :depth="depth + 1"
-          :max-depth="maxDepth"
-        />
-      </div>
-    </template>
-  </BlockView>
-  <UnknownBlock v-else :block="block" :reason="fallbackReason" />
+  <component
+    :is="definition.view"
+    v-if="definition"
+    :block="block"
+    :config="config"
+    :data="blockData"
+    :mode="mode"
+    :media-resolver="mediaResolver"
+  >
+    <div
+      v-for="entry in slotEntries"
+      :key="entry.schema.name"
+      class="cms-block-slot"
+      :data-slot="entry.schema.name"
+    >
+      <BlockRenderer
+        v-for="(child, index) in entry.blocks"
+        :key="child.id ?? `${entry.schema.name}-${index}`"
+        :block="child"
+        :definitions="definitions"
+        :data="data"
+        :depth="depth + 1"
+        :max-depth="maxDepth"
+        :mode="mode"
+        :allowed-types="entry.schema.allowed_types"
+        :slot-name="entry.schema.name"
+        :degradation-reporter="degradationReporter"
+        :media-resolver="mediaResolver"
+      />
+    </div>
+  </component>
+  <UnknownBlock v-else :block="block" :reason="fallbackReason" :mode="mode" />
 </template>
 
 <style scoped>

@@ -1,0 +1,48 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "title": "主标题"
+    },
+    "subtitle": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "副标题"
+    },
+    "image_url": {
+      "type": "string",
+      "maxLength": 2048,
+      "title": "背景图片地址"
+    },
+    "align": {
+      "type": "string",
+      "enum": [
+        "left",
+        "center"
+      ],
+      "title": "内容对齐"
+    },
+    "cta_label": {
+      "type": "string",
+      "maxLength": 40,
+      "title": "按钮文字"
+    },
+    "cta_href": {
+      "type": "string",
+      "maxLength": 2048,
+      "title": "按钮链接"
+    },
+    "image_alt": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "图片替代文本"
+    }
+  }
+}
