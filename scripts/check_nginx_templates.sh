@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Nginx 部署模板校验：CSP 片段一致性、关键响应头静态断言，以及可选的本地容器语法/行为验证。
+# Nginx 部署模板校验：CSP 片段一致性、管理端/公开端关键响应头静态断言，以及可选的本地容器语法/行为验证。
 #
 # 默认只做静态检查，无需 Docker，适合修改 deploy/nginx/*.conf 后立即执行：
 #   scripts/check_nginx_templates.sh --static
@@ -9,6 +9,8 @@
 #     scripts/check_nginx_templates.sh --docker
 #
 # 该脚本不在 .github/workflows/ci.yml 中执行，属于本地或发布前手工校验。
+# 管理端 CSP 契约用 python3 解析 web/admin/src/security-headers.ts 的常量/函数；
+# 解析失败会显式报错，不会在 set -euo pipefail 下静默退出。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,6 +21,10 @@ SECURITY="$NGINX_DIR/security-headers.conf"
 PUBLIC_API="$NGINX_DIR/public-api-headers.conf"
 PREVIEW="$NGINX_DIR/preview-headers.conf"
 SITE="$NGINX_DIR/site.conf.example"
+ADMIN_SECURITY="$NGINX_DIR/admin-security-headers.conf"
+ADMIN="$NGINX_DIR/admin.conf.example"
+# 管理端已发布缩略图/封面来自 CMS_MEDIA_BASE_URL 的 origin；校验默认值可按部署覆盖。
+ADMIN_MEDIA_ORIGIN="${CMS_ADMIN_MEDIA_ORIGIN:-https://media.example.com}"
 NGINX_IMAGE="${NGINX_IMAGE:-nginx:1.28-alpine}"
 RUN_DOCKER=false
 
@@ -26,7 +32,7 @@ usage() {
   cat <<'USAGE'
 用法: scripts/check_nginx_templates.sh [--static|--docker]
 
-  --static  只执行静态断言（默认）：CSP 片段逐字一致、关键头存在、预览片段不叠加 CSP。
+  --static  只执行静态断言（默认）：CSP 片段逐字一致、关键头存在、预览片段不叠加 CSP、管理端模板完整。
   --docker  追加本地容器校验：nginx -t + 回环 curl 响应头断言（需要 Docker）。
 USAGE
 }
@@ -49,7 +55,7 @@ ok() {
   printf 'ok: %s\n' "$*"
 }
 
-for file in "$SECURITY" "$PUBLIC_API" "$PREVIEW" "$SITE"; do
+for file in "$SECURITY" "$PUBLIC_API" "$PREVIEW" "$SITE" "$ADMIN_SECURITY" "$ADMIN"; do
   [[ -f "$file" ]] || fail "缺少模板文件 $file"
 done
 
@@ -130,6 +136,237 @@ grep -q 'Content-Disposition "attachment"' "$SITE" || fail "媒体 PDF location 
 grep -q 'default_type application/octet-stream' "$SITE" || fail "媒体域缺少二进制默认类型"
 ok "媒体域模板包含 PDF 下载头与二进制默认类型"
 
+# 7. 管理端模板：共享 CSP 契约 = web/admin 构建期 meta + img-src 显式媒体域。
+#    管理端媒体库需要 data:/blob: 本地预览、已发布缩略图/封面来自媒体域，且不发起
+#    支付，不能复用公开站点片段。浏览器取 meta 与响应头两份 CSP 的交集，两份必须逐字
+#    一致；脚本直接解析 web/admin 的 DEFAULT_ADMIN_MEDIA_ORIGIN 与
+#    buildAdminContentSecurityPolicy 返回数组（兼容旧版 ADMIN_CONTENT_SECURITY_POLICY
+#    数组），不再用 sed 拼旧数组。合并顺序必须 #47 → #44：meta 缺少媒体域时显式失败，
+#    不能再用“自动补媒体域”掩盖两侧策略漂移。
+ADMIN_APP_HEADERS="web/admin/src/security-headers.ts"
+[[ -f "$ADMIN_APP_HEADERS" ]] || fail "缺少 $ADMIN_APP_HEADERS"
+# 解析构建期 CSP 来源。旧实现用 sed 匹配数组字面量，PR #47 改成函数后管道无匹配，
+# set -euo pipefail 会让脚本无提示退出；这里用明确的 Python 解析器读取常量/函数，
+# 任何无法识别的结构都输出可读错误并以非 0 退出。
+if ! admin_meta="$(python3 - "$ADMIN_APP_HEADERS" "$ADMIN_MEDIA_ORIGIN" <<'ADMIN_CSP_PY'
+import os
+import re
+import sys
+from urllib.parse import urlsplit
+
+path = sys.argv[1]
+fallback_origin = sys.argv[2] if len(sys.argv) > 2 else "https://media.example.com"
+source = open(path, encoding="utf-8").read()
+
+
+def fail(message: str) -> None:
+    print(f"ERROR: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+default_match = re.search(
+    r"export const DEFAULT_ADMIN_MEDIA_ORIGIN\s*=\s*'([^']+)'", source
+)
+default_origin = default_match.group(1) if default_match else fallback_origin
+
+configured = os.environ.get("CMS_ADMIN_MEDIA_ORIGIN", "").strip()
+if configured:
+    parts = urlsplit(configured)
+    if parts.scheme != "https" or not parts.netloc:
+        fail("CMS_ADMIN_MEDIA_ORIGIN 必须是 https origin")
+    origin = f"https://{parts.netloc}"
+else:
+    origin = default_origin
+
+func = re.search(
+    r"export function buildAdminContentSecurityPolicy\s*\(\s*mediaOrigin\s*:\s*string\s*\)\s*:\s*string\s*\{",
+    source,
+)
+if func:
+    return_match = re.search(
+        r"return\s*\[(.*?)\]\s*\.join\(\s*'; '\s*\)", source[func.end() :], re.S
+    )
+    if not return_match:
+        fail("未找到 buildAdminContentSecurityPolicy 的 return [...] .join('; ')")
+    block = return_match.group(1)
+    form = "buildAdminContentSecurityPolicy"
+else:
+    array_match = re.search(
+        r"export const ADMIN_CONTENT_SECURITY_POLICY\s*=\s*\[(.*?)\]\s*\.join\(\s*'; '\s*\)",
+        source,
+        re.S,
+    )
+    if not array_match:
+        fail("无法识别管理端 CSP 定义：既没有 buildAdminContentSecurityPolicy，也不是旧版数组")
+    block = array_match.group(1)
+    form = "ADMIN_CONTENT_SECURITY_POLICY[]"
+
+values = []
+index = 0
+length = len(block)
+while index < length:
+    char = block[index]
+    if char in " \t\r\n,":
+        index += 1
+        continue
+    if block.startswith("//", index):
+        end = block.find("\n", index)
+        index = length if end == -1 else end + 1
+        continue
+    if block.startswith("/*", index):
+        end = block.find("*/", index + 2)
+        if end == -1:
+            fail("CSP 数组块注释未闭合")
+        index = end + 2
+        continue
+    if char in "'\"":
+        quote = char
+        cursor = index + 1
+        buffer = []
+        while cursor < length:
+            current = block[cursor]
+            if current == "\\":
+                if cursor + 1 >= length:
+                    fail("CSP 字符串转义不完整")
+                escaped = block[cursor + 1]
+                buffer.append({"n": "\n", "t": "\t", "r": "\r"}.get(escaped, escaped))
+                cursor += 2
+                continue
+            if current == quote:
+                break
+            buffer.append(current)
+            cursor += 1
+        if cursor >= length:
+            fail("CSP 字符串未闭合")
+        values.append("".join(buffer))
+        index = cursor + 1
+        continue
+    if char == "`":
+        cursor = index + 1
+        buffer = []
+        while cursor < length:
+            current = block[cursor]
+            if current == "\\":
+                if cursor + 1 >= length:
+                    fail("CSP 模板字符串转义不完整")
+                escaped = block[cursor + 1]
+                buffer.append({"n": "\n", "t": "\t", "r": "\r"}.get(escaped, escaped))
+                cursor += 2
+                continue
+            if current == "`":
+                break
+            if current == "$" and cursor + 1 < length and block[cursor + 1] == "{":
+                end = block.find("}", cursor + 2)
+                if end == -1:
+                    fail("CSP 模板插值未闭合")
+                expression = block[cursor + 2 : end].strip()
+                if expression != "mediaOrigin":
+                    fail(f"CSP 模板出现未预期插值 ${{{expression}}}；只允许 ${{mediaOrigin}}")
+                buffer.append(origin)
+                cursor = end + 1
+                continue
+            buffer.append(current)
+            cursor += 1
+        if cursor >= length:
+            fail("CSP 模板字符串未闭合")
+        values.append("".join(buffer))
+        index = cursor + 1
+        continue
+    fail(f"CSP 数组出现未预期字符 {char!r}（位置 {index}）")
+
+if len(values) < 10:
+    fail(f"CSP 只解析到 {len(values)} 条指令，疑似解析不完整")
+
+csp = "; ".join(values)
+required = [
+    "default-src",
+    "script-src",
+    "style-src",
+    "img-src",
+    "font-src",
+    "connect-src",
+    "object-src",
+    "base-uri",
+    "form-action",
+    "frame-ancestors",
+]
+directives = {part.split(" ", 1)[0] for part in csp.split("; ")}
+missing = [name for name in required if name not in directives]
+if missing:
+    fail(f"CSP 缺少指令：{', '.join(missing)}")
+
+print(f"{origin}\t{csp}\t{form}")
+ADMIN_CSP_PY
+)"; then
+  fail "无法解析 $ADMIN_APP_HEADERS 的管理端 CSP（需要 buildAdminContentSecurityPolicy 或旧版数组）"
+fi
+IFS=$'\t' read -r admin_media_origin admin_app_csp admin_app_form <<<"$admin_meta" \
+  || fail "管理端 CSP 解析输出格式异常"
+[[ -n "$admin_media_origin" && -n "$admin_app_csp" ]] || fail "管理端 CSP 解析结果为空"
+ADMIN_MEDIA_ORIGIN="$admin_media_origin"
+printf 'info: 管理端 CSP 来源 %s，媒体域 %s\n' "$admin_app_form" "$ADMIN_MEDIA_ORIGIN"
+
+admin_csp="$(sed -nE 's/^add_header Content-Security-Policy "(.*)" always;$/\1/p' "$ADMIN_SECURITY" | head -1)"
+[[ -n "$admin_csp" ]] || fail "无法提取 $ADMIN_SECURITY 的 CSP 响应头"
+if [[ "$admin_app_csp" != *"img-src 'self' ${ADMIN_MEDIA_ORIGIN} data: blob:"* ]]; then
+  fail "web/admin 构建期 meta 的 img-src 未使用契约 'self' $ADMIN_MEDIA_ORIGIN data: blob:；合并顺序必须先 #47 后 #44"
+fi
+if ! admin_csp_diff="$(diff -u <(printf '%s\n' "$admin_app_csp") <(printf '%s\n' "$admin_csp"))"; then
+  printf '%s\n' "$admin_csp_diff" >&2
+  fail "Nginx 响应头 CSP 与 web/admin 构建期 meta/ADMIN_CONTENT_SECURITY_POLICY 逐字不一致"
+fi
+ok "管理端 CSP 契约比对实际执行：响应头与构建期 meta 逐字一致（媒体域 $ADMIN_MEDIA_ORIGIN）"
+
+for header in Strict-Transport-Security X-Content-Type-Options Referrer-Policy X-Frame-Options Permissions-Policy Content-Security-Policy; do
+  grep -qE "^add_header ${header} \"" "$ADMIN_SECURITY" || fail "admin-security-headers.conf 缺少 $header"
+done
+grep -q '^add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;' "$ADMIN_SECURITY" \
+  || fail "管理端 Permissions-Policy 必须显式关闭 payment"
+grep -Fq "img-src 'self' ${ADMIN_MEDIA_ORIGIN} data: blob:" "$ADMIN_SECURITY" \
+  || fail "管理端 CSP img-src 必须显式包含 $ADMIN_MEDIA_ORIGIN（data:/blob: 仅用于本地预览）"
+if grep -q "img-src[^;]*https:[^/]" "$ADMIN_SECURITY"; then
+  fail "管理端 CSP img-src 不得使用 https: 通配；显式媒体域允许"
+fi
+grep -q '^add_header X-Frame-Options "DENY" always;' "$ADMIN_SECURITY" || fail "管理端缺少 X-Frame-Options: DENY"
+ok "管理端片段包含 data:/blob:、payment=() 与 X-Frame-Options"
+
+grep -q 'root /srv/cms/admin/current;' "$ADMIN" || fail "admin.conf.example 未指向 admin/current"
+grep -q 'try_files $uri /index.html;' "$ADMIN" || fail "admin.conf.example 缺少 SPA 回退"
+grep -q 'Cache-Control "no-store" always;' "$ADMIN" || fail "admin.conf.example 缺少 HTML no-store"
+grep -q 'Cache-Control "public, max-age=31536000, immutable" always;' "$ADMIN" || fail "admin.conf.example 缺少哈希资源长缓存"
+grep -q 'client_max_body_size 12m;' "$ADMIN" || fail "admin.conf.example 缺少 12m 上传上限"
+grep -q 'location = /openapi.json { return 404; }' "$ADMIN" || fail "admin.conf.example 未拒绝 /openapi.json"
+grep -q 'location = /docs { return 404; }' "$ADMIN" || fail "admin.conf.example 未拒绝 /docs"
+grep -q 'location = /redoc { return 404; }' "$ADMIN" || fail "admin.conf.example 未拒绝 /redoc"
+grep -q 'location /preview/ {' "$ADMIN" || fail "admin.conf.example 缺少 /preview/ 显式处理"
+if awk '/location \/preview\/ \{/{flag=1} flag{print} flag && /^    \}/{exit}' "$ADMIN" | grep -q 'index.html'; then
+  fail "管理端 /preview/ 不得回退到 SPA index.html"
+fi
+for pattern in 'location /api/v1/ \{' 'location = /healthz \{' 'location / \{' 'location /assets/ \{'; do
+  block="$(awk -v pat="$pattern" '$0 ~ pat {flag=1} flag{print} flag && /^    \}/{exit}' "$ADMIN")"
+  [[ -n "$block" ]] || fail "admin.conf.example 缺少 $pattern"
+  grep -q 'cms-admin-security-headers\.conf' <<<"$block" || fail "$pattern 未 include 管理端安全头片段"
+  if grep -q 'cms-security-headers\.conf' <<<"$block"; then
+    fail "$pattern 不得 include 公开站点安全头片段"
+  fi
+done
+ok "管理端模板覆盖 /api/v1/ 反代、SPA no-store、哈希资源缓存与受控入口"
+
+# 8. current 指针规范路径与 Worker 一致：/srv/cms/releases/current。模板或部署
+#    workflow 仍指向 /srv/cms/current 时，切换 Worker 的 current 不会改变线上静态内容。
+DEPLOY_WORKFLOW=".github/workflows/deploy.yml"
+[[ -f "$DEPLOY_WORKFLOW" ]] || fail "缺少 $DEPLOY_WORKFLOW"
+if grep -Rn --include='*.conf' --include='*.example' '/srv/cms/current' "$NGINX_DIR" >/dev/null; then
+  grep -Rn --include='*.conf' --include='*.example' '/srv/cms/current' "$NGINX_DIR" >&2 || true
+  fail "deploy/nginx 仍引用 /srv/cms/current，规范路径为 /srv/cms/releases/current"
+fi
+if grep -q '/srv/cms/current' "$DEPLOY_WORKFLOW"; then
+  grep -n '/srv/cms/current' "$DEPLOY_WORKFLOW" >&2 || true
+  fail "$DEPLOY_WORKFLOW 的 dry-run 文案仍引用 /srv/cms/current"
+fi
+grep -q 'root /srv/cms/releases/current;' "$SITE" || fail "site.conf.example 未使用规范 current 路径"
+ok "current 指针使用规范路径 /srv/cms/releases/current"
+
 if [[ "$RUN_DOCKER" != true ]]; then
   printf '\n静态检查通过。执行 %s --docker 可追加 nginx -t 与回环 curl 校验。\n' "$0"
   exit 0
@@ -149,13 +386,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 构造与 site.conf.example 等价的回环站点：只替换监听端口、证书、静态根与上游地址，
-# 片段文件按模板注释中的文件名放置，确保 include 行为与生产一致。
-mkdir -p "$WORK/site/assets" "$WORK/media" "$WORK/snippets"
+# 构造与 site.conf.example、admin.conf.example 等价的回环站点：只替换监听端口、
+# 证书、静态根与上游地址，片段文件按模板注释中的文件名放置，确保 include 行为与
+# 生产一致。
+mkdir -p "$WORK/site/assets" "$WORK/admin/assets" "$WORK/media" "$WORK/snippets"
 cp "$SECURITY" "$WORK/snippets/cms-security-headers.conf"
 cp "$PUBLIC_API" "$WORK/snippets/cms-public-api-headers.conf"
 cp "$PREVIEW" "$WORK/snippets/cms-preview-headers.conf"
+cp "$ADMIN_SECURITY" "$WORK/snippets/cms-admin-security-headers.conf"
 printf '<!doctype html><title>cms</title>\n' > "$WORK/site/index.html"
+printf '<!doctype html><title>cms admin</title>\n' > "$WORK/admin/index.html"
+printf 'console.log("admin asset");\n' > "$WORK/admin/assets/app.js"
 printf '<?xml version="1.0"?><urlset/>\n' > "$WORK/site/sitemap.xml"
 printf 'User-agent: *\nDisallow:\n' > "$WORK/site/robots.txt"
 printf '<!doctype html><title>404</title>\n' > "$WORK/site/404.html"
@@ -174,11 +415,21 @@ sed \
   -e 's#/etc/letsencrypt/live/www.example.com/privkey.pem#/work/tls.key#' \
   -e 's#/etc/letsencrypt/live/media.example.com/fullchain.pem#/work/tls.crt#' \
   -e 's#/etc/letsencrypt/live/media.example.com/privkey.pem#/work/tls.key#' \
-  -e 's#/srv/cms/current#/work/site#' \
+  -e 's#/srv/cms/releases/current#/work/site#' \
   -e 's#/srv/cms/media#/work/media#' \
   -e 's#/etc/nginx/snippets/#/work/snippets/#g' \
   -e 's#server 127.0.0.1:8000;#server 127.0.0.1:18000;#' \
   "$SITE" > "$WORK/site.conf"
+
+sed \
+  -e 's#listen 80;#listen 18081;#' \
+  -e 's#listen 443 ssl;#listen 18444 ssl;#' \
+  -e 's#/etc/letsencrypt/live/admin.example.com/fullchain.pem#/work/tls.crt#' \
+  -e 's#/etc/letsencrypt/live/admin.example.com/privkey.pem#/work/tls.key#' \
+  -e 's#/srv/cms/admin/current#/work/admin#' \
+  -e 's#/etc/nginx/snippets/#/work/snippets/#g' \
+  -e 's#server 127.0.0.1:8000;#server 127.0.0.1:18000;#' \
+  "$ADMIN" > "$WORK/admin.conf"
 
 {
   printf 'worker_processes 1;\n'
@@ -190,12 +441,12 @@ sed \
   printf '    default_type application/octet-stream;\n'
   printf '    access_log off;\n'
   sed 's/^/    /' "$WORK/site.conf"
+  sed 's/^/    /' "$WORK/admin.conf"
   cat <<'MOCK_EOF'
-    # 模拟公开 API：返回与 FastAPI 相同的 no-referrer/nosniff 头，
-    # 用于验证 proxy_hide_header 去重与 public-api 片段覆盖。
+    # 模拟 FastAPI：预览 HTML 自带严格 CSP；公开 API 自带 no-referrer/nosniff；
+    # 管理 API 按 main.py 只设置 Cache-Control: no-store，其余入口头由 Nginx 补齐。
     server {
         listen 127.0.0.1:18000;
-        # 预览 HTML 由 API 自带严格 CSP，/public/v1/* 只带 no-store/no-referrer/nosniff。
         location /preview/ {
             default_type text/html;
             add_header Referrer-Policy "no-referrer" always;
@@ -204,12 +455,20 @@ sed \
             add_header Content-Security-Policy "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'" always;
             return 200 '<!doctype html>preview';
         }
-        location / {
+        location /public/v1/ {
             default_type application/json;
             add_header Referrer-Policy "no-referrer" always;
             add_header X-Content-Type-Options "nosniff" always;
             add_header Cache-Control "no-store" always;
             return 200 '{"ok":true}';
+        }
+        location /api/v1/ {
+            default_type application/json;
+            add_header Cache-Control "no-store" always;
+            return 200 '{"ok":true}';
+        }
+        location / {
+            return 404;
         }
     }
 MOCK_EOF
@@ -223,9 +482,11 @@ ok "nginx -t 通过（镜像 $NGINX_IMAGE）"
 CONTAINER_ID="$(docker run -d --rm --name "cms-nginx-check-$$" \
   -v "$WORK:/work:ro" \
   -p 127.0.0.1::18080 -p 127.0.0.1::18443 \
+  -p 127.0.0.1::18081 -p 127.0.0.1::18444 \
   "$NGINX_IMAGE" nginx -c /work/nginx.conf -g 'daemon off;')"
 https_port="$(docker port "$CONTAINER_ID" 18443/tcp | head -1 | awk -F: '{print $NF}')"
-[[ -n "$https_port" ]] || fail "无法获取容器 HTTPS 映射端口"
+admin_https_port="$(docker port "$CONTAINER_ID" 18444/tcp | head -1 | awk -F: '{print $NF}')"
+[[ -n "$https_port" && -n "$admin_https_port" ]] || fail "无法获取容器 HTTPS 映射端口"
 
 for _ in $(seq 1 40); do
   if curl -sk -o /dev/null --max-time 1 "https://127.0.0.1:${https_port}/"; then
@@ -234,13 +495,21 @@ for _ in $(seq 1 40); do
   sleep 0.25
 done
 curl -sk -o /dev/null --max-time 2 "https://127.0.0.1:${https_port}/" || fail "Nginx 容器未就绪"
+for _ in $(seq 1 40); do
+  if curl -sk -o /dev/null --max-time 1 "https://127.0.0.1:${admin_https_port}/"; then
+    break
+  fi
+  sleep 0.25
+done
+curl -sk -o /dev/null --max-time 2 "https://127.0.0.1:${admin_https_port}/" || fail "管理端 Nginx 容器未就绪"
 
 fetch_headers() {
   local host="$1"
   local path="$2"
+  local port="${3:-$https_port}"
   curl -sk -D - -o /dev/null --max-time 5 \
-    --resolve "${host}:${https_port}:127.0.0.1" \
-    "https://${host}:${https_port}${path}"
+    --resolve "${host}:${port}:127.0.0.1" \
+    "https://${host}:${port}${path}"
 }
 
 count_header() {
@@ -283,5 +552,33 @@ grep -qi '^content-type: application/pdf' <<<"$media_headers" || fail "媒体 PD
 grep -qi '^content-disposition: attachment' <<<"$media_headers" || fail "媒体 PDF 缺少 Content-Disposition: attachment"
 grep -qi '^x-content-type-options: nosniff' <<<"$media_headers" || fail "媒体 PDF 缺少 nosniff"
 ok "媒体域 PDF 下载头与 nosniff 符合模板"
+
+admin_root_headers="$(fetch_headers admin.example.com / "$admin_https_port")"
+grep -q '^HTTP/.* 200' <<<"$admin_root_headers" || fail "管理端首页未返回 200"
+grep -Fqi "content-security-policy: ${admin_csp}" <<<"$admin_root_headers" || fail "管理端首页 CSP 与模板不一致"
+grep -qi '^permissions-policy: camera=(), microphone=(), geolocation=(), payment=()' <<<"$admin_root_headers" || fail "管理端 Permissions-Policy 未关闭 payment"
+grep -qi '^x-frame-options: DENY' <<<"$admin_root_headers" || fail "管理端缺少 X-Frame-Options: DENY"
+grep -qi '^cache-control: no-store' <<<"$admin_root_headers" || fail "管理端 HTML 未使用 no-store"
+grep -qi '^strict-transport-security: max-age=31536000; includeSubDomains' <<<"$admin_root_headers" || fail "管理端缺少 HSTS"
+ok "管理端首页 CSP/Permissions-Policy/no-store 符合模板"
+
+admin_asset_headers="$(fetch_headers admin.example.com /assets/app.js "$admin_https_port")"
+grep -qi '^cache-control: public, max-age=31536000, immutable' <<<"$admin_asset_headers" || fail "管理端 /assets/ 缓存策略不符合预期"
+grep -Fqi "content-security-policy: ${admin_csp}" <<<"$admin_asset_headers" || fail "管理端 /assets/ 丢失 CSP（add_header 继承陷阱）"
+ok "管理端 /assets/ 保留安全头与长缓存"
+
+admin_api_headers="$(fetch_headers admin.example.com /api/v1/site "$admin_https_port")"
+grep -qi '^cache-control: no-store' <<<"$admin_api_headers" || fail "管理端 API 未保留 no-store"
+grep -Fqi "content-security-policy: ${admin_csp}" <<<"$admin_api_headers" || fail "管理端 API 缺少 CSP"
+[[ "$(count_header "$admin_api_headers" referrer-policy)" == 1 ]] || fail "管理端 API 的 Referrer-Policy 必须只有一份"
+ok "管理端 API 反代保留 no-store 且安全头单份"
+
+for path in /docs /redoc /openapi.json /preview/page/abc; do
+  admin_status="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
+    --resolve "admin.example.com:${admin_https_port}:127.0.0.1" \
+    "https://admin.example.com:${admin_https_port}${path}")"
+  [[ "$admin_status" == 404 ]] || fail "管理端 ${path} 必须返回 404（实际 ${admin_status}）"
+done
+ok "管理端 /docs、/redoc、/openapi.json 与 /preview/ 返回 404"
 
 printf '\nDocker 校验通过：nginx -t 与回环响应头断言均通过（镜像 %s）。\n' "$NGINX_IMAGE"

@@ -423,7 +423,7 @@ jobs:
             echo "- commit: \`$GITHUB_SHA\`"
             echo "- target host: \`<not configured>\`"
             echo "- target release dir: \`/srv/cms/releases/<release_id>\`"
-            echo "- planned switch: \`ln -sfn /srv/cms/releases/<release_id> /srv/cms/current.tmp && mv -Tf /srv/cms/current.tmp /srv/cms/current\`"
+            echo "- planned switch: \`ln -sfn /srv/cms/releases/<release_id> /srv/cms/releases/current.tmp && mv -Tf /srv/cms/releases/current.tmp /srv/cms/releases/current\`"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Deploy dry-run::产物校验通过；生产部署尚未接入"
           if [ "$SNAPSHOT_SOURCE" = "sample" ]; then
