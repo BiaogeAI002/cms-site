@@ -14,7 +14,6 @@ from pydantic import ValidationError
 
 from app.config import Settings, get_settings
 from app.main import create_app
-from app.sbom import build_sbom
 
 
 def _png() -> bytes:
@@ -98,13 +97,13 @@ def test_upload_publish_and_preview_creation_share_action_limits(
     assert second_release.status_code == 429
 
 
-def test_dependency_lock_generates_sbom_and_audit_grants_are_least_privilege() -> None:
+def test_supply_chain_gate_and_audit_grants_are_least_privilege() -> None:
     root = Path(__file__).resolve().parents[2]
-    sbom = build_sbom(root / "requirements.lock")
-    components = {component["name"]: component["version"] for component in sbom["components"]}
-    assert components["fastapi"] == "0.165.0"
-    assert components["sqlalchemy"] == "2.1.9"
-    assert sbom["bomFormat"] == "CycloneDX"
+    assert (root / "requirements.lock").is_file()
+    workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "supply_chain:" in workflow
+    assert "cyclonedx-bom==9.0.2" in workflow
+    assert "pip-audit -r requirements.lock" in workflow
 
     grants = (root / "scripts" / "audit_grants.sql").read_text(encoding="utf-8")
     assert "GRANT SELECT, INSERT ON cms.audit_logs TO 'cms_app'@'%';" in grants

@@ -84,7 +84,7 @@
 - [ ] Write failing tests for IP/UA persistence, permission-denial audit, public-read audit, preview issue/activation audit, and 180-day cleanup.
 - [ ] Add normalized IP/UA context middleware and audit columns.
 - [ ] Write all audit rows through shared context fields.
-- [ ] Implement the cleanup library and CLI.
+- [ ] Implement the cleanup library and CLI; consume the repository lock/SBOM gate supplied by main.
 - [ ] Run auth, review, publishing, public, and audit tests.
 - [ ] Commit `feat(backend): complete audit context and retention`.
 

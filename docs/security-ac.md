@@ -293,7 +293,7 @@
 - **实现约束**：依赖锁定文件入库；Dependabot 配置覆盖 pip 与 npm；新增 action 时按 SHA 引用。
 - **验证方法**：手工审查依赖锁定与 workflow 配置；Dependabot 告警记录。
 - **证据形式**：配置审查记录 + 依赖清单（SBOM 可选）。
-- **M5 实现证据**：`requirements.lock`、`backend/app/sbom.py`、`scripts/generate_sbom.py`；CI dependency job 生成 CycloneDX SBOM。
+- **M5 实现证据**：`requirements.lock`；CI `supply_chain` job 按锁文件 audit 并用固定版本 `cyclonedx-bom` 生成、上传 CycloneDX SBOM。
 
 ### 5.5 配置、部署与媒体生命周期
 

@@ -4,7 +4,7 @@ PYTHON ?= python3.11
 VENV ?= .venv
 BIN := $(VENV)/bin
 
-.PHONY: help setup lint format typecheck test test-cov check-coverage check-contract check-traceability check openapi migrate revision export-snapshot sbom audit-purge dev clean
+.PHONY: help setup lint format typecheck test test-cov check-coverage check-contract check-traceability check openapi migrate revision export-snapshot audit-purge dev clean
 
 help: ## 显示可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -58,9 +58,6 @@ revision: ## 生成迁移：make revision m="描述"
 export-snapshot: ## 导出 active release：make export-snapshot output=/abs/content.json
 	@test -n "$(output)" || (echo "output is required" >&2; exit 2)
 	$(BIN)/python scripts/export_release_snapshot.py --output "$(output)"
-
-sbom: ## 从 requirements.lock 生成 CycloneDX SBOM
-	$(BIN)/python scripts/generate_sbom.py
 
 audit-purge: ## 按 CMS_AUDIT_RETENTION_DAYS 清理过期审计
 	$(BIN)/python scripts/purge_audit_logs.py
