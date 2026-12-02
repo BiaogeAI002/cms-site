@@ -221,6 +221,7 @@ def _mark_failure(
         release.error = message[:2000]
         release.finished_at = _now()
         release.activation_state = "failed"
+        _repair_slot_after_failed_activation(db, release)
     events = db.scalars(
         select(OutboxEvent).where(
             OutboxEvent.site_id == claim.site_id,
@@ -493,6 +494,31 @@ def _publish_events(
         event.last_error = None
 
 
+def _repair_slot_after_failed_activation(db: Session, release: Release) -> None:
+    slot = db.scalar(
+        select(PublishSlot)
+        .where(
+            PublishSlot.site_id == release.site_id,
+            PublishSlot.slot_key == "default",
+        )
+        .with_for_update()
+    )
+    if slot is None or slot.current_release_id != release.id:
+        return
+    previous = db.scalar(
+        select(Release)
+        .where(
+            Release.site_id == release.site_id,
+            Release.id != release.id,
+            Release.status == "succeeded",
+            Release.activation_state == "active",
+        )
+        .order_by(Release.finished_at.desc(), Release.created_at.desc(), Release.id.desc())
+    )
+    slot.current_release_id = previous.id if previous is not None else None
+    slot.updated_at = _now()
+
+
 def _release_artifacts(
     db: Session,
     site_id: uuid.UUID,
@@ -665,6 +691,7 @@ def reconcile_unknown_activations(
             release.activation_state = "failed"
             release.error = "RECONCILE_STALE_OR_INCOMPLETE"
             release.finished_at = _now()
+            _repair_slot_after_failed_activation(db, release)
             if job is not None:
                 job.status = "failed"
                 job.last_error = release.error

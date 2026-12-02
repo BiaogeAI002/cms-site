@@ -469,7 +469,8 @@
       ],
       "apis": [
         "API-024",
-        "API-034"
+        "API-034",
+        "API-062"
       ],
       "acceptance": [
         "AC-013"
@@ -1152,7 +1153,8 @@
       ],
       "apis": [
         "API-024",
-        "API-034"
+        "API-034",
+        "API-062"
       ]
     },
     {
@@ -2160,6 +2162,19 @@
       "acceptance": [
         "AC-015"
       ]
+    },
+    {
+      "id": "API-062",
+      "operation_id": "getPreview",
+      "method": "GET",
+      "path": "/preview/{resource_type}/{resource_id}",
+      "permission": "public",
+      "components": [
+        "CMP-014"
+      ],
+      "acceptance": [
+        "AC-013"
+      ]
     }
   ],
   "acceptance_criteria": [
@@ -2342,7 +2357,8 @@
       "tests": [
         "backend/tests/test_publishing.py::test_page_preview_is_hashed_isolated_noindex_and_revoked_on_edit",
         "backend/tests/test_publishing.py::test_preview_expiry_and_cross_site_signature_are_rejected",
-        "backend/tests/test_publishing.py::test_article_preview_renders_current_revision"
+        "backend/tests/test_publishing.py::test_article_preview_renders_current_revision",
+        "backend/tests/test_public.py::test_preview_route_headers_binding_rate_limit_and_no_token_logging"
       ]
     },
     {
@@ -2379,10 +2395,10 @@
       "feature": "F-010",
       "priority": "P1",
       "verification": "M3 集成：下线生成新批次，Worker 激活后的 sitemap 不含目标路径且历史快照保留；公开路由 404 属 M4。",
-      "test_status": "pending_milestone",
-      "pending_milestone": "M4",
+      "test_status": "covered",
       "tests": [
-        "backend/tests/test_publishing.py::test_unpublish_queues_release_with_frozen_item_manifest"
+        "backend/tests/test_publishing.py::test_unpublish_queues_release_with_frozen_item_manifest",
+        "backend/tests/test_public.py::test_public_reads_only_active_release_and_sets_security_headers"
       ]
     },
     {
@@ -2412,8 +2428,10 @@
       "feature": "F-011",
       "priority": "P1",
       "verification": "集成：sitemap 仅含 published 内容；robots 含 Sitemap 行并 Disallow /api/、/preview/、/admin/；lastmod 与 changefreq/priority 使用默认规则。",
-      "test_status": "planned",
-      "tests": []
+      "test_status": "covered",
+      "tests": [
+        "backend/tests/test_public.py::test_public_reads_only_active_release_and_sets_security_headers"
+      ]
     },
     {
       "id": "AC-020",

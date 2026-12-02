@@ -781,6 +781,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/preview/{resource_type}/{resource_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 消费页面或文章预览令牌
+         * @description 返回绑定资源修订的 noindex HTML；令牌无权限读取其他资源。
+         */
+        get: operations["getPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/v1/articles": {
         parameters: {
             query?: never;
@@ -1290,7 +1310,7 @@ export interface components {
             token: string;
             /**
              * Format: uri
-             * @description 带签名令牌的预览地址，渲染草稿内容并输出 noindex。
+             * @description 预览入口地址；签名令牌通过 `X-Preview-Token` 请求头传递。
              */
             url: string;
         };
@@ -3245,6 +3265,34 @@ export interface operations {
                     "application/json": components["schemas"]["HealthResponse"];
                 };
             };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPreview: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Preview-Token": string;
+            };
+            path: {
+                resource_type: "page" | "article";
+                resource_id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 预览 HTML。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["RateLimited"];
             default: components["responses"]["Error"];
         };
     };

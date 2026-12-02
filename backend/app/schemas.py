@@ -434,5 +434,79 @@ class ReleaseList(OutputModel):
     pagination: Pagination
 
 
+class PublicSiteView(OutputModel):
+    id: str
+    name: str
+    domain: str
+    locale: str
+    navigation: NavigationView
+    seo_defaults: dict[str, Any]
+    organization: dict[str, Any]
+    updated_at: datetime
+
+
+class PublicChannelView(OutputModel):
+    id: str
+    name: str
+    slug: Slug
+    path: UrlPath
+    description: str | None
+    children: list[PublicChannelView] = Field(default_factory=list)
+
+
+class PublicPageView(OutputModel):
+    title: str
+    slug: Slug
+    path: UrlPath
+    blocks: list[Block] = Field(default_factory=list, max_length=200)
+    seo: dict[str, Any]
+    published_at: datetime
+    updated_at: datetime
+
+
+class PublicArticleSummary(OutputModel):
+    title: str
+    slug: Slug
+    path: UrlPath
+    summary: str
+    cover_url: str | None
+    tags: list[TagRef]
+    published_at: datetime
+
+
+class PublicArticleView(PublicArticleSummary):
+    body_html: str
+    seo: dict[str, Any]
+    updated_at: datetime
+    author_name: str
+
+
+class PublicArticleList(OutputModel):
+    items: list[PublicArticleSummary]
+    pagination: Pagination
+
+
+class SitemapEntryView(OutputModel):
+    loc: str
+    lastmod: datetime
+    changefreq: Literal["daily", "weekly", "monthly", "yearly"]
+    priority: float = Field(ge=0, le=1)
+
+
+class SitemapResponse(OutputModel):
+    site_url: str
+    entries: list[SitemapEntryView]
+
+
+class RedirectView(OutputModel):
+    from_path: UrlPath
+    to_path: UrlPath
+    status_code: Literal[301]
+
+
+class RedirectList(OutputModel):
+    items: list[RedirectView]
+
+
 class WorkflowActionRequest(StrictModel):
     comment: str | None = Field(default=None, max_length=2000)
