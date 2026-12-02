@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="图片占位">
+  <rect width="1200" height="675" fill="#e8eef6"/>
+  <rect x="80" y="80" width="1040" height="515" rx="24" fill="#d5dde7"/>
+  <circle cx="360" cy="280" r="64" fill="#b8c6d9"/>
+  <path d="M200 520l180-170 130 120 110-90 180 140z" fill="#b8c6d9"/>
+  <text x="600" y="630" text-anchor="middle" font-family="sans-serif" font-size="32" fill="#5f6b7a">图片占位</text>
+</svg>

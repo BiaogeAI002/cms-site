@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="区块与发布快照示意">
+  <rect width="1200" height="675" fill="#eef4fb"/>
+  <rect x="70" y="80" width="420" height="520" rx="20" fill="#dbe7f5"/>
+  <rect x="540" y="80" width="240" height="240" rx="20" fill="#c7d9ef"/>
+  <rect x="810" y="80" width="320" height="240" rx="20" fill="#c7d9ef"/>
+  <rect x="540" y="350" width="590" height="250" rx="20" fill="#dbe7f5"/>
+  <g fill="#1d4ed8" opacity="0.65">
+    <rect x="110" y="130" width="220" height="26" rx="13"/>
+    <rect x="110" y="180" width="330" height="14" rx="7"/>
+    <rect x="110" y="208" width="280" height="14" rx="7"/>
+    <rect x="580" y="120" width="160" height="20" rx="10"/>
+    <rect x="580" y="400" width="420" height="22" rx="11"/>
+    <rect x="580" y="444" width="360" height="14" rx="7"/>
+    <rect x="580" y="474" width="400" height="14" rx="7"/>
+  </g>
+</svg>

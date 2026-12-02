@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["copyright"],
+  "properties": {
+    "copyright": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "title": "版权文案"
+    },
+    "links": {
+      "type": "array",
+      "maxItems": 10,
+      "title": "页脚链接",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "href"],
+        "properties": {
+          "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "href": { "type": "string", "minLength": 1, "maxLength": 2048 }
+        }
+      }
+    }
+  }
+}

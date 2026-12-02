@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { defaultBlockRegistry } from '../default-registry'
+import { defaultBlockDefinitions } from '../default-definitions'
+import type { BlockDefinitionRegistry } from '../definition-registry'
 import { isRecord } from '../guards'
-import type { BlockRegistry } from '../registry'
-import type { BlockNode, BlockSchema, BlockSlotSchema } from '../types'
-import BlockView from './BlockView.vue'
+import type {
+  BlockDefinition,
+  BlockFallbackReason,
+  BlockNode,
+  BlockRenderMode,
+  BlockSlotSchema,
+} from '../types'
 import UnknownBlock from './UnknownBlock.vue'
 
 interface SlotEntry {
@@ -15,37 +20,55 @@ interface SlotEntry {
 const props = withDefaults(
   defineProps<{
     block: BlockNode
-    registry?: BlockRegistry
+    definitions?: BlockDefinitionRegistry
+    data?: Readonly<Record<string, unknown>>
     depth?: number
     maxDepth?: number
+    mode?: BlockRenderMode
   }>(),
   {
-    registry: () => defaultBlockRegistry,
+    definitions: () => defaultBlockDefinitions,
+    data: () => ({}),
     depth: 0,
     maxDepth: 5,
+    mode: 'site',
   },
 )
 
 /**
- * 先查注册表得到 type@version 对应的 schema。
- * 超过最大嵌套深度（服务端限制 5 层）时停止递归，避免损坏数据导致无限渲染。
+ * 先查 type@version 定义。超过服务端允许的嵌套深度（5 层）时停止递归，
+ * 避免损坏数据导致无限渲染；未知类型交给 UnknownBlock 按端降级。
  */
-const renderableSchema = computed<BlockSchema | undefined>(() => {
+const definition = computed<BlockDefinition | undefined>(() => {
   if (props.depth > props.maxDepth) return undefined
-
-  const type = props.block.type
-  const version = props.block.schema_version
-  if (typeof type !== 'string' || typeof version !== 'string') return undefined
-  return props.registry.get(type, version)
+  if (typeof props.block.type !== 'string' || typeof props.block.schema_version !== 'string') {
+    return undefined
+  }
+  return props.definitions.get(props.block.type, props.block.schema_version)
 })
 
-const fallbackReason = computed<'unknown-type' | 'depth-exceeded'>(() =>
-  props.depth > props.maxDepth ? 'depth-exceeded' : 'unknown-type',
+const fallbackReason = computed<BlockFallbackReason>(() => {
+  if (props.depth > props.maxDepth) return 'depth-exceeded'
+  if (typeof props.block.type !== 'string' || typeof props.block.schema_version !== 'string') {
+    return 'invalid-block'
+  }
+  return 'unknown-type'
+})
+
+const config = computed<Record<string, unknown>>(() =>
+  isRecord(props.block.config) ? props.block.config : {},
 )
 
-// 只渲染 schema 声明过的槽位；槽位内数据损坏时按空槽处理，不影响同级区块。
+// 取数结果按区块 id 注入；没有 id 的损坏数据不会拿到其他区块的数据。
+const blockData = computed(() => {
+  const blockId = props.block.id
+  if (typeof blockId !== 'string' || blockId.length === 0) return undefined
+  return props.data[blockId]
+})
+
+// 只渲染 schema 声明过的槽位；槽位数据损坏时按空槽处理，不影响同级区块。
 const slotEntries = computed<SlotEntry[]>(() => {
-  const schema = renderableSchema.value
+  const schema = definition.value?.schema
   const slots = props.block.slots
   if (!schema || !isRecord(slots)) return []
 
@@ -64,26 +87,32 @@ function readChildBlocks(value: unknown): BlockNode[] {
 </script>
 
 <template>
-  <BlockView v-if="renderableSchema" :block="block" :schema="renderableSchema">
-    <template v-if="slotEntries.length > 0">
-      <div
-        v-for="entry in slotEntries"
-        :key="entry.schema.name"
-        class="cms-block-slot"
-        :data-slot="entry.schema.name"
-      >
-        <BlockRenderer
-          v-for="(child, index) in entry.blocks"
-          :key="child.id ?? `${entry.schema.name}-${index}`"
-          :block="child"
-          :registry="registry"
-          :depth="depth + 1"
-          :max-depth="maxDepth"
-        />
-      </div>
-    </template>
-  </BlockView>
-  <UnknownBlock v-else :block="block" :reason="fallbackReason" />
+  <component
+    :is="definition.view"
+    v-if="definition"
+    :block="block"
+    :config="config"
+    :data="blockData"
+  >
+    <div
+      v-for="entry in slotEntries"
+      :key="entry.schema.name"
+      class="cms-block-slot"
+      :data-slot="entry.schema.name"
+    >
+      <BlockRenderer
+        v-for="(child, index) in entry.blocks"
+        :key="child.id ?? `${entry.schema.name}-${index}`"
+        :block="child"
+        :definitions="definitions"
+        :data="data"
+        :depth="depth + 1"
+        :max-depth="maxDepth"
+        :mode="mode"
+      />
+    </div>
+  </component>
+  <UnknownBlock v-else :block="block" :reason="fallbackReason" :mode="mode" />
 </template>
 
 <style scoped>

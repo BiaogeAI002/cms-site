@@ -1,3 +1,5 @@
+import type { Component } from 'vue'
+
 /**
  * 区块协议类型，字段与 contracts/openapi.yaml 的 Block / BlockSchema 保持一致。
  *
@@ -39,4 +41,54 @@ export interface BlockNode {
   readonly schema_version?: string
   readonly config?: unknown
   readonly slots?: unknown
+}
+
+/**
+ * 动态区块的取数声明：区块只描述需要什么数据，由页面渲染层批量解析后注入，
+ * 避免每个区块各自请求导致重复调用与瀑布式加载（M4 接公开 API）。
+ */
+export interface BlockDataRequirement {
+  readonly source: string
+  readonly collection?: string
+  readonly limit?: number
+  readonly params?: Readonly<Record<string, unknown>>
+}
+
+/**
+ * 区块定义把协议 schema 与前端渲染/编辑组件绑定在一起。
+ * 注册表按 type@version 保存定义，编辑器只能从非 deprecated 的最新版本新建区块。
+ */
+export interface BlockDefinition {
+  readonly type: string
+  readonly version: string
+  readonly defaults: Readonly<Record<string, unknown>>
+  readonly dataRequirement: BlockDataRequirement | null
+  readonly schema: BlockSchema
+  readonly view: Component
+  readonly edit: Component
+}
+
+/** 区块 View 组件统一入参；data 是按区块 id 注入的解析结果。 */
+export interface BlockViewProps {
+  readonly block: BlockNode
+  readonly config: Readonly<Record<string, unknown>>
+  readonly data?: unknown
+}
+
+/** 区块 Edit 组件统一入参；配置变更通过 update:config 抛给页面编辑器。 */
+export interface BlockEditProps {
+  readonly block: BlockNode
+  readonly schema: BlockSchema
+  readonly config: Readonly<Record<string, unknown>>
+  readonly data?: unknown
+}
+
+export type BlockRenderMode = 'site' | 'admin'
+
+export type BlockFallbackReason = 'unknown-type' | 'depth-exceeded' | 'invalid-block'
+
+/** 导航/页脚等区块共用的链接项结构。 */
+export interface LinkItem {
+  readonly label: string
+  readonly href: string
 }

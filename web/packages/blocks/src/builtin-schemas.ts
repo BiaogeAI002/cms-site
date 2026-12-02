@@ -1,10 +1,11 @@
 import type { BlockSchema } from './types'
 
 /**
- * 首版内置区块 schema 骨架，只用于联调注册表、schema 加载与降级渲染。
+ * M0 遗留的 hero_banner@1.0 与 button_link@1.0 样本 schema。
  *
- * 正式 schema 由服务端 `GET /api/v1/blocks/schemas`（API-044）下发，M2 以服务端为准；
- * 这里的版本与字段仅作为前端开发期的稳定样本。
+ * hero_banner@1.0 作为 deprecated 版本继续注册，用于验证旧内容可读可渲染；
+ * 新建区块使用 blocks/hero 中的 1.1 定义。button_link 仅保留协议样本，
+ * M2 页面编辑器不提供该类型。
  */
 export const HERO_BANNER_SCHEMA: BlockSchema = {
   type: 'hero_banner',
@@ -30,7 +31,7 @@ export const HERO_BANNER_SCHEMA: BlockSchema = {
       allowed_types: ['button_link'],
     },
   ],
-  deprecated: false,
+  deprecated: true,
 }
 
 export const BUTTON_LINK_SCHEMA: BlockSchema = {

@@ -34,7 +34,7 @@ export class BlockRegistry {
   private readonly schemas = new Map<string, BlockSchema>()
 
   register(schema: BlockSchema): void {
-    assertValidSchema(schema)
+    assertValidBlockSchema(schema)
 
     const key = blockTypeKey(schema.type, schema.schema_version)
     if (this.schemas.has(key)) {
@@ -88,7 +88,7 @@ export function compareVersions(left: string, right: string): number {
   return Number(leftMajor) - Number(rightMajor) || Number(leftMinor) - Number(rightMinor)
 }
 
-function assertValidSchema(schema: BlockSchema): void {
+export function assertValidBlockSchema(schema: BlockSchema): void {
   if (!BLOCK_TYPE_PATTERN.test(schema.type)) {
     throw new Error(`区块 type 不合法：${schema.type}（需匹配 ${BLOCK_TYPE_PATTERN}）`)
   }

@@ -1,37 +1,59 @@
 # @cms/blocks
 
-区块协议前端骨架：类型注册表、schema 加载、配置校验、View/Edit 占位组件与未知区块降级。
+区块协议前端实现：`type@version` 注册表、schema 校验、六个内置区块、页面级取数与两端未知区块降级。
 
 ## 协议约束（来自 `docs/spec.md` 第 6 章）
 
-- 区块实例结构：`{ id, type, schema_version, config, slots }`。
-- 注册表键为 `type@version`；已发布版本只追加、不覆盖，`deprecated` 版本仍可读取与渲染。
-- `config` 由对应版本的 `config_schema` 约束；首版禁止自定义 HTML/JS，也不允许 `javascript:` 链接。
+- 区块实例结构：`{ id, type, schema_version, config, slots }`；页面保存时是有序区块数组。
+- 注册表键为 `type@version`；已发布版本只追加、不覆盖，`deprecated` 版本仍可读取、渲染与编辑。
+- 新建区块只使用每种类型最新的非 deprecated 版本；`latest(type)` 负责选择。
+- `config` 由对应版本的 `config_schema` 约束；首版禁止自定义 HTML/JS，也不允许 `javascript:`/`data:` 链接。
 - 单页区块 ≤ 200、单槽位 ≤ 50、嵌套深度 ≤ 5；渲染器遇到超深数据会停止递归并降级。
 - 前端校验只用于体验，保存时服务端会重新校验。
 
-## 公开 API
+## 内置区块（v1）
+
+| type | version | config 摘要 | dataRequirement |
+| --- | --- | --- | --- |
+| `hero_banner` | `1.1` | 标题、副标题、背景图、对齐、CTA | null |
+| `hero_banner` | `1.0` | M0 遗留 schema（deprecated，保留可读） | null |
+| `rich_text` | `1.0` | 结构化段落/小标题/列表项，不保存任意 HTML | null |
+| `image` | `1.0` | src、alt、caption、href | null |
+| `list` | `1.0` | 标题、布局、空状态 | `collection: articles`, limit 6 |
+| `navigation` | `1.0` | 品牌、无障碍名称、链接数组 | null |
+| `footer` | `1.0` | 版权文案、链接数组 | null |
+
+每个区块目录包含 `schema.json`（config JSON Schema）、`View.vue`、`Edit.vue`、`index.ts`（定义），
+测试位于 `src/__tests__/blocks/`。`Edit.vue` 用 `SchemaForm` 根据 schema 生成简单字段，
+数组/对象等复杂字段由区块自定义编辑器处理。
+
+## 渲染与降级
 
 ```ts
 import {
-  BlockRegistry,
-  BUILTIN_BLOCK_SCHEMAS,
   BlockRenderer,
-  BlockView,
-  BlockEdit,
-  UnknownBlock,
-  createHttpSchemaSource,
-  loadSchemas,
-  validateBlockConfig,
+  defaultBlockDefinitions,
+  resolvePageBlockData,
+  createMockBlockDataResolver,
 } from '@cms/blocks'
 ```
 
-- `BlockRegistry`：`register` / `registerAll` / `get(type, version)` / `has` / `list(filter)` / `latest(type)`。
-- `createStaticSchemaSource` / `createHttpSchemaSource` + `loadSchemas`：加载 `{ items: BlockSchema[] }` 并注册；HTTP 源留给 M2 对接 `GET /api/v1/blocks/schemas`（API-044）。
-- `validateBlockConfig(schema, config)`：JSON Schema 常用关键字子集校验 + 脚本内容拦截。
-- `BlockRenderer`：按注册表渲染；未知类型、缺字段、超深嵌套时渲染 `UnknownBlock`，不崩溃、不白屏。
-- `BlockView` / `BlockEdit`：M0 占位；M2 按注册表映射正式渲染与编辑组件。
+- `BlockRenderer` 按 `type@version` 找定义并渲染 `View`，向 View 传 `{ block, config, data }`。
+- 未知类型/版本、缺少标识、嵌套超深：管理端（`mode="admin"`）渲染可见占位；
+  公开站点（`mode="site"`）输出带 `data-cms-degraded-block` 的隐藏标记，页面其余区块继续渲染。
+- 动态区块只声明 `dataRequirement`。`resolvePageBlockData(blocks, registry, resolver)` 收集整页请求并
+  一次批量解析，结果按区块 id 注入；M2 提供 `createMockBlockDataResolver`，M4 替换为公开 API 实现。
 
-## 测试
+## 注册表
 
-在 `web/` 根目录执行 `pnpm test`。覆盖注册表注册/查询/列表、重复版本拒绝、schema 加载、配置校验与未知区块降级。
+- `BlockDefinitionRegistry`：`register` / `registerAll` / `get` / `has` / `list` / `latest`。
+- `BlockRegistry`：只管理 schema，保留给 schema 查询与服务端 schema 合并。
+- `defaultBlockDefinitions` 是随包发布的内置定义；`defaultBlockRegistry` 是同一批 schema 的注册表。
+
+## 质量命令（在 `web/` 下执行）
+
+```bash
+pnpm test                 # 全部单测
+pnpm test:coverage        # blocks + ui 覆盖率，阈值 line/branch/function/statement ≥90
+pnpm coverage:changed     # 相对 origin/main 的变更行覆盖率，阈值 90
+```
