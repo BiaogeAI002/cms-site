@@ -62,6 +62,10 @@ const defaultFetch: ApiFetch = async (url) => fetch(url, { headers: { accept: 'a
  *
  * 限流注意：后端 `public_rate_limit` 默认 120 次/分钟，逐路由 SSG 构建会超限（500 页级站点
  * 会直接 429）。整站构建应使用 content.json 发布快照；API 模式仅用于小站点/动态按需页面。
+ *
+ * 路由限制：API 模式的 listContentPaths 来自 `/public/v1/sitemap`，而 sitemap 已排除 noindex
+ * 内容，因此 noindex 页面/文章不会被 SSG 构建。若未来需要构建 noindex 页面，需要额外的路由
+ * 来源（后端端点或 content.json），列入 M5 跟进。
  */
 export async function createPublicApiSiteRepository(
   options: PublicApiRepositoryOptions,
@@ -195,6 +199,8 @@ export async function createPublicApiSiteRepository(
       throw new Error(`公开 API 文章分页超过 ${maxPages} 页，拒绝继续构建`)
     },
     async listContentPaths() {
+      // 实验性 API 模式的路由来源是公开端 sitemap；sitemap 已排除 noindex 内容，
+      // 因此 noindex 页面/文章不会进入 SSG listRoutes。完整构建应使用 content.json 快照。
       return loadSitemapPaths()
     },
     async listIndexableContentPaths() {

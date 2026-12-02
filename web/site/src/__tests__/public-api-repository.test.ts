@@ -315,6 +315,27 @@ describe('公开 API 仓储', () => {
     expect(rendered.head).toContain('rel="canonical" href="https://cms.example.com/"')
   })
 
+  it('API 模式路由来自 sitemap，已排除的 noindex 页面不会进入构建', async () => {
+    const hiddenPage = {
+      ...pagePayload,
+      title: '隐藏页面',
+      slug: 'hidden',
+      path: '/hidden',
+      seo: { noindex: true },
+    }
+    const { repository } = await createRepository({
+      ...defaultRoutes,
+      [`${BASE}/public/v1/pages/hidden`]: { body: hiddenPage },
+    })
+    const build = createSiteBuild(repository)
+
+    // 详情端点可以按 slug 取到页面，但路由清单来自 sitemap，因此该 noindex 页面不会被 SSG。
+    expect((await repository.findPageByPath('/hidden'))?.path).toBe('/hidden')
+    expect(await repository.listContentPaths()).toEqual(['/', '/about'])
+    expect(await repository.listIndexableContentPaths()).toEqual(['/', '/about'])
+    expect(await build.listRoutes()).not.toContain('/hidden')
+  })
+
   it('首页接口 404、非 404 失败或 path 不是 / 时构建显式失败', async () => {
     const missing = await createRepository({
       ...defaultRoutes,

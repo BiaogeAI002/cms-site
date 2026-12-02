@@ -252,6 +252,27 @@ describe('SSG sitemap 与 robots', () => {
 
     expect(providedSitemap).toContain('https://cms.example.com/contact')
     expect(providedSitemap).not.toContain('https://cms.example.com/about')
+
+    // 后端已排除 noindex 内容；provided sitemap 若仍带上 noindex 条目，构建期直接拒绝。
+    raw.sitemap = {
+      site_url: 'https://cms.example.com',
+      entries: [
+        ...indexablePaths.map((path) => ({
+          loc: `https://cms.example.com${path === '/' ? '/' : path}`,
+          lastmod: '2026-02-01T00:00:00Z',
+          changefreq: 'weekly',
+          priority: 0.5,
+        })),
+        {
+          loc: 'https://cms.example.com/about',
+          lastmod: '2026-02-01T00:00:00Z',
+          changefreq: 'monthly',
+          priority: 0.8,
+        },
+      ],
+    }
+    const withNoindexEntry = createSiteBuild(createSnapshotSiteRepository(parseSnapshotBundle(raw)))
+    await expect(withNoindexEntry.renderSitemap()).rejects.toThrow(/noindex 内容/)
   })
 
   it('XML 特殊字符被转义', async () => {

@@ -19,6 +19,8 @@ export interface SiteDataSourceOptions {
  * 构建策略：后端公开端限流为 120 次/分钟，逐路由请求 API 构建大型站点会触发 429；
  * 因此整站构建以 content.json 快照为准，公开 API 模式标记为实验性，
  * 仅适用于小站点或动态/按需页面，不用于 500 页级整站 SSG。
+ * API 模式的路由来自 sitemap，sitemap 已排除 noindex 内容，因此 noindex 页面/文章
+ * 不会进入 SSG 路由；完整构建（含 noindex 页面）应使用 content.json 快照。
  * 页面层只依赖 SiteRepository，切换来源不需要改动渲染与 SEO 逻辑。
  */
 export async function createSiteRepository(options: SiteDataSourceOptions = {}): Promise<SiteRepository> {

@@ -73,6 +73,7 @@ function validateProvidedSitemap(
   const expectedOrigin = new URL(baseUrl).origin
   const expectedPaths = new Set(contentPaths)
   const requiredPaths = new Set(indexablePaths)
+  const noindexPaths = new Set(contentPaths.filter((path) => !requiredPaths.has(path)))
   const seenPaths = new Set<string>()
 
   for (const entry of entries) {
@@ -91,6 +92,9 @@ function validateProvidedSitemap(
     const path = url.pathname === '/' ? '/' : url.pathname.replace(/\/+$/, '')
     if (!expectedPaths.has(path)) {
       throw new SitemapValidationError(`sitemap 条目 ${entry.loc} 不在本次构建的内容路由中`)
+    }
+    if (noindexPaths.has(path)) {
+      throw new SitemapValidationError(`sitemap 条目 ${entry.loc} 属于 noindex 内容，不应进入 sitemap`)
     }
     if (seenPaths.has(path)) {
       throw new SitemapValidationError(`sitemap 条目 ${entry.loc} 重复登记`)
