@@ -132,10 +132,10 @@ make check           # 与 CI 相同：lint + typecheck + 覆盖率 + 契约覆�
 ```bash
 python -m pip install --upgrade pip
 pip install --require-hashes -r requirements.lock
-pip install -e . --no-deps
+pip install --no-build-isolation -e . --no-deps
 ```
 
-`--require-hashes` 保证安装的每个包都与锁文件中的版本和哈希完全一致；`--no-deps` 让项目本体只做构建安装，不再由 pip 重新解析依赖。
+`--require-hashes` 保证安装的每个包都与锁文件中的版本和哈希完全一致；`--no-build-isolation` 关闭 PEP 517 隔离构建环境，项目直接使用锁文件里固定的 setuptools（84.2.1）构建，不再从 PyPI 临时下载 setuptools/wheel；`--no-deps` 让项目本体只做构建安装，不再由 pip 重新解析依赖。
 
 锁文件由 uv 生成：
 
@@ -143,7 +143,9 @@ pip install -e . --no-deps
 uv pip compile pyproject.toml --extra dev --python-version 3.11 --generate-hashes --output-file requirements.lock
 ```
 
-锁范围是 `[project].dependencies` 与 `[project.optional-dependencies].dev`（运行时依赖 + 开发/测试/审计工具），面向 Python 3.11。`[build-system]` 中的 setuptools/wheel 只用于 pip 创建隔离构建环境：setuptools 同时通过 dev extra 锁在文件内，wheel 不进入运行环境，因此不出现在锁文件中。
+锁范围是 `[project].dependencies` 与 `[project.optional-dependencies].dev`（运行时依赖 + 开发/测试/审计工具），面向 Python 3.11。`[build-system]` 声明 setuptools 与 wheel：setuptools 已通过 dev extra 锁在文件内并用于构建；wheel 包不进入运行环境、当前锁定的 setuptools 已内置 wheel 构建能力，因此不在锁文件中；若未来 setuptools 变更导致构建需要 wheel，须将其纳入锁文件。
+
+任何新增的 CI Python 安装步骤（包括 web job 中为 Python 集成测试新增的步骤）都必须使用上述 hashed lock 方式，不得使用 `pip install -e ".[dev]"` 这类重新解析依赖的写法。
 
 ### 供应链检查分工
 
