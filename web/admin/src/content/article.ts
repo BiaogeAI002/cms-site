@@ -157,10 +157,64 @@ export function serializeRichText(fragments: readonly RichTextFragment[]): strin
   return html.join('')
 }
 
+/** 结构化片段能无损表达的元素：段落、小标题、无序列表、引用与换行。 */
+const SUPPORTED_RICH_TEXT_TAGS = new Set(['p', 'h2', 'h3', 'h4', 'ul', 'li', 'blockquote', 'br'])
+
+/** 读取元素内可见文本，并把 br 保留为换行，避免编辑器自己的序列化结果往返丢失换行。 */
+function readElementText(element: Element): string {
+  let text = ''
+  for (const node of [...element.childNodes]) {
+    if (node.nodeType === 3) {
+      text += node.textContent ?? ''
+      continue
+    }
+    if (node.nodeType !== 1) continue
+    const child = node as Element
+    if (child.tagName.toLowerCase() === 'br') text += '\n'
+    else text += readElementText(child)
+  }
+  return text
+}
+
+export interface RichTextCompatibility {
+  /** 编辑器无法保留、保存时会被移除或降级的标签（去重排序）。 */
+  readonly unsupportedTags: readonly string[]
+}
+
+/**
+ * 检测 body_html 中编辑器无法无损表达的元素。
+ * 图片、表格、有序列表、内联加粗/链接、代码块等都会在保存时丢失，
+ * 编辑器据此展示可见警告并要求用户明确确认，不能静默降级。
+ */
+export function detectUnsupportedRichText(html: string): RichTextCompatibility {
+  if (html.trim().length === 0 || typeof DOMParser === 'undefined') {
+    return { unsupportedTags: [] }
+  }
+
+  const documentObject = new DOMParser().parseFromString(html, 'text/html')
+  const tags = new Set<string>()
+
+  // 遇到无法表达的元素只记录最外层标签：table 内部不会再逐个报 tr/td，
+  // 提示列表保持可读；支持的容器继续向下检查内联格式。
+  function collectUnsupported(parent: Element): void {
+    for (const element of [...parent.children]) {
+      const tag = element.tagName.toLowerCase()
+      if (SUPPORTED_RICH_TEXT_TAGS.has(tag)) {
+        collectUnsupported(element)
+      } else {
+        tags.add(tag)
+      }
+    }
+  }
+
+  collectUnsupported(documentObject.body)
+  return { unsupportedTags: [...tags].sort() }
+}
+
 /**
  * 把服务端清洗后的 HTML 还原为可编辑片段。只识别编辑器产生的
- * 小标题/段落/列表项/引用；其他合法 HTML（表格、图片等）降级为纯文本段落，
- * 避免在 M2 的结构化编辑器里假装支持未实现的富文本能力。
+ * 小标题/段落/列表项/引用；图片、表格、内联格式等无法表达的内容会被降级，
+ * 编辑器必须先用 detectUnsupportedRichText 提示用户，不能静默保存。
  */
 export function parseRichTextHtml(html: string): RichTextFragment[] {
   if (html.trim().length === 0 || typeof DOMParser === 'undefined') return []
@@ -190,15 +244,15 @@ export function parseRichTextHtml(html: string): RichTextFragment[] {
     if (DROP_WITH_CONTENT.has(tag)) continue
 
     if (tag === 'h2' || tag === 'h3' || tag === 'h4') {
-      pushText('heading', element.textContent ?? '', Number(tag.slice(1)) as RichTextHeadingLevel)
+      pushText('heading', readElementText(element), Number(tag.slice(1)) as RichTextHeadingLevel)
     } else if (tag === 'ul' || tag === 'ol') {
       for (const item of element.querySelectorAll(':scope > li')) {
-        pushText('list_item', item.textContent ?? '')
+        pushText('list_item', readElementText(item))
       }
     } else if (tag === 'blockquote') {
-      pushText('quote', element.textContent ?? '')
+      pushText('quote', readElementText(element))
     } else {
-      pushText('paragraph', element.textContent ?? '')
+      pushText('paragraph', readElementText(element))
     }
   }
 

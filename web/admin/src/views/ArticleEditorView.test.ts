@@ -186,6 +186,7 @@ describe('ArticleEditorView 加载与状态', () => {
     expect(wrapper.find('[data-testid="article-revision"]').text()).toContain(String(draft.revision))
     expect(wrapper.findAll('[data-testid="fragment-item"]')).toHaveLength(5)
     expect(wrapper.find('[data-testid="selected-cover"]').text()).toContain(DEMO_MEDIA[0]!.filename)
+    expect(wrapper.find('[data-testid="unsupported-format-notice"]').exists()).toBe(false)
 
     const checked = wrapper
       .findAll('[data-testid="tag-option"]')
@@ -631,5 +632,75 @@ describe('ArticleEditorView 表单细节与错误分支', () => {
     await brokenWrapper.wrapper.find('[data-testid="submit-review"]').trigger('click')
     await flushPromises()
     expect(brokenWrapper.wrapper.find('[data-testid="save-error"]').text()).toContain('审核服务不可用')
+  })
+})
+
+const LEGACY_BODY_HTML =
+  '<p>段落 <strong>加粗</strong></p>' +
+  '<img src="https://cdn.example.com/x.png" alt="图">' +
+  '<table><tr><td>表</td></tr></table>'
+
+describe('ArticleEditorView 不支持格式保护', () => {
+  function legacyRepository(): ArticleRepository {
+    const base = createArticleRepository()
+    return {
+      ...base,
+      load: async () => ({ ...draft, body_html: LEGACY_BODY_HTML }),
+    }
+  }
+
+  it('加载含图片/表格/内联格式的文章时显示可见警告，未确认前拒绝保存', async () => {
+    const repository = legacyRepository()
+    const update = vi.spyOn(repository, 'update')
+    const { wrapper } = await mountEditor(`/articles/${draft.id}/edit`, { articleRepository: repository })
+
+    const notice = wrapper.find('[data-testid="unsupported-format-notice"]')
+    expect(notice.exists()).toBe(true)
+    expect(notice.text()).toContain('此内容包含暂不支持的格式，保存将丢失')
+    expect(notice.text()).toContain('strong')
+    expect(notice.text()).toContain('img')
+    expect(notice.text()).toContain('table')
+
+    await wrapper.find('[data-testid="save-article"]').trigger('click')
+    await flushPromises()
+
+    expect(update).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="format-loss-error"]').text()).toContain('保存已取消')
+  })
+
+  it('用户明确确认后才允许保存，并显示将发生的降级结果', async () => {
+    const repository = legacyRepository()
+    const update = vi.spyOn(repository, 'update')
+    const { wrapper } = await mountEditor(`/articles/${draft.id}/edit`, { articleRepository: repository })
+
+    await wrapper.find('[data-testid="acknowledge-format-loss"]').trigger('click')
+    expect(wrapper.find('[data-testid="format-loss-acknowledged"]').text()).toContain('已确认')
+
+    await wrapper.find('[data-testid="save-article"]').trigger('click')
+    await flushPromises()
+
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update).toHaveBeenLastCalledWith(
+      draft.id,
+      expect.objectContaining({
+        revision: draft.revision,
+        body_html: '<p>段落 加粗</p><p>表</p>',
+      }),
+    )
+    expect(wrapper.find('[data-testid="unsupported-format-notice"]').exists()).toBe(false)
+  })
+
+  it('取消时返回文章列表，不保存降级内容', async () => {
+    const repository = legacyRepository()
+    const update = vi.spyOn(repository, 'update')
+    const { wrapper, router } = await mountEditor(`/articles/${draft.id}/edit`, {
+      articleRepository: repository,
+    })
+
+    await wrapper.find('[data-testid="cancel-format-loss"]').trigger('click')
+    await flushPromises()
+
+    expect(update).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe('/articles')
   })
 })

@@ -6,6 +6,7 @@ import {
   canSubmitReview,
   createEmptyArticleForm,
   createEmptySeoForm,
+  detectUnsupportedRichText,
   formToCreateRequest,
   formToSeoMeta,
   formToUpdateRequest,
@@ -92,6 +93,28 @@ describe('富文本片段', () => {
     ])
     expect(parseRichTextHtml('裸文本')).toEqual([{ kind: 'paragraph', text: '裸文本' }])
     expect(parseRichTextHtml('   ')).toEqual([])
+    expect(parseRichTextHtml('<p>第一行<br>第二行</p>')).toEqual([
+      { kind: 'paragraph', text: '第一行\n第二行' },
+    ])
+    expect(
+      parseRichTextHtml(serializeRichText([{ kind: 'paragraph', text: '第一行\n第二行' }])),
+    ).toEqual([{ kind: 'paragraph', text: '第一行\n第二行' }])
+  })
+
+  it('检测编辑器无法无损保存的标签', () => {
+    expect(detectUnsupportedRichText('')).toEqual({ unsupportedTags: [] })
+    expect(
+      detectUnsupportedRichText(
+        '<h2>标题</h2><p>段落<br>换行</p><ul><li>列表</li></ul><blockquote>引用</blockquote>',
+      ),
+    ).toEqual({ unsupportedTags: [] })
+    expect(
+      detectUnsupportedRichText(
+        '<p>正文 <strong>加粗</strong> <a href="/x">链接</a></p>' +
+          '<img src="https://cdn.example.com/x.png" alt="图">' +
+          '<table><tr><td>表</td></tr></table><ol><li>一</li></ol><hr>',
+      ),
+    ).toEqual({ unsupportedTags: ['a', 'hr', 'img', 'ol', 'strong', 'table'] })
   })
 })
 

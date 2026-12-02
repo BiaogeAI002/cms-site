@@ -150,6 +150,10 @@ export function createMockArticleRepository(
     })
   }
 
+  /**
+   * M2 只能在文章集合内检查 slug；页面与文章共享站点命名空间由 M4 服务端校验，
+   * 编辑器提示里的“与页面共享命名空间”不能理解为 mock 已实现该检查。
+   */
   function assertSlugAvailable(slug: string, exceptId?: string): void {
     for (const article of articles.values()) {
       if (article.id !== exceptId && article.slug === slug) {
@@ -223,6 +227,7 @@ export function createMockArticleRepository(
       const seo = normalizeSeoMeta(input.seo)
       const title = input.title.trim()
       const slug = input.slug.trim()
+      // M2 原样保存摘要；空摘要由正文前 160 字生成属于 M4 服务端行为，mock 不模拟。
       const summary = input.summary ?? ''
 
       validateArticleWrite({

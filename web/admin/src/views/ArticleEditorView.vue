@@ -9,6 +9,7 @@ import {
   articleToForm,
   canSubmitReview,
   createEmptyArticleForm,
+  detectUnsupportedRichText,
   formToCreateRequest,
   formToUpdateRequest,
   isEditableStatus,
@@ -63,6 +64,9 @@ const conflict = ref<{ message: string; currentRevision?: number } | null>(null)
 const showErrors = ref(false)
 const pickerOpen = ref(false)
 const baseline = ref('')
+const unsupportedFormatTags = ref<readonly string[]>([])
+const formatLossAcknowledged = ref(false)
+const formatLossError = ref('')
 
 const isNew = computed(() => !props.articleId)
 const status = computed<ContentStatus>(() => article.value?.status ?? 'draft')
@@ -71,6 +75,7 @@ const canEdit = computed(() => isNew.value || (article.value ? isEditableStatus(
 const isDirty = computed(() => baseline.value.length > 0 && JSON.stringify(form.value) !== baseline.value)
 const errors = computed(() => validateArticleForm(form.value))
 const errorCount = computed(() => Object.keys(errors.value).length)
+const hasUnsupportedFormats = computed(() => unsupportedFormatTags.value.length > 0)
 const selectableChannels = computed(() =>
   channels.value.filter(
     (channel) => channel.status === 'enabled' || channel.id === form.value.channelId,
@@ -81,6 +86,25 @@ useUnsavedChangesGuard(() => isDirty.value)
 
 function setBaseline(): void {
   baseline.value = JSON.stringify(form.value)
+}
+
+/**
+ * 文章正文里如果有编辑器无法表达的 HTML（图片、表格、内联格式等），
+ * 保存会把它们降级或移除；必须在界面上提示并等待用户明确确认。
+ */
+function setUnsupportedFormats(html: string): void {
+  unsupportedFormatTags.value = detectUnsupportedRichText(html).unsupportedTags
+  formatLossAcknowledged.value = false
+  formatLossError.value = ''
+}
+
+function acknowledgeFormatLoss(): void {
+  formatLossAcknowledged.value = true
+  formatLossError.value = ''
+}
+
+function cancelUnsupportedEdit(): void {
+  void router.push({ name: 'articles' })
 }
 
 async function loadCatalogs(): Promise<void> {
@@ -120,6 +144,7 @@ async function loadArticle(): Promise<void> {
     article.value = null
     selectedCover.value = null
     storageIssues.value = []
+    setUnsupportedFormats('')
     setBaseline()
     loading.value = false
     return
@@ -135,6 +160,7 @@ async function loadArticle(): Promise<void> {
 
     article.value = loaded
     form.value = articleToForm(loaded)
+    setUnsupportedFormats(loaded.body_html)
     setBaseline()
     storageIssues.value = props.articleRepository.getIssues?.() ?? []
     await resolveCover(loaded.cover_media_id)
@@ -193,6 +219,13 @@ async function saveDraft(): Promise<void> {
   showErrors.value = true
   saveError.value = ''
   saveMessage.value = ''
+  formatLossError.value = ''
+
+  if (hasUnsupportedFormats.value && !formatLossAcknowledged.value) {
+    formatLossError.value =
+      '保存已取消：此内容包含暂不支持的格式，请先在上方确认这些格式将被移除，或取消编辑。'
+    return
+  }
   if (errorCount.value > 0) return
 
   saving.value = true
@@ -201,6 +234,7 @@ async function saveDraft(): Promise<void> {
       const created = await props.articleRepository.create(formToCreateRequest(form.value))
       article.value = created
       form.value = articleToForm(created)
+      setUnsupportedFormats(created.body_html)
       setBaseline()
       saveMessage.value = `已创建文章：修订 ${created.revision}（草稿）。`
       await router.replace({ name: 'article-editor', params: { articleId: created.id } })
@@ -213,6 +247,7 @@ async function saveDraft(): Promise<void> {
       )
       article.value = saved
       form.value = articleToForm(saved)
+      setUnsupportedFormats(saved.body_html)
       setBaseline()
       conflict.value = null
       saveMessage.value = `已保存：修订 ${saved.revision}（${CONTENT_STATUS_LABELS[saved.status]}）。`
@@ -329,6 +364,32 @@ async function submitForReview(): Promise<void> {
       </ul>
       <p v-if="saveMessage" class="notice notice--success" data-testid="save-message">{{ saveMessage }}</p>
       <p v-if="saveError" class="notice notice--danger" data-testid="save-error">{{ saveError }}</p>
+
+      <section
+        v-if="hasUnsupportedFormats"
+        class="notice notice--danger"
+        data-testid="unsupported-format-notice"
+      >
+        <p><strong>此内容包含暂不支持的格式，保存将丢失。</strong></p>
+        <p>
+          检测到：{{ unsupportedFormatTags.join('、') }}。M2 编辑器只保留小标题、段落、无序列表、
+          引用与换行；图片、表格、内联格式等会在保存时被移除或改为纯文本。
+        </p>
+        <div v-if="!formatLossAcknowledged" class="article-editor__conflict-actions">
+          <button type="button" data-testid="acknowledge-format-loss" @click="acknowledgeFormatLoss">
+            继续编辑（保存将丢失这些格式）
+          </button>
+          <button type="button" data-testid="cancel-format-loss" @click="cancelUnsupportedEdit">
+            取消并返回文章列表
+          </button>
+        </div>
+        <p v-else data-testid="format-loss-acknowledged">
+          已确认：继续保存会移除上述格式。
+        </p>
+      </section>
+      <p v-if="formatLossError" class="notice notice--danger" data-testid="format-loss-error">
+        {{ formatLossError }}
+      </p>
 
       <section v-if="conflict" class="notice notice--danger" data-testid="conflict-notice">
         <p>{{ conflict.message }}</p>
@@ -450,6 +511,9 @@ async function submitForReview(): Promise<void> {
                 已选择媒体 ID：{{ form.coverMediaId }}（媒体详情加载失败，可重新选择）。
               </p>
               <p v-else class="article-editor__hint">尚未选择封面。</p>
+              <p class="article-editor__hint">
+                本地 mock 上传的媒体仅在当前会话保留，刷新后封面可能无法解析。
+              </p>
               <div class="article-editor__cover-actions">
                 <button type="button" data-testid="choose-cover" @click="pickerOpen = true">
                   从媒体库选择
