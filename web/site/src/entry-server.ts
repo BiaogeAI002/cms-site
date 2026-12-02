@@ -1,10 +1,15 @@
-import { createSSRApp } from 'vue'
-import { renderToString } from 'vue/server-renderer'
-import App from './App.vue'
-import { loadDemoPage } from './demo-page'
+import { createSiteRepository, type SiteDataSourceOptions } from './data/provider'
+import { createSiteBuild, type SiteBuild } from './ssg/build-site'
 
-/** 构建期预渲染入口：由 scripts/prerender.mjs 在 client build 之后调用。 */
-export async function render(): Promise<string> {
-  const { blocks, data } = await loadDemoPage()
-  return renderToString(createSSRApp(App, { blocks, data }))
+/**
+ * SSR/SSG 入口：prerender 脚本导入构建后的本模块，按发布快照输出全部页面。
+ * 开发服务器的 page-data 中间件也复用同一入口，保证数据与正式构建一致。
+ */
+export async function createSiteBuildFromSnapshot(options: SiteDataSourceOptions = {}): Promise<SiteBuild> {
+  const repository = await createSiteRepository(options)
+  return createSiteBuild(repository)
+}
+
+export async function createSiteBuildForProject(): Promise<SiteBuild> {
+  return createSiteBuildFromSnapshot()
 }

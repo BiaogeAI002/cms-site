@@ -2,22 +2,21 @@
 import {
   BlockRenderer,
   defaultBlockDefinitions,
-  type BlockDataMap,
   type BlockDegradationReporter,
-  type BlockInstance,
   type BlockMediaResolver,
 } from '@cms/blocks'
+import type { PageRenderData } from './pages/page-model'
+import ArticlePage from './pages/ArticlePage.vue'
+import ChannelPage from './pages/ChannelPage.vue'
+import NotFoundPage from './pages/NotFoundPage.vue'
 
 withDefaults(
   defineProps<{
-    blocks?: readonly BlockInstance[]
-    data?: BlockDataMap
+    page: PageRenderData
     mediaResolver?: BlockMediaResolver
     degradationReporter?: BlockDegradationReporter
   }>(),
   {
-    blocks: () => [],
-    data: () => ({}),
     mediaResolver: undefined,
     degradationReporter: undefined,
   },
@@ -25,20 +24,30 @@ withDefaults(
 </script>
 
 <template>
-  <div class="site-shell">
-    <BlockRenderer
-      v-for="block in blocks"
-      :key="block.id"
-      :block="block"
-      :definitions="defaultBlockDefinitions"
-      :data="data"
-      :media-resolver="mediaResolver"
-      :degradation-reporter="degradationReporter"
-      mode="site"
+  <div class="site-shell" :data-page="page.kind">
+    <!-- 首页与单页由发布快照的区块树装配；未知区块交给 BlockRenderer 降级占位。 -->
+    <template v-if="page.kind === 'home' || page.kind === 'page'">
+      <BlockRenderer
+        v-for="block in page.blocks"
+        :key="block.id"
+        :block="block"
+        :definitions="defaultBlockDefinitions"
+        :data="page.data"
+        :media-resolver="mediaResolver"
+        :degradation-reporter="degradationReporter"
+        mode="site"
+      />
+      <p v-if="page.blocks.length === 0" class="site-empty">
+        页面还没有区块；等待发布快照提供页面数据。
+      </p>
+    </template>
+    <ChannelPage
+      v-else-if="page.kind === 'channel' && page.channel"
+      :channel="page.channel"
+      :articles="page.articles ?? []"
     />
-    <p v-if="blocks.length === 0" class="site-empty">
-      页面还没有区块；等待发布快照提供页面数据。
-    </p>
+    <ArticlePage v-else-if="page.kind === 'article' && page.article" :article="page.article" />
+    <NotFoundPage v-else />
   </div>
 </template>
 

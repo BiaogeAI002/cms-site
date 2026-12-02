@@ -1,0 +1,588 @@
+{
+  "release_id": "demo-release-2026-01",
+  "site": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "澄明科技",
+    "domain": "cms.example.com",
+    "locale": "zh-CN",
+    "navigation": {
+      "revision": 3,
+      "items": [
+        {
+          "id": "nav-home",
+          "label": "首页",
+          "url": "/"
+        },
+        {
+          "id": "nav-about",
+          "label": "关于",
+          "url": "/about"
+        },
+        {
+          "id": "nav-articles",
+          "label": "动态",
+          "url": "/articles"
+        },
+        {
+          "id": "nav-contact",
+          "label": "联系",
+          "url": "/contact"
+        }
+      ]
+    },
+    "seo_defaults": {
+      "title_suffix": " | 澄明科技",
+      "default_description": "澄明科技用受 schema 约束的区块协议搭建企业官网，让内容运营与发布保持一致。",
+      "default_og_image_url": "https://cms.example.com/media/hero.svg"
+    },
+    "organization": {
+      "name": "澄明科技",
+      "url": "https://cms.example.com",
+      "logo_url": "https://cms.example.com/media/hero.svg",
+      "same_as": [
+        "https://github.com/BiaogeAI002"
+      ]
+    },
+    "updated_at": "2026-01-20T08:00:00Z"
+  },
+  "channels": [
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "name": "动态",
+      "slug": "articles",
+      "path": "/articles",
+      "description": "产品进展与实践分享。",
+      "children": []
+    }
+  ],
+  "items": [
+    {
+      "resource_type": "page",
+      "resource_id": "00000000-0000-4000-8000-000000000201",
+      "revision_id": "00000000-0000-4000-8000-000000000201-r3",
+      "revision_number": 3,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "澄明科技",
+      "slug": "home",
+      "path": "/",
+      "blocks": [
+        {
+          "id": "site-nav",
+          "type": "navigation",
+          "schema_version": "1.0",
+          "config": {
+            "brand": "澄明科技",
+            "aria_label": "主导航",
+            "items": [
+              {
+                "label": "首页",
+                "href": "/"
+              },
+              {
+                "label": "关于",
+                "href": "/about"
+              },
+              {
+                "label": "动态",
+                "href": "/articles"
+              },
+              {
+                "label": "联系",
+                "href": "/contact"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "site-hero",
+          "type": "hero_banner",
+          "schema_version": "1.1",
+          "config": {
+            "title": "把复杂的内容运营，交给清晰的区块",
+            "subtitle": "页面由受 schema 约束的区块装配，运营调整版式不再依赖发版。",
+            "image_url": "",
+            "image_alt": "",
+            "align": "left",
+            "cta_label": "了解方案",
+            "cta_href": "/about"
+          },
+          "slots": {}
+        },
+        {
+          "id": "site-rich-text",
+          "type": "rich_text",
+          "schema_version": "1.0",
+          "config": {
+            "blocks": [
+              {
+                "kind": "heading",
+                "text": "我们如何工作"
+              },
+              {
+                "kind": "paragraph",
+                "text": "先把内容结构沉淀为协议，再让编辑与发布围绕同一份数据运转。"
+              },
+              {
+                "kind": "list_item",
+                "text": "区块 schema 只追加版本，历史内容持续可读"
+              },
+              {
+                "kind": "list_item",
+                "text": "页面按有序区块装配，不引入任意 HTML/CSS"
+              },
+              {
+                "kind": "list_item",
+                "text": "渲染层统一取数，动态区块不自行发起请求"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "site-image",
+          "type": "image",
+          "schema_version": "1.0",
+          "config": {
+            "src": "/media/demo-image.svg",
+            "alt": "团队围绕页面装配图协作",
+            "caption": "示意图：区块、数据与发布快照的关系。",
+            "href": ""
+          },
+          "slots": {}
+        },
+        {
+          "id": "site-list",
+          "type": "list",
+          "schema_version": "1.0",
+          "config": {
+            "title": "最新动态",
+            "layout": "grid",
+            "empty_text": "内容正在准备中。"
+          },
+          "slots": {}
+        },
+        {
+          "id": "site-footer",
+          "type": "footer",
+          "schema_version": "1.0",
+          "config": {
+            "copyright": "© 2026 澄明科技",
+            "links": [
+              {
+                "label": "隐私政策",
+                "href": "/privacy"
+              },
+              {
+                "label": "联系我们",
+                "href": "/contact"
+              }
+            ]
+          },
+          "slots": {}
+        }
+      ],
+      "seo": {
+        "noindex": false,
+        "title": "澄明科技 · 区块化企业官网",
+        "description": "把复杂的内容运营，交给清晰的区块。"
+      },
+      "published_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-20T08:00:00Z"
+    },
+    {
+      "resource_type": "page",
+      "resource_id": "00000000-0000-4000-8000-000000000202",
+      "revision_id": "00000000-0000-4000-8000-000000000202-r3",
+      "revision_number": 3,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "关于澄明科技",
+      "slug": "about",
+      "path": "/about",
+      "blocks": [
+        {
+          "id": "about-nav",
+          "type": "navigation",
+          "schema_version": "1.0",
+          "config": {
+            "brand": "澄明科技",
+            "aria_label": "主导航",
+            "items": [
+              {
+                "label": "首页",
+                "href": "/"
+              },
+              {
+                "label": "关于",
+                "href": "/about"
+              },
+              {
+                "label": "动态",
+                "href": "/articles"
+              },
+              {
+                "label": "联系",
+                "href": "/contact"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "about-hero",
+          "type": "hero_banner",
+          "schema_version": "1.1",
+          "config": {
+            "title": "关于澄明科技",
+            "subtitle": "我们帮助内容团队把页面装配、审核与发布收敛到同一套协议。",
+            "image_url": "",
+            "image_alt": "",
+            "align": "left",
+            "cta_label": "查看动态",
+            "cta_href": "/articles"
+          },
+          "slots": {}
+        },
+        {
+          "id": "about-rich-text",
+          "type": "rich_text",
+          "schema_version": "1.0",
+          "config": {
+            "blocks": [
+              {
+                "kind": "heading",
+                "text": "我们的方向"
+              },
+              {
+                "kind": "paragraph",
+                "text": "用受约束的区块协议替代一次性页面开发，让内容运营拥有可回滚的发布流程。"
+              },
+              {
+                "kind": "list_item",
+                "text": "协议先行：区块 schema 只追加版本"
+              },
+              {
+                "kind": "list_item",
+                "text": "发布可追溯：批次、快照与指针切换"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "about-footer",
+          "type": "footer",
+          "schema_version": "1.0",
+          "config": {
+            "copyright": "© 2026 澄明科技",
+            "links": [
+              {
+                "label": "隐私政策",
+                "href": "/privacy"
+              },
+              {
+                "label": "联系我们",
+                "href": "/contact"
+              }
+            ]
+          },
+          "slots": {}
+        }
+      ],
+      "seo": {
+        "noindex": false
+      },
+      "published_at": "2026-01-02T00:00:00Z",
+      "updated_at": "2026-01-18T00:00:00Z"
+    },
+    {
+      "resource_type": "page",
+      "resource_id": "00000000-0000-4000-8000-000000000203",
+      "revision_id": "00000000-0000-4000-8000-000000000203-r3",
+      "revision_number": 3,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "联系我们",
+      "slug": "contact",
+      "path": "/contact",
+      "blocks": [
+        {
+          "id": "contact-nav",
+          "type": "navigation",
+          "schema_version": "1.0",
+          "config": {
+            "brand": "澄明科技",
+            "aria_label": "主导航",
+            "items": [
+              {
+                "label": "首页",
+                "href": "/"
+              },
+              {
+                "label": "关于",
+                "href": "/about"
+              },
+              {
+                "label": "动态",
+                "href": "/articles"
+              },
+              {
+                "label": "联系",
+                "href": "/contact"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "contact-rich-text",
+          "type": "rich_text",
+          "schema_version": "1.0",
+          "config": {
+            "blocks": [
+              {
+                "kind": "heading",
+                "text": "联系我们"
+              },
+              {
+                "kind": "paragraph",
+                "text": "商务合作与产品咨询：hello@cms.example.com。"
+              },
+              {
+                "kind": "paragraph",
+                "text": "我们会在两个工作日内回复。"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "contact-footer",
+          "type": "footer",
+          "schema_version": "1.0",
+          "config": {
+            "copyright": "© 2026 澄明科技",
+            "links": [
+              {
+                "label": "隐私政策",
+                "href": "/privacy"
+              },
+              {
+                "label": "联系我们",
+                "href": "/contact"
+              }
+            ]
+          },
+          "slots": {}
+        }
+      ],
+      "seo": {
+        "noindex": false
+      },
+      "published_at": "2026-01-03T00:00:00Z",
+      "updated_at": "2026-01-16T00:00:00Z"
+    },
+    {
+      "resource_type": "page",
+      "resource_id": "00000000-0000-4000-8000-000000000204",
+      "revision_id": "00000000-0000-4000-8000-000000000204-r3",
+      "revision_number": 3,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "隐私政策",
+      "slug": "privacy",
+      "path": "/privacy",
+      "blocks": [
+        {
+          "id": "privacy-nav",
+          "type": "navigation",
+          "schema_version": "1.0",
+          "config": {
+            "brand": "澄明科技",
+            "aria_label": "主导航",
+            "items": [
+              {
+                "label": "首页",
+                "href": "/"
+              },
+              {
+                "label": "关于",
+                "href": "/about"
+              },
+              {
+                "label": "动态",
+                "href": "/articles"
+              },
+              {
+                "label": "联系",
+                "href": "/contact"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "privacy-rich-text",
+          "type": "rich_text",
+          "schema_version": "1.0",
+          "config": {
+            "blocks": [
+              {
+                "kind": "heading",
+                "text": "隐私政策"
+              },
+              {
+                "kind": "paragraph",
+                "text": "本站只收集提供企业官网服务所必需的访问数据。"
+              },
+              {
+                "kind": "paragraph",
+                "text": "如需删除个人信息，请通过联系页面与我们沟通。"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "privacy-footer",
+          "type": "footer",
+          "schema_version": "1.0",
+          "config": {
+            "copyright": "© 2026 澄明科技",
+            "links": [
+              {
+                "label": "隐私政策",
+                "href": "/privacy"
+              },
+              {
+                "label": "联系我们",
+                "href": "/contact"
+              }
+            ]
+          },
+          "slots": {}
+        }
+      ],
+      "seo": {
+        "noindex": false
+      },
+      "published_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-15T00:00:00Z"
+    },
+    {
+      "resource_type": "article",
+      "resource_id": "00000000-0000-4000-8000-000000000301",
+      "revision_id": "00000000-0000-4000-8000-000000000301-r2",
+      "revision_number": 2,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "区块化内容运营的五个实践",
+      "slug": "blocks-practice",
+      "path": "/articles/blocks-practice",
+      "summary": "从页面装配、版本管理到发布快照，梳理可复用的落地方式。",
+      "body_html": "<h2>先定义协议，再谈效率</h2><p>把内容结构沉淀为<strong>区块协议</strong>，编辑与发布围绕同一份数据运转。</p><ul><li>区块 schema 只追加版本</li><li>页面按有序区块装配</li></ul><blockquote>内容与展示解耦，发布才能回滚。</blockquote><p><a href=\"https://example.com/blocks\">参考链接</a></p>",
+      "cover_media_id": null,
+      "cover_url": null,
+      "seo": {
+        "noindex": false
+      },
+      "tags": [
+        {
+          "id": "00000000-0000-4000-8000-000000000401",
+          "name": "实践",
+          "slug": "practice"
+        }
+      ],
+      "author_name": "林澄",
+      "published_at": "2026-01-12T02:00:00Z",
+      "updated_at": "2026-01-14T03:00:00Z"
+    },
+    {
+      "resource_type": "article",
+      "resource_id": "00000000-0000-4000-8000-000000000302",
+      "revision_id": "00000000-0000-4000-8000-000000000302-r2",
+      "revision_number": 2,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "企业官网改版：从模板到组件",
+      "slug": "rebuild-with-blocks",
+      "path": "/articles/rebuild-with-blocks",
+      "summary": "用受约束的区块协议替代一次性页面开发。",
+      "body_html": "<h2>从模板到组件</h2><p>页面由可复用的区块装配，改版不再重写整站。</p><ul><li>导航</li><li>首屏</li><li>列表</li></ul>",
+      "cover_media_id": null,
+      "cover_url": null,
+      "seo": {
+        "noindex": false
+      },
+      "tags": [
+        {
+          "id": "00000000-0000-4000-8000-000000000401",
+          "name": "实践",
+          "slug": "practice"
+        }
+      ],
+      "author_name": "周予",
+      "published_at": "2026-01-08T02:00:00Z",
+      "updated_at": "2026-01-09T03:00:00Z"
+    },
+    {
+      "resource_type": "article",
+      "resource_id": "00000000-0000-4000-8000-000000000303",
+      "revision_id": "00000000-0000-4000-8000-000000000303-r2",
+      "revision_number": 2,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "内容发布的可回滚设计",
+      "slug": "rollback-design",
+      "path": "/articles/rollback-design",
+      "summary": "发布批次、快照与回滚指针如何配合。",
+      "body_html": "<h2>快照与指针</h2><p>每次发布写入不可变快照，回滚只是把指针切回历史批次。</p><blockquote>线上内容始终来自完整快照。</blockquote>",
+      "cover_media_id": null,
+      "cover_url": null,
+      "seo": {
+        "noindex": false
+      },
+      "tags": [
+        {
+          "id": "00000000-0000-4000-8000-000000000401",
+          "name": "实践",
+          "slug": "practice"
+        }
+      ],
+      "author_name": "林澄",
+      "published_at": "2026-01-04T02:00:00Z",
+      "updated_at": "2026-01-05T03:00:00Z"
+    },
+    {
+      "resource_type": "article",
+      "resource_id": "00000000-0000-4000-8000-000000000304",
+      "revision_id": "00000000-0000-4000-8000-000000000304-r2",
+      "revision_number": 2,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "为什么区块 schema 只追加版本",
+      "slug": "versioning-blocks",
+      "path": "/articles/versioning-blocks",
+      "summary": "已存内容不应因组件升级而失效。",
+      "body_html": "<h2>只追加，不覆盖</h2><p>历史页面仍按原版本渲染，新内容才使用新版本。</p>",
+      "cover_media_id": null,
+      "cover_url": null,
+      "seo": {
+        "noindex": false
+      },
+      "tags": [
+        {
+          "id": "00000000-0000-4000-8000-000000000401",
+          "name": "实践",
+          "slug": "practice"
+        }
+      ],
+      "author_name": "周予",
+      "published_at": "2025-12-20T02:00:00Z",
+      "updated_at": "2025-12-22T03:00:00Z"
+    }
+  ],
+  "redirects": {
+    "items": [
+      {
+        "from_path": "/old-about",
+        "to_path": "/about",
+        "status_code": 301
+      }
+    ]
+  }
+}

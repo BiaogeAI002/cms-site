@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && vite build --ssr src/entry-server.ts --outDir dist/server && node scripts/prerender.mjs",
-    "preview": "vite preview"
+    "build": "CMS_SITE_ALLOW_DEMO_SNAPSHOT=true vite build && CMS_SITE_ALLOW_DEMO_SNAPSHOT=true vite build --ssr src/entry-server.ts --outDir dist/server && node scripts/prerender.mjs",
+    "preview": "vite preview",
+    "build:release": "vite build && vite build --ssr src/entry-server.ts --outDir dist/server && node scripts/prerender.mjs"
   },
   "dependencies": {
+    "@cms/api-client": "workspace:*",
     "@cms/blocks": "workspace:*",
     "@cms/ui": "workspace:*",
     "vue": "^3.5.46"

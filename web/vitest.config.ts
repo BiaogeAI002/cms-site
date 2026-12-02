@@ -21,11 +21,16 @@ export default defineConfig({
         'packages/blocks/src/**/*.{ts,vue}',
         'packages/ui/src/**/*.{ts,vue}',
         'admin/src/**/*.{ts,vue}',
-        'site/src/App.vue',
-        'site/src/demo-page.ts',
+        'site/src/**/*.{ts,vue}',
       ],
-      // 测试文件与入口 bootstrap 不计入业务覆盖率；main.ts 只负责挂载应用。
-      exclude: ['**/__tests__/**', '**/*.d.ts', '**/*.test.ts', 'admin/src/main.ts'],
+      // 测试文件与入口 bootstrap 不计入业务覆盖率；client 入口只负责挂载/hydration。
+      exclude: [
+        '**/__tests__/**',
+        '**/*.d.ts',
+        '**/*.test.ts',
+        'admin/src/main.ts',
+        'site/src/entry-client.ts',
+      ],
       reporter: ['text', 'json', 'json-summary', 'lcov', 'html'],
       reportsDirectory: './coverage',
       thresholds: {
