@@ -41,11 +41,17 @@ jobs:
       - name: Mypy
         run: mypy backend/app backend/tests scripts
 
-      - name: Pytest
-        run: pytest --cov=app --cov-report=term-missing
+      - name: Pytest with coverage and JUnit
+        run: |
+          mkdir -p reports
+          pytest --cov=app --cov-report=term-missing \
+            --cov-report=json:coverage.json --junitxml=reports/junit.xml
+
+      - name: Coverage thresholds (line/branch >= 80%)
+        run: python scripts/check_coverage.py
 
   contract:
-    name: contract / traceability
+    name: contract coverage / traceability
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -63,8 +69,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Contract lock and coverage
+      - name: Pytest for JUnit evidence
+        run: |
+          mkdir -p reports
+          pytest --junitxml=reports/junit.xml
+
+      - name: Contract lint, lock and runtime coverage
         run: python scripts/check_contract.py
 
-      - name: Traceability chain
+      - name: Traceability chain with JUnit reconciliation
         run: python scripts/check_traceability.py

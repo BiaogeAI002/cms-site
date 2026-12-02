@@ -12,8 +12,10 @@ venv/
 .ruff_cache/
 .coverage
 .coverage.*
+coverage.json
 htmlcov/
 coverage.xml
+reports/
 
 # 环境与密钥（仅提交 .env.example）
 .env
@@ -33,8 +35,9 @@ web/.vite/
 .vscode/
 .DS_Store
 
-# 本地数据
+# 本地数据与工具缓存
 *.sqlite3
 *.db
 .media/
 .releases/
+.ruv-swarm/

@@ -61,21 +61,24 @@ make revision m="初始化内容表"   # 生成迁移（autogenerate，需要数
 - M0 只有基线版本 `0001_baseline`，不创建业务表。
 - 生成迁移后必须人工检查 `upgrade` 与 `downgrade`，并在 PR 中说明数据迁移影响。
 
-## 6. 测试与质量门禁
+## 6. 测试、覆盖率与质量门禁
 
 ```bash
-make lint          # ruff check + ruff format --check
-make typecheck     # mypy（strict）
-make test          # pytest
-make test-cov      # 覆盖率报告
-make check         # 与 CI 相同：lint + typecheck + test + 契约 + 追踪链
+make lint            # ruff check + ruff format --check
+make typecheck       # mypy（strict）
+make test            # pytest + reports/junit.xml
+make test-cov        # pytest + coverage.json + JUnit + 行/分支覆盖率硬门禁
+make check-coverage  # 单独校验 coverage.json
+make check           # 与 CI 相同：lint + typecheck + 覆盖率 + 契约覆盖 + 追踪链
 ```
 
 - 测试从 `backend/tests` 收集；`pyproject.toml` 已配置 `pythonpath = ["backend"]`。
-- M0 的测试覆盖健康检查、request_id、统一错误格式与 500 不泄露细节。
-- M1 起核心模块覆盖率目标 ≥ 80%，新增功能必须附带测试。
+- M0 的测试覆盖健康检查、request_id、统一错误格式、数据库脚手架与生产配置约束。
+- **覆盖率硬门禁**：`pyproject.toml` 的 `fail_under = 80` 作为合并覆盖率兜底；`scripts/check_coverage.py` 还会分别校验行覆盖率与分支覆盖率各 ≥ 80%，任一不达标 CI 变红。
+- **JUnit 对账**：`make test` 与 `make test-cov` 都会生成 `reports/junit.xml`；`check_traceability.py` 用它确认 `covered` AC 绑定的 pytest nodeid 真实执行且通过。缺失 JUnit 报告或测试被跳过都会失败。
+- M0 当前 18 个测试，行/分支覆盖率均为 100%；新增功能必须附带测试并保持阈值以上。
 
-## 7. 契约变更流程
+## 7. 契约变更与覆盖检查
 
 1. 修改 `contracts/openapi.yaml`。新操作必须包含：
    - 唯一 `operationId` 与 `x-trace-id`（`API-xxx`）；
@@ -84,9 +87,9 @@ make check         # 与 CI 相同：lint + typecheck + test + 契约 + 追踪�
    - 管理端写操作声明 `X-CSRF-Token`，管理端操作声明 `sessionCookie`。
 2. `make openapi` 生成 `contracts/openapi.lock.json`。
 3. 更新 `docs/traceability.json` 的 API 记录（operationId/方法/路径/权限/组件/AC）。
-4. `make check` 通过后提交；锁文件必须与源契约一起提交，CI 会拒绝漂移。
+4. `make check` 通过后提交；锁文件必须与源契约一起提交，CI 会拒绝锁文件漂移。
 
-运行时覆盖检查会导入 FastAPI 应用并比对 `app.openapi()`：实现中新增的路径/方法如果没有先写入契约，CI 会失败。
+`scripts/check_contract.py` 是**契约覆盖检查**：源契约规范校验、锁文件逐字节一致、操作元数据完整，以及导入 FastAPI 应用比对 `app.openapi()` 后要求运行时 **path/method** 已被契约覆盖。它不是字段级或前端类型的零漂移检查。M2 前端出现后，再增加“由 `openapi.lock.json` 生成 TypeScript 类型 → `git diff --exit-code`”的零漂移门禁，并补齐已实现端点的字段级契约测试（见 `docs/spec.md` 11.7）。
 
 ## 8. 追踪链维护
 
@@ -94,17 +97,24 @@ make check         # 与 CI 相同：lint + typecheck + test + 契约 + 追踪�
 - `docs/traceability.json` 中的引用必须双向一致：功能列出的工作流必须反向指向该功能，组件与 API 同理。
 - 每条 API 的 operationId、方法、路径、权限必须与契约完全一致。
 - 所有受保护端点必须被 `WF-002`（RBAC 横切）覆盖。
-- 已覆盖（`test_status=covered`）的 AC 必须绑定真实存在的测试文件；未实现的 AC 标为 `planned`，并写明验证方式。
+- 每条工作流必须二选一：绑定至少一个 SM，或提供 `no_state_machine_reason: {code, note}`；空的 `state_machines` 数组不再被接受。理由码见 `docs/spec.md` 11.3.1。
+- 验收标准状态：
+  - `covered`：`tests` 必须是 pytest nodeid；`reports/junit.xml` 中必须存在同名 testcase，且实际执行结果为 passed（skip/failure/error 都不算）。
+  - `gate`：`tests` 必须是 `scripts/*.py` 门禁脚本，脚本需存在且出现在 `.github/workflows/ci.yml` 中。
+  - `planned`：尚未实现，允许 `tests` 为空，并写明验证方式。
+- 先运行 `make test` 生成 JUnit，再运行 `make check-traceability`；`make check` 会自动按顺序执行。
 - 新增或删除编号时同步更新 `docs/spec.md` 第 11 章。
 
-## 9. CI
+## 9. CI 与三级门禁
 
 `.github/workflows/ci.yml` 在 PR 与 main push 时运行两个并行任务：
 
-- `quality`：ruff lint、ruff format check、mypy、pytest（含覆盖率输出）。
-- `contract`：`check_contract.py`、`check_traceability.py`。
+- `quality`：ruff lint、ruff format check、mypy、pytest（生成 `coverage.json` 与 JUnit）、`check_coverage.py` 行/分支阈值检查。
+- `contract`：先跑 pytest 生成 JUnit 证据，再执行 `check_contract.py`（契约覆盖检查）与 `check_traceability.py`（JUnit 对账）。
 
 任何一步失败即红。合并前必须两个任务全绿，并保证分支与 `main` 同步、无冲突。
+
+门禁分层与落地阶段见 `docs/spec.md` 11.8：M0 固化 PR 级门禁；M1 首个业务 PR 前补真实 MySQL 迁移往返与 nightly；M2 加前端门禁与生成类型零漂移；M3 加视觉回归与核心 E2E。
 
 ## 10. Git 约定
 
@@ -119,8 +129,14 @@ make check         # 与 CI 相同：lint + typecheck + test + 契约 + 追踪�
 
 **迁移连接失败**：确认 MySQL 已启动、`.env` 中 `CMS_DATABASE_URL` 正确；容器启动需要数秒初始化。
 
-**契约检查提示锁文件过期**：执行 `make openapi` 后提交 `contracts/openapi.lock.json`。
+**契约覆盖检查提示锁文件过期**：执行 `make openapi` 后提交 `contracts/openapi.lock.json`。
 
 **运行时路径未在契约中定义**：先更新契约并生成锁文件，再新增路由；M0 只允许 `/healthz`。
+
+**追踪链提示缺少 JUnit 或找不到测试节点**：先运行 `make test` 生成 `reports/junit.xml`；`covered` AC 只能绑定实际执行并通过的 pytest nodeid，被 skip 的测试不算覆盖。
+
+**覆盖率门禁失败**：查看 `coverage.json` 或 `make test-cov` 输出中的缺失行/分支；阈值是行、分支各 ≥ 80%，`pyproject.toml` 的 `fail_under` 只是合并覆盖率兜底。
+
+**检查提示工作流缺少 no_state_machine_reason**：若流程确实没有状态机，按 `docs/spec.md` 11.3.1 选择理由码并填写 note；不要用空数组绕过。
 
 **mypy 报 `app.main` 缺少类型标记**：确认以可编辑模式安装（`make setup`），并保留 `backend/app/py.typed`。

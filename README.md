@@ -6,11 +6,11 @@
 
 M0（范围与契约冻结）已完成：
 
-- 仓库脚手架：FastAPI 应用、配置、数据库基础、`cms` 领域包边界、Alembic 迁移环境、pytest 基线测试。
+- 仓库脚手架：FastAPI 应用、配置、数据库基础、`cms` 领域包边界、Alembic 迁移环境、18 个 pytest 基线测试（行/分支覆盖率 100%）。
 - 正式规格：`docs/spec.md` 覆盖 MVP 范围、非目标、角色权限矩阵、内容模型、区块协议、状态机、SEO、安全与验收标准。
 - API 契约：`contracts/openapi.yaml`（58 个操作）+ 确定性锁文件 `contracts/openapi.lock.json`。
-- 追踪链：`docs/traceability.json`（F → WF → SM → CMP → API → AC → 测试）。
-- CI 门禁：ruff、mypy、pytest、契约锁/覆盖检查、追踪链检查。
+- 追踪链：`docs/traceability.json`（F → WF → SM → CMP → API → AC → 测试），`covered` 验收标准由 JUnit 实际执行记录对账，非状态型工作流必须给出理由码。
+- CI 门禁：ruff、mypy、pytest + JUnit、行/分支覆盖率各 ≥ 80% 硬门禁、契约覆盖检查、追踪链检查。
 
 M0 不包含业务端点实现；除 `/healthz` 外的接口按契约在 M1–M3 落地。
 
@@ -50,9 +50,11 @@ M0 不包含业务端点实现；除 `/healthz` 外的接口按契约在 M1–M3
 ├── scripts/
 │   ├── contract_lib.py             # 契约读取/规范化
 │   ├── generate_openapi_lock.py    # 生成锁文件
-│   ├── check_contract.py           # 契约 lint 与运行时覆盖检查
-│   └── check_traceability.py       # 追踪链完整性检查
+│   ├── check_contract.py           # 契约 lint、锁文件与运行时 path/method 覆盖检查
+│   ├── check_coverage.py           # 行/分支覆盖率硬门禁
+│   └── check_traceability.py       # 追踪链、状态机理由与 JUnit 对账
 ├── web/                            # 前端占位（M2 开始）
+├── reports/                        # pytest JUnit 等本地/CI 产物（不提交）
 ├── .github/workflows/ci.yml        # PR 门禁
 ├── Makefile
 ├── DEVELOPMENT.md                  # 本地开发与环境说明
@@ -66,7 +68,7 @@ M0 不包含业务端点实现；除 `/healthz` 外的接口按契约在 M1–M3
 ```bash
 make setup                 # 创建 .venv 并安装依赖
 cp .env.example .env       # 按本地环境修改数据库等配置
-make test                  # pytest
+make test                  # pytest，并生成 reports/junit.xml
 make dev                   # http://localhost:8000/healthz
 ```
 
@@ -84,22 +86,27 @@ make migrate
 | `make lint` | ruff 检查 + 格式检查 |
 | `make format` | ruff 自动修复与格式化 |
 | `make typecheck` | mypy（应用、测试、脚本） |
-| `make test` | pytest |
-| `make test-cov` | pytest + 覆盖率报告 |
+| `make test` | pytest，并生成 `reports/junit.xml` |
+| `make test-cov` | pytest + `coverage.json` + JUnit + 行/分支覆盖率硬门禁 |
+| `make check-coverage` | 校验 `coverage.json` 的行/分支覆盖率均 ≥ 80% |
 | `make openapi` | 从 `contracts/openapi.yaml` 生成 `openapi.lock.json` |
-| `make check-contract` | 契约规范校验、锁文件同步、运行时覆盖检查 |
-| `make check-traceability` | F/WF/SM/CMP/API/AC 追踪链校验 |
-| `make check` | lint + typecheck + test + 契约 + 追踪链（与 CI 一致） |
+| `make check-contract` | 契约 lint、锁文件同步、运行时 path/method 覆盖检查 |
+| `make check-traceability` | F/WF/SM/CMP/API/AC 追踪链、状态机理由与 JUnit 对账 |
+| `make check` | lint + typecheck + 覆盖率硬门禁 + 契约覆盖 + 追踪链（与 CI 一致） |
 | `make migrate` | Alembic 升级到最新版本 |
 | `make revision m="描述"` | 生成新的 Alembic 迁移 |
 | `make dev` | 启动本地开发服务器 |
 
-## 契约与追踪链
+## 契约覆盖检查与追踪链
 
 1. 修改 `contracts/openapi.yaml`；每个操作必须带唯一 `x-trace-id`、`x-required-permission`、tags、成功响应 schema 和统一 `default` 错误响应。
 2. 执行 `make openapi` 更新锁文件。
-3. 同步 `docs/traceability.json` 中的 API 记录与上下游引用。
-4. 执行 `make check`，CI 会重新生成锁文件并逐字节比较，任何漂移都会失败。
+3. 同步 `docs/traceability.json` 中的 API 记录与上下游引用；非状态型工作流填写 `no_state_machine_reason`。
+4. 执行 `make check`。CI 会重新生成锁文件并逐字节比较，同时检查运行时 path/method 是否已被契约覆盖。
+
+需要区分：M0 的 `check_contract.py` 是**契约覆盖检查**（规范校验、锁文件同步、运行时 path/method ⊆ 契约），**不是**前端生成类型的零漂移检查。M2 前端出现后，CI 再增加“由 `openapi.lock.json` 生成 TypeScript 类型并 `git diff --exit-code`”的零漂移门禁；字段级契约测试也随实现端点补齐。详见 `docs/spec.md` 11.7。
+
+`covered` 验收标准必须绑定 pytest nodeid，并由 `reports/junit.xml` 中的实际执行记录对账；CI 脚本类门禁使用 `gate` 状态，不能冒充测试覆盖。三级门禁、真实 MySQL 迁移往返、前端门禁、视觉回归与核心 E2E 的落地阶段见 `docs/spec.md` 11.8。
 
 追踪链编号规则与变更流程见 `docs/spec.md` 第 11 章；本地开发细节见 `DEVELOPMENT.md`。
 

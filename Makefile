@@ -4,7 +4,7 @@ PYTHON ?= python3.11
 VENV ?= .venv
 BIN := $(VENV)/bin
 
-.PHONY: help setup lint format typecheck test test-cov check-contract check-traceability check openapi migrate revision dev clean
+.PHONY: help setup lint format typecheck test test-cov check-coverage check-contract check-traceability check openapi migrate revision dev clean
 
 help: ## 显示可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -26,19 +26,25 @@ format: ## 自动修复与格式化
 typecheck: ## mypy 类型检查
 	$(BIN)/mypy backend/app backend/tests scripts
 
-test: ## 运行 pytest
-	$(BIN)/pytest
+test: ## 运行 pytest，并生成追踪链对账用的 JUnit 报告
+	mkdir -p reports
+	$(BIN)/pytest --junitxml=reports/junit.xml
 
-test-cov: ## 运行 pytest 并输出覆盖率
-	$(BIN)/pytest --cov=app --cov-report=term-missing
+test-cov: ## 运行 pytest，生成覆盖率与 JUnit，并执行行/分支覆盖率硬门禁
+	mkdir -p reports
+	$(BIN)/pytest --cov=app --cov-report=term-missing --cov-report=json:coverage.json --junitxml=reports/junit.xml
+	$(BIN)/python scripts/check_coverage.py
 
-check-contract: ## 校验契约、锁文件与运行时覆盖
+check-coverage: ## 校验 coverage.json 的行/分支覆盖率均不低于 80%
+	$(BIN)/python scripts/check_coverage.py
+
+check-contract: ## 契约 lint、锁文件同步与运行时 path/method 覆盖检查
 	$(BIN)/python scripts/check_contract.py
 
 check-traceability: ## 校验追踪链
 	$(BIN)/python scripts/check_traceability.py
 
-check: lint typecheck test check-contract check-traceability ## 与 CI 相同的完整门禁
+check: lint typecheck test-cov check-contract check-traceability ## 与 CI 相同的完整门禁（含覆盖率硬门槛）
 
 openapi: ## 生成 contracts/openapi.lock.json
 	$(BIN)/python scripts/generate_openapi_lock.py

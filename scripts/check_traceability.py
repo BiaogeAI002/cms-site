@@ -7,19 +7,26 @@
 - 每个 API 与 `contracts/openapi.yaml` 的 operationId、方法、路径、权限完全一致；
 - 契约中的每个操作都有追踪记录，追踪记录中的每个 API 都在契约中；
 - 受保护的端点均被 RBAC 工作流覆盖；
-- 已覆盖（covered）的验收标准必须绑定真实存在的测试文件。
+- 每条工作流要么绑定状态机，要么给出机器可校验的无状态机理由码；
+- `covered` 的验收标准必须绑定 pytest nodeid，并在 JUnit 报告中有实际通过记录；
+- `gate` 的验收标准必须绑定由 CI 工作流实际执行的仓库脚本。
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
 from typing import Any, cast
 
 from contract_lib import PERMISSIONS, ROOT, Operation, iter_operations, load_contract
 
 TRACEABILITY_PATH = ROOT / "docs" / "traceability.json"
+JUNIT_PATH = ROOT / "reports" / "junit.xml"
+CI_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "ci.yml"
 SECTIONS: dict[str, str] = {
     "features": "F",
     "workflows": "WF",
@@ -29,8 +36,20 @@ SECTIONS: dict[str, str] = {
     "acceptance_criteria": "AC",
 }
 TRANSITION_PERMISSIONS = PERMISSIONS | {"system"}
-TEST_STATUSES = {"covered", "planned"}
+TEST_STATUSES = {"covered", "gate", "planned"}
 PRIORITIES = {"P0", "P1", "P2"}
+NO_STATE_MACHINE_REASONS = frozenset(
+    {
+        "CROSS_CUTTING_GUARD",
+        "CONFIG_CRUD",
+        "TAXONOMY_CRUD",
+        "READ_MODEL",
+        "SCHEMA_READ",
+        "HEALTH_PROBE",
+    }
+)
+# covered 必须绑定 pytest 测试节点，不能拿脚本或文件路径冒充测试。
+NODEID_PATTERN = re.compile(r"^backend/tests/.+\.py::.+$")
 
 
 def _load_document(errors: list[str]) -> dict[str, Any]:
@@ -120,13 +139,117 @@ def _check_refs(
             errors.append(f"{owner}: {field} 引用了不存在的 {ref}")
 
 
-def _check_tests(ac_id: str, test_status: str, tests: list[str], errors: list[str]) -> None:
-    if test_status == "covered" and not tests:
+def _display_path(path: Path) -> str:
+    """优先展示仓库内相对路径，仓库外路径（如 --junit /tmp/x.xml）保留绝对路径。"""
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
+def _candidate_nodeids(testcase: ET.Element) -> set[str]:
+    """把 JUnit testcase 转换为可能的 pytest nodeid。
+
+    pytest 的 classname 形如 `backend.tests.test_errors`，转换为
+    `backend/tests/test_errors.py::test_name`；若 JUnit 提供 file 属性则一并使用。
+    类方法测试同时生成 `file::Class::method` 候选。
+    """
+    name = testcase.get("name", "")
+    classname = testcase.get("classname", "")
+    file_attr = testcase.get("file", "")
+    parts = [part for part in classname.split(".") if part]
+    candidates: set[str] = set()
+
+    if file_attr and name:
+        candidates.add(f"{file_attr}::{name}")
+        if parts and parts[-1][:1].isupper():
+            candidates.add(f"{file_attr}::{parts[-1]}::{name}")
+    if parts and name:
+        candidates.add("/".join(parts) + f".py::{name}")
+        if len(parts) >= 2 and parts[-1][:1].isupper():
+            candidates.add("/".join(parts[:-1]) + f".py::{parts[-1]}::{name}")
+    return {candidate for candidate in candidates if candidate}
+
+
+def _testcase_passed(testcase: ET.Element) -> bool:
+    """失败、错误或被跳过的 testcase 都不算真正执行通过。"""
+    return all(testcase.find(tag) is None for tag in ("failure", "error", "skipped"))
+
+
+def _load_junit(path: Path, errors: list[str]) -> dict[str, list[bool]]:
+    if not path.is_file():
+        errors.append(
+            f"缺少 JUnit 报告 {_display_path(path)}；先运行 make test 或 "
+            "pytest --junitxml=reports/junit.xml"
+        )
+        return {}
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError as exc:
+        errors.append(f"JUnit 报告解析失败 {_display_path(path)}: {exc}")
+        return {}
+
+    executed: dict[str, list[bool]] = {}
+    for testcase in root.iter("testcase"):
+        passed = _testcase_passed(testcase)
+        for nodeid in _candidate_nodeids(testcase):
+            executed.setdefault(nodeid, []).append(passed)
+    if not executed:
+        errors.append(f"JUnit 报告 {_display_path(path)} 中没有可对账的 testcase")
+    return executed
+
+
+def _check_covered_tests(
+    ac_id: str,
+    tests: list[str],
+    executed: dict[str, list[bool]],
+    junit_path: Path,
+    errors: list[str],
+) -> None:
+    if not tests:
         errors.append(f"{ac_id}: test_status=covered 时 tests 不能为空")
+        return
+    for test in tests:
+        if NODEID_PATTERN.fullmatch(test) is None:
+            errors.append(
+                f"{ac_id}: covered 测试必须是 pytest nodeid"
+                f"（backend/tests/...py::test_...），实际 {test!r}"
+            )
+            continue
+        results = executed.get(test)
+        if not results:
+            errors.append(
+                f"{ac_id}: JUnit 中找不到实际执行的测试节点 {test}"
+                f"（报告 {_display_path(junit_path)}）"
+            )
+            continue
+        if not all(results):
+            errors.append(f"{ac_id}: 测试节点 {test} 未通过或被执行跳过，不能标 covered")
+
+
+def _check_gate_tests(ac_id: str, tests: list[str], ci_text: str, errors: list[str]) -> None:
+    if not tests:
+        errors.append(f"{ac_id}: test_status=gate 时 tests 至少包含一个门禁脚本")
+        return
+    for test in tests:
+        if "::" in test:
+            errors.append(f"{ac_id}: gate 条目必须是脚本路径，不能是 pytest nodeid：{test}")
+            continue
+        if not test.startswith("scripts/") or not test.endswith(".py"):
+            errors.append(f"{ac_id}: gate 脚本必须位于 scripts/ 且以 .py 结尾：{test}")
+            continue
+        if not (ROOT / test).is_file():
+            errors.append(f"{ac_id}: 门禁脚本不存在 {test}")
+            continue
+        if test not in ci_text:
+            errors.append(f"{ac_id}: 门禁脚本 {test} 未在 .github/workflows/ci.yml 中执行")
+
+
+def _check_planned_tests(ac_id: str, tests: list[str], errors: list[str]) -> None:
     for test in tests:
         file_part = test.split("::", 1)[0]
         if not (ROOT / file_part).is_file():
-            errors.append(f"{ac_id}: 绑定的测试文件不存在 {file_part}")
+            errors.append(f"{ac_id}: 计划测试引用的文件不存在 {file_part}")
 
 
 def _check_feature(
@@ -166,6 +289,22 @@ def _check_workflow(
         errors.append(f"{owner}: 未在功能 {feature_id} 的 workflows 中登记")
 
     sm_refs = _string_list(workflow, "state_machines", owner, errors, allow_empty=True)
+    reason = workflow.get("no_state_machine_reason")
+    if sm_refs:
+        if reason is not None:
+            errors.append(f"{owner}: 已绑定状态机时不得再声明 no_state_machine_reason")
+    elif not isinstance(reason, dict):
+        errors.append(
+            f"{owner}: state_machines 为空时必须提供 no_state_machine_reason {{code, note}}"
+        )
+    else:
+        reason_entry = cast(dict[str, Any], reason)
+        reason_owner = f"{owner}.no_state_machine_reason"
+        reason_code = _text(reason_entry, "code", reason_owner, errors)
+        _text(reason_entry, "note", reason_owner, errors)
+        if reason_code and reason_code not in NO_STATE_MACHINE_REASONS:
+            errors.append(f"{reason_owner}: 未声明的理由码 {reason_code!r}")
+
     cmp_refs = _string_list(workflow, "components", owner, errors)
     api_refs = _string_list(workflow, "apis", owner, errors)
     ac_refs = _string_list(workflow, "acceptance", owner, errors)
@@ -292,6 +431,9 @@ def _check_acceptance(
     ac: dict[str, Any],
     owner: str,
     features: dict[str, dict[str, Any]],
+    executed: dict[str, list[bool]],
+    ci_text: str,
+    junit_path: Path,
     errors: list[str],
 ) -> None:
     _text(ac, "title", owner, errors)
@@ -304,17 +446,35 @@ def _check_acceptance(
     _text(ac, "verification", owner, errors)
     test_status = _text(ac, "test_status", owner, errors)
     if test_status and test_status not in TEST_STATUSES:
-        errors.append(f"{owner}: test_status 必须是 covered/planned，实际 {test_status!r}")
+        errors.append(f"{owner}: test_status 必须是 covered/gate/planned，实际 {test_status!r}")
     tests = _string_list(ac, "tests", owner, errors, allow_empty=True)
-    if test_status in TEST_STATUSES:
-        _check_tests(owner, test_status, tests, errors)
+    if test_status == "covered":
+        _check_covered_tests(owner, tests, executed, junit_path, errors)
+    elif test_status == "gate":
+        _check_gate_tests(owner, tests, ci_text, errors)
+    elif test_status == "planned":
+        _check_planned_tests(owner, tests, errors)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="校验追踪链与 JUnit 测试执行记录")
+    parser.add_argument(
+        "--junit",
+        type=Path,
+        default=JUNIT_PATH,
+        help="pytest JUnit XML 路径（默认 reports/junit.xml）",
+    )
+    args = parser.parse_args(argv)
+    junit_path = Path(args.junit)
+
     errors: list[str] = []
     document = _load_document(errors)
     spec, _ = load_contract()
     contract_ops = {op.trace_id: op for op in iter_operations(spec)}
+    executed = _load_junit(junit_path, errors)
+    ci_text = CI_WORKFLOW_PATH.read_text(encoding="utf-8") if CI_WORKFLOW_PATH.is_file() else ""
+    if not ci_text:
+        errors.append(f"缺少 CI 工作流 {CI_WORKFLOW_PATH.relative_to(ROOT)}，无法校验 gate 脚本")
 
     sections = {
         name: _index(_section(document, name, errors), prefix, name, errors)
@@ -345,7 +505,7 @@ def main() -> int:
     for owner, api in apis.items():
         _check_api(api, owner, contract_ops, components, acs, errors)
     for owner, ac in acs.items():
-        _check_acceptance(ac, owner, features, errors)
+        _check_acceptance(ac, owner, features, executed, ci_text, junit_path, errors)
 
     # 引用覆盖：所有条目都必须被上层引用，避免孤儿记录。
     referenced_workflows = {
@@ -398,7 +558,8 @@ def main() -> int:
     print(
         "追踪链检查通过："
         f"F={len(features)}，WF={len(workflows)}，SM={len(state_machines)}，"
-        f"CMP={len(components)}，API={len(apis)}，AC={len(acs)}。"
+        f"CMP={len(components)}，API={len(apis)}，AC={len(acs)}，"
+        f"JUnit 节点={len(executed)}。"
     )
     return 0
 

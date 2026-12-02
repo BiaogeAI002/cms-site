@@ -163,7 +163,7 @@
     },
     {
       "id": "F-013",
-      "title": "契约、追踪链与运行探针",
+      "title": "质量门禁与运行探针",
       "milestone": "M0",
       "workflows": [
         "WF-015"
@@ -172,7 +172,8 @@
         "AC-022",
         "AC-023",
         "AC-025",
-        "AC-026"
+        "AC-026",
+        "AC-027"
       ]
     }
   ],
@@ -259,7 +260,11 @@
         "AC-001",
         "AC-002",
         "AC-003"
-      ]
+      ],
+      "no_state_machine_reason": {
+        "code": "CROSS_CUTTING_GUARD",
+        "note": "权限校验横切所有管理请求，自身不维护资源状态；会话生命周期由 SM-004 覆盖。"
+      }
     },
     {
       "id": "WF-003",
@@ -280,7 +285,11 @@
       "acceptance": [
         "AC-002",
         "AC-018"
-      ]
+      ],
+      "no_state_machine_reason": {
+        "code": "CONFIG_CRUD",
+        "note": "站点配置与导航直接 CRUD，修改随发布批次生效，没有审核或发布状态。"
+      }
     },
     {
       "id": "WF-004",
@@ -304,7 +313,11 @@
         "AC-002",
         "AC-009",
         "AC-020"
-      ]
+      ],
+      "no_state_machine_reason": {
+        "code": "TAXONOMY_CRUD",
+        "note": "频道树是结构性分类，只有 enabled/disabled 字段，不参与内容审核状态机。"
+      }
     },
     {
       "id": "WF-005",
@@ -516,7 +529,11 @@
         "AC-016",
         "AC-018",
         "AC-021"
-      ]
+      ],
+      "no_state_machine_reason": {
+        "code": "READ_MODEL",
+        "note": "公开读取只消费线上发布快照，不产生状态迁移。"
+      }
     },
     {
       "id": "WF-014",
@@ -533,7 +550,11 @@
       ],
       "acceptance": [
         "AC-008"
-      ]
+      ],
+      "no_state_machine_reason": {
+        "code": "SCHEMA_READ",
+        "note": "区块 schema 读取与保存校验是同步校验流程，没有生命周期状态。"
+      }
     },
     {
       "id": "WF-015",
@@ -548,7 +569,11 @@
       ],
       "acceptance": [
         "AC-025"
-      ]
+      ],
+      "no_state_machine_reason": {
+        "code": "HEALTH_PROBE",
+        "note": "健康检查是无状态探针，不读写业务资源。"
+      }
     },
     {
       "id": "WF-016",
@@ -566,7 +591,11 @@
       "acceptance": [
         "AC-018",
         "AC-021"
-      ]
+      ],
+      "no_state_machine_reason": {
+        "code": "READ_MODEL",
+        "note": "SEO 字段在发布构建时从内容与站点配置派生，不维护独立状态。"
+      }
     },
     {
       "id": "WF-017",
@@ -584,7 +613,11 @@
       "acceptance": [
         "AC-019",
         "AC-020"
-      ]
+      ],
+      "no_state_machine_reason": {
+        "code": "READ_MODEL",
+        "note": "sitemap、robots 与 301 表从发布快照派生，没有独立状态机。"
+      }
     }
   ],
   "state_machines": [
@@ -2204,11 +2237,11 @@
     },
     {
       "id": "AC-023",
-      "title": "契约锁、运行时覆盖与追踪链完整",
+      "title": "契约锁、契约覆盖与追踪链门禁",
       "feature": "F-013",
       "priority": "P0",
-      "verification": "CI：openapi.lock.json 与源契约一致；每操作有唯一 x-trace-id/权限；运行时路径被契约覆盖；追踪链无断链。",
-      "test_status": "covered",
+      "verification": "CI：openapi.lock.json 与源契约一致；每操作有唯一 x-trace-id/权限；运行时 path/method 均被契约覆盖；追踪链无断链；脚本必须在 CI 工作流中执行。",
+      "test_status": "gate",
       "tests": [
         "scripts/check_contract.py",
         "scripts/check_traceability.py"
@@ -2243,6 +2276,17 @@
       "verification": "集成：列表统一返回 items+pagination；page<1 或 page_size>100 返回 422；total_pages 计算正确。",
       "test_status": "planned",
       "tests": []
+    },
+    {
+      "id": "AC-027",
+      "title": "CI 覆盖率硬门禁（行/分支各 ≥80%）",
+      "feature": "F-013",
+      "priority": "P0",
+      "verification": "CI：pytest 生成 coverage.json 与 JUnit；check_coverage.py 要求行覆盖与分支覆盖分别不低于 80%，pyproject.toml 同时设置 fail_under=80 兜底；任一不达标任务变红。",
+      "test_status": "gate",
+      "tests": [
+        "scripts/check_coverage.py"
+      ]
     }
   ]
 }

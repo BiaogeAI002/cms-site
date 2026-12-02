@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""契约门禁。
+"""契约覆盖检查（M0）。
 
 检查项：
 1. `contracts/openapi.yaml` 通过 OpenAPI 规范校验；
-2. 源契约与 `contracts/openapi.lock.json` 一致（无未同步修改）；
+2. 源契约与 `contracts/openapi.lock.json` 一致（锁文件无未同步修改）；
 3. 每个操作具备唯一 operationId、唯一 `x-trace-id`、已声明的权限与标签；
 4. 管理端写操作声明 CSRF 头，管理端操作声明会话认证，公开操作不要求认证；
 5. 成功响应有 schema，错误统一返回 `components/responses/Error`；
-6. FastAPI 运行时暴露的路径/方法必须已被契约覆盖（防止实现脱离契约）。
+6. FastAPI 运行时暴露的 path/method 必须已被契约覆盖（防止实现脱离契约）。
+
+这不是零漂移检查：M0 不比较字段级 schema、状态码或前端生成类型。前端出现后（M2）
+再增加由锁文件生成 TypeScript 类型并 `git diff --exit-code` 的零漂移门禁。
 """
 
 from __future__ import annotations
@@ -189,12 +192,12 @@ def main() -> int:
     errors.extend(_check_runtime_against_contract(spec))
 
     if errors:
-        print(f"契约检查失败，共 {len(errors)} 项：", file=sys.stderr)
+        print(f"契约覆盖检查失败，共 {len(errors)} 项：", file=sys.stderr)
         for index, message in enumerate(errors, start=1):
             print(f"  {index}. {message}", file=sys.stderr)
         return 1
 
-    print(f"契约检查通过：{len(operations)} 个操作，锁文件已同步（sha256={digest[:12]}…）。")
+    print(f"契约覆盖检查通过：{len(operations)} 个操作，锁文件已同步（sha256={digest[:12]}…）。")
     return 0
 
 

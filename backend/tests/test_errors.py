@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.errors import ApiError, ErrorCode
 from app.main import create_app
@@ -28,6 +29,14 @@ def _app_with_test_routes() -> FastAPI:
     @app.get("/_test/crash")
     def crash() -> None:
         raise RuntimeError("boom")
+
+    @app.get("/_test/teapot")
+    def teapot() -> None:
+        raise StarletteHTTPException(status_code=418, detail="short and stout")
+
+    @app.get("/_test/unavailable")
+    def unavailable() -> None:
+        raise StarletteHTTPException(status_code=503, detail="upstream down")
 
     return app
 
@@ -79,3 +88,24 @@ def test_unexpected_error_returns_internal_error_without_leak() -> None:
     assert error["code"] == "INTERNAL_ERROR"
     assert error["message"] == "服务器内部错误"
     assert "boom" not in response.text
+
+
+def test_unmapped_client_error_uses_detail_and_bad_request() -> None:
+    with TestClient(_app_with_test_routes()) as client:
+        response = client.get("/_test/teapot")
+
+    assert response.status_code == 418
+    error = response.json()["error"]
+    assert error["code"] == "BAD_REQUEST"
+    assert error["message"] == "short and stout"
+
+
+def test_unmapped_server_error_uses_internal_error_without_detail() -> None:
+    with TestClient(_app_with_test_routes()) as client:
+        response = client.get("/_test/unavailable")
+
+    assert response.status_code == 503
+    error = response.json()["error"]
+    assert error["code"] == "INTERNAL_ERROR"
+    assert error["message"] == "服务器内部错误"
+    assert "upstream down" not in response.text

@@ -74,4 +74,6 @@ source = ["app"]
 branch = true
 
 [tool.coverage.report]
+# 合并覆盖率兜底；行覆盖率与分支覆盖率各自的 80% 阈值由 scripts/check_coverage.py 强制。
+fail_under = 80
 exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:"]

@@ -36,7 +36,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | 发布 | 发布批次、静态快照、下线、回滚、租约 Worker 幂等 | F-010 / WF-010~012 / SM-002 |
 | SEO | meta/canonical/slug/OG、sitemap、robots、301、JSON-LD | F-011 / WF-016~017 |
 | 公开读取 | 供 SSG 构建读取站点、频道、页面、文章、sitemap 数据 | F-012 / WF-013 |
-| 契约基线与探针 | OpenAPI 锁文件、追踪链门禁、健康检查 | F-013 / WF-015 / AC-022~023、AC-025~026 |
+| 质量门禁与运行探针 | OpenAPI 锁文件、契约覆盖、追踪链、覆盖率硬门禁、健康检查 | F-013 / WF-015 / AC-022~023、AC-025~027 |
 
 ### 2.2 非目标（首版明确不做）
 
@@ -431,7 +431,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 
 - 权限校验在路由依赖与服务层双重执行；不得只依赖前端隐藏按钮。
 - 所有权校验（作者只能操作本人内容）在服务层完成，跨站点与跨用户访问统一 404/403 且不泄露细节。
-- 所有管理端端点声明 `x-required-permission`；追踪链与契约检查会核对权限集合。
+- 所有管理端端点声明 `x-required-permission`；追踪链与契约覆盖检查会核对权限集合。
 
 ### 9.3 富文本 XSS 白名单
 
@@ -588,7 +588,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | `API` | 契约操作 | API-021 审核通过页面 |
 | `AC` | 可验收标准 | AC-002 四角色权限矩阵 |
 
-链路：`F → WF → SM（状态型流程必填）→ CMP → API → AC → 测试`。机器可读版本为 `docs/traceability.json`，其中 API 的方法、路径、operationId、权限必须与契约逐项一致。
+链路：`F → WF → SM（状态型流程必填，非状态型流程须给出理由码）→ CMP → API → AC → 测试`。机器可读版本为 `docs/traceability.json`，其中 API 的方法、路径、operationId、权限必须与契约逐项一致。
 
 ### 11.2 功能清单
 
@@ -606,16 +606,16 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | F-010 | 发布、下线与回滚 | M3 | WF-010、WF-011、WF-012 | AC-014、AC-015、AC-016、AC-017 |
 | F-011 | SEO、sitemap 与重定向 | M3 | WF-016、WF-017 | AC-018、AC-019、AC-020、AC-021 |
 | F-012 | 公开内容读取（SSG） | M3 | WF-013 | AC-016、AC-018、AC-021 |
-| F-013 | 契约、追踪链与运行探针 | M0 | WF-015 | AC-022、AC-023、AC-025、AC-026 |
+| F-013 | 质量门禁与运行探针 | M0 | WF-015 | AC-022、AC-023、AC-025、AC-026、AC-027 |
 
 ### 11.3 工作流清单
 
-| WF | 流程 | 所属 F | 状态机 | 组件 | API |
+| WF | 流程 | 所属 F | 状态机 / 无状态机理由 | 组件 | API |
 | --- | --- | --- | --- | --- | --- |
 | WF-001 | 登录、登出与会话校验 | F-001 | SM-004 | CMP-001、CMP-002 | API-001~003 |
-| WF-002 | 管理操作权限校验（横切） | F-002 | — | CMP-002 | 全部受保护端点 |
-| WF-003 | 站点配置与导航维护 | F-003 | — | CMP-003、CMP-004、CMP-002 | API-004~007 |
-| WF-004 | 频道树维护 | F-004 | — | CMP-005、CMP-018、CMP-002 | API-008~013 |
+| WF-002 | 管理操作权限校验（横切） | F-002 | `CROSS_CUTTING_GUARD` | CMP-002 | 全部受保护端点 |
+| WF-003 | 站点配置与导航维护 | F-003 | `CONFIG_CRUD` | CMP-003、CMP-004、CMP-002 | API-004~007 |
+| WF-004 | 频道树维护 | F-004 | `TAXONOMY_CRUD` | CMP-005、CMP-018、CMP-002 | API-008~013 |
 | WF-005 | 页面区块编辑与保存 | F-005 | SM-001 | CMP-006、CMP-007、CMP-002 | API-014~019 |
 | WF-006 | 文章创作与标签管理 | F-006 | SM-001 | CMP-009、CMP-008、CMP-010、CMP-002 | API-025~029、API-035~038 |
 | WF-007 | 媒体上传与校验 | F-007 | SM-005 | CMP-011、CMP-012、CMP-002 | API-039~043 |
@@ -624,11 +624,25 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | WF-010 | 发布批次执行 | F-010 | SM-001、SM-002 | CMP-015、CMP-016、CMP-013 | API-046~048 |
 | WF-011 | 内容下线 | F-010 | SM-001、SM-002 | CMP-013、CMP-015、CMP-016 | API-023、API-033 |
 | WF-012 | 发布回滚 | F-010 | SM-002 | CMP-015、CMP-016 | API-049 |
-| WF-013 | 公开站点内容读取 | F-012 | — | CMP-019 | API-050~054 |
-| WF-014 | 区块 schema 读取与保存校验 | F-005 | — | CMP-007 | API-019、API-044、API-045 |
-| WF-015 | 系统健康检查 | F-013 | — | CMP-020 | API-058 |
-| WF-016 | SEO 元数据与结构化数据生成 | F-011 | — | CMP-017 | API-050、API-052、API-054 |
-| WF-017 | sitemap、robots 与 301 重定向 | F-011 | — | CMP-018 | API-055~057 |
+| WF-013 | 公开站点内容读取 | F-012 | `READ_MODEL` | CMP-019 | API-050~054 |
+| WF-014 | 区块 schema 读取与保存校验 | F-005 | `SCHEMA_READ` | CMP-007 | API-019、API-044、API-045 |
+| WF-015 | 系统健康检查 | F-013 | `HEALTH_PROBE` | CMP-020 | API-058 |
+| WF-016 | SEO 元数据与结构化数据生成 | F-011 | `READ_MODEL` | CMP-017 | API-050、API-052、API-054 |
+| WF-017 | sitemap、robots 与 301 重定向 | F-011 | `READ_MODEL` | CMP-018 | API-055~057 |
+
+#### 11.3.1 无状态机工作流的理由码
+
+状态型流程必须绑定 SM；非状态型流程必须在 `docs/traceability.json` 中给出 `no_state_machine_reason: {code, note}`，且不能同时声明状态机。检查脚本不再接受“空的 state_machines 数组”，理由码必须是下列固定集合之一，`note` 必须非空。
+
+| 理由码 | 含义 | 使用的工作流 |
+| --- | --- | --- |
+| `CROSS_CUTTING_GUARD` | 横切权限/安全校验，自身不维护资源状态 | WF-002 |
+| `CONFIG_CRUD` | 配置类资源直接 CRUD，无审核发布状态 | WF-003 |
+| `TAXONOMY_CRUD` | 分类/频道等结构性资源，只有启用停用字段 | WF-004 |
+| `READ_MODEL` | 只消费发布快照或派生数据，不产生状态迁移 | WF-013、WF-016、WF-017 |
+| `SCHEMA_READ` | 同步校验与 schema 读取，无生命周期 | WF-014 |
+| `HEALTH_PROBE` | 无状态运行探针 | WF-015 |
+
 
 ### 11.4 组件清单
 
@@ -680,11 +694,19 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | AC-019 | P1 | sitemap 仅含已发布内容，robots 正确 | 集成测试 | 计划 M3 |
 | AC-020 | P1 | slug/频道变更生成 301 且无链式跳转 | 集成测试 | 计划 M3 |
 | AC-021 | P1 | Organization/Article JSON-LD 结构合法 | JSON Schema 校验 | 计划 M3 |
-| AC-022 | P1 | 统一错误格式、request_id 追踪、500 不泄露细节 | pytest | 已覆盖（M0） |
-| AC-023 | P0 | 契约锁、运行时覆盖与追踪链完整 | CI 脚本 | 已覆盖（M0） |
+| AC-022 | P1 | 统一错误格式、request_id 追踪、500 不泄露细节 | pytest | 已覆盖（JUnit 对账） |
+| AC-023 | P0 | 契约锁、契约覆盖与追踪链完整 | CI 脚本 | CI 门禁（脚本） |
 | AC-024 | P1 | 已发布内容与引用媒体删除保护 | 集成测试 | 计划 M2 |
-| AC-025 | P1 | 健康探针可用且不依赖数据库 | pytest | 已覆盖（M0） |
+| AC-025 | P1 | 健康探针可用且不依赖数据库 | pytest | 已覆盖（JUnit 对账） |
 | AC-026 | P1 | 分页边界与统一列表结构 | 集成测试 | 计划 M1 |
+| AC-027 | P0 | CI 覆盖率硬门禁：行/分支各 ≥ 80% | coverage.json + CI 脚本 | CI 门禁（脚本） |
+
+测试状态语义：
+
+- `covered`：`tests` 必须列出 pytest nodeid；检查脚本会在 JUnit 报告中找到同名 testcase，且只有实际执行为 passed（未被 skip/failure/error 命中）才通过。
+- `gate`：`tests` 列出仓库门禁脚本（`scripts/*.py`），脚本必须存在且出现在 `.github/workflows/ci.yml` 的执行步骤中；它证明流程被执行，不冒充单元测试覆盖。
+- `planned`：尚未实现，允许 `tests` 为空；落地后必须转为 `covered` 或 `gate`。
+
 
 ### 11.6 变更流程
 
@@ -694,8 +716,35 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 2. 修改 `contracts/openapi.yaml`：新增操作必须带唯一 `x-trace-id`、`x-required-permission`、标签、成功响应 schema 与统一错误响应。
 3. 执行 `make openapi` 重新生成 `contracts/openapi.lock.json`。
 4. 更新 `docs/traceability.json`：新增 API 记录与上下游引用；状态迁移补充到 SM。
-5. 若实现已存在，运行 `make check`，确认契约、追踪链、lint、类型与测试通过。
-6. 修改契约或规格时同步更新受影响的测试用例；已覆盖的 AC 必须指向真实测试文件。
+5. 运行 `make check`，确认 lint、类型、pytest、行/分支覆盖率（各 ≥ 80%）、契约覆盖与追踪链全部通过；`make test` 会生成 `reports/junit.xml` 供追踪链对账。
+6. 修改契约或规格时同步更新受影响的测试；`covered` 的 AC 必须绑定 JUnit 中实际执行通过的 pytest nodeid，`gate` 的 AC 必须指向 CI 中真实执行的脚本。
+
+### 11.7 契约覆盖检查的范围（M0）
+
+当前 `scripts/check_contract.py` 是**契约覆盖检查**，包含：
+
+1. 源契约通过 OpenAPI 规范校验；
+2. `openapi.lock.json` 与源契约逐字节一致；
+3. 每个操作具备唯一 `operationId`、`x-trace-id`、已声明的权限、tags、成功响应 schema 与统一错误响应；
+4. 管理端写操作声明 CSRF，公开操作不要求认证；
+5. FastAPI 运行时暴露的 **path/method** 全部已被契约覆盖。
+
+它**不是**零漂移检查：目前不比较运行时与契约的字段级 schema、状态码或前端生成类型。M0 没有前端代码，因此该部分不适用。M2 前端接入后，在 CI 增加“由 `openapi.lock.json` 生成 TypeScript 类型 → `git diff --exit-code`”的零漂移门禁，并补齐已实现端点的字段级契约测试；在此之前，本门禁统一称为“契约覆盖检查”，不得表述为零漂移。
+
+### 11.8 三级门禁与落地阶段
+
+| 层级 | 触发 | 门禁内容 | 落地阶段 |
+| --- | --- | --- | --- |
+| PR premerge | 每个 PR / push main | ruff、mypy、pytest + JUnit、行/分支覆盖各 ≥ 80%、契约覆盖检查、追踪链检查 | M0（本次） |
+| PR premerge（数据层） | 涉及模型/迁移的 PR | MySQL 8 service container：`alembic upgrade head` → `downgrade base` → `upgrade head` 往返；迁移 autogenerate 空 diff；真实 MySQL 集成测试 | M1 首个业务 PR 前 |
+| nightly | 每日定时 | 全量测试、MySQL 迁移往返、依赖漏洞扫描、覆盖率趋势、慢测与发布链路冒烟 | M1 起 |
+| 前端 premerge | M2 起的前端 PR | vue-tsc / ESLint / 前端单测；由契约生成类型并校验零漂移 | M2 |
+| 视觉回归 | 关键页面/区块变更 | Playwright 截图对比（公开站点与管理端核心页） | M3 |
+| 核心 E2E | 合并前或 nightly | 登录 → 创建页面/文章 → 审核 → 发布 → 公开读取 → 回滚；预览与 301 | M3 |
+| 发布门禁 | 上线前 | 备份/恢复演练、性能预算、安全响应头与依赖审计 | M4 |
+
+M0 先固化门禁定义与 PR 级实现；M1 首个业务 PR 前必须补齐真实 MySQL 迁移往返与 nightly；前端门禁随 M2 前端代码落地，视觉回归与核心 E2E 随 M3 发布链路落地。
+
 
 ## 12. 非功能需求
 
@@ -708,7 +757,7 @@ cms-site 面向企业官网的日常内容运营：编辑与作者维护频道�
 | 可观测性 | 日志包含 `request_id`、用户、路径、耗时；发布任务记录 lease/重试/耗时；`/healthz` 不依赖数据库。 |
 | 可访问性 | 公开站点以 WCAG 2.1 AA 为目标；图片 alt 必填提示；键盘可操作的管理端组件。 |
 | 浏览器 | 管理端支持最近两个版本的 Chrome/Edge/Safari/Firefox；公开站点响应式，移动端优先。 |
-| 测试 | M1 起后端核心模块覆盖率 ≥ 80%；契约锁与追踪链为强制门禁；M3 增加发布链路 E2E。 |
+| 测试 | 行覆盖与分支覆盖各 ≥ 80% 为 PR 硬门禁；`covered` AC 必须由 JUnit 实际执行记录对账；契约覆盖与追踪链为强制门禁；M3 增加发布链路 E2E。 |
 | 合规 | 审计日志保留 180 天；不采集访客个人数据（首版无表单/会员）。 |
 
 ## 13. 里程碑
