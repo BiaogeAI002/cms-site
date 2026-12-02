@@ -1,0 +1,125 @@
+name: nightly
+
+on:
+  schedule:
+    # 每日 02:15 Asia/Shanghai
+    - cron: "15 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: reusable CI
+    uses: ./.github/workflows/ci.yml
+
+  e2e:
+    name: core lifecycle E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: cms_e2e
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CMS_DATABASE_URL: mysql+pymysql://root:root@127.0.0.1:3306/cms_e2e
+      CMS_ENV: test
+      CMS_E2E_PASSWORD: StrongPass123!
+      CMS_MEDIA_BASE_URL: http://127.0.0.1:4181/media
+      CMS_PREVIEW_BASE_URL: http://127.0.0.1:8011/preview
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Configure E2E workspace
+        run: |
+          e2e_root="${RUNNER_TEMP}/cms-e2e"
+          echo "CMS_E2E_ROOT=${e2e_root}" >> "$GITHUB_ENV"
+          echo "CMS_RELEASE_ROOT=${e2e_root}/releases" >> "$GITHUB_ENV"
+          echo "CMS_MEDIA_ROOT=${e2e_root}/media" >> "$GITHUB_ENV"
+          echo "CMS_SECRET_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v4.4.0
+        with:
+          version: 10.29.2
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: 22.22.1
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install Web dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Core lifecycle E2E
+        working-directory: web
+        run: pnpm test:e2e
+
+      - name: Upload E2E evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882  # v4.4.3
+        with:
+          name: e2e-evidence
+          path: |
+            web/test-results/e2e
+            web/test-results/e2e-junit.xml
+            web/playwright-report/e2e
+          if-no-files-found: error
+
+      - name: Upload E2E site artifacts
+        if: success()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882  # v4.4.3
+        with:
+          name: e2e-site-dist
+          path: web/site/dist
+          if-no-files-found: error
+
+  nightly-gate:
+    name: nightly-gate
+    if: always()
+    needs: [ci, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require reusable CI and E2E
+        env:
+          CI_RESULT: ${{ needs.ci.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+        run: |
+          test "$CI_RESULT" = "success"
+          test "$E2E_RESULT" = "success"

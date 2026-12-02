@@ -20,9 +20,10 @@
     "check:api": "pnpm --filter @cms/api-client generate:check",
     "test:coverage": "vitest run --coverage",
     "coverage:changed": "node scripts/changed-coverage.mjs",
-    "test:visual": "playwright test",
+    "test:visual": "pnpm --filter @cms/site build:release:fixture && playwright test",
     "test:visual:stable": "pnpm test:visual && pnpm test:visual",
-    "test:visual:update": "playwright test --update-snapshots",
+    "test:e2e": "playwright test --config playwright.e2e.config.ts --project=chromium",
+    "test:visual:update": "pnpm --filter @cms/site build:release:fixture && playwright test --update-snapshots",
     "ci:web": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:coverage && pnpm build && pnpm check:api",
     "test:visual:install": "playwright install chromium-headless-shell"
   },

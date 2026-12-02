@@ -8,7 +8,8 @@
 - 契约中的每个操作都有追踪记录，追踪记录中的每个 API 都在契约中；
 - 受保护的端点均被 RBAC 工作流覆盖；
 - 每条工作流要么绑定状态机，要么给出机器可校验的无状态机理由码；
-- `covered` 的验收标准必须绑定 pytest nodeid，并在 JUnit 报告中有实际通过记录；
+- `covered` 的后端验收必须绑定 pytest nodeid，并在 JUnit 报告中有实际通过记录；
+- `covered` 的前端验收必须绑定 CI 实际执行的前端测试文件，且文件真实存在；
 - `gate` 的验收标准必须绑定由 CI 工作流实际执行的仓库脚本。
 """
 
@@ -29,6 +30,7 @@ from contract_lib import PERMISSIONS, ROOT, Operation, iter_operations, load_con
 TRACEABILITY_PATH = ROOT / "docs" / "traceability.json"
 JUNIT_PATH = ROOT / "reports" / "junit.xml"
 CI_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "ci.yml"
+NIGHTLY_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "nightly.yml"
 SECTIONS: dict[str, str] = {
     "features": "F",
     "workflows": "WF",
@@ -40,7 +42,7 @@ SECTIONS: dict[str, str] = {
 TRANSITION_PERMISSIONS = PERMISSIONS | {"system"}
 TEST_STATUSES = {"covered", "gate", "planned", "pending_milestone"}
 PRIORITIES = {"P0", "P1", "P2"}
-PENDING_MILESTONES = {"M3", "M4"}
+PENDING_MILESTONES = {"M3", "M4", "M5"}
 NO_STATE_MACHINE_REASONS = frozenset(
     {
         "CROSS_CUTTING_GUARD",
@@ -51,8 +53,11 @@ NO_STATE_MACHINE_REASONS = frozenset(
         "HEALTH_PROBE",
     }
 )
-# covered 必须绑定 pytest 测试节点，不能拿脚本或文件路径冒充测试。
-NODEID_PATTERN = re.compile(r"^backend/tests/.+\.py::.+$")
+# 后端依靠 JUnit 对账具体 nodeid；前端只能校验引用文件及对应执行入口真实存在。
+PYTEST_NODEID_PATTERN = re.compile(r"^backend/tests/.+\.py::.+$")
+WEB_TEST_PATTERN = re.compile(
+    r"^web/(?:.+/__tests__/.+\.test\.ts|tests/e2e/.+\.spec\.ts)(?:::.+)?$"
+)
 
 
 def _load_document(errors: list[str]) -> dict[str, Any]:
@@ -231,27 +236,41 @@ def _check_covered_tests(
     tests: list[str],
     executed: dict[str, list[bool]],
     junit_path: Path,
+    ci_text: str,
+    nightly_text: str,
     errors: list[str],
 ) -> None:
     if not tests:
         errors.append(f"{ac_id}: test_status=covered 时 tests 不能为空")
         return
     for test in tests:
-        if NODEID_PATTERN.fullmatch(test) is None:
+        if PYTEST_NODEID_PATTERN.fullmatch(test):
+            results = executed.get(test)
+            if not results:
+                errors.append(
+                    f"{ac_id}: JUnit 中找不到实际执行的测试节点 {test}"
+                    f"（报告 {_display_path(junit_path)}）"
+                )
+                continue
+            if not all(results):
+                errors.append(f"{ac_id}: 测试节点 {test} 未通过或被执行跳过，不能标 covered")
+            continue
+
+        if WEB_TEST_PATTERN.fullmatch(test) is None:
             errors.append(
-                f"{ac_id}: covered 测试必须是 pytest nodeid"
-                f"（backend/tests/...py::test_...），实际 {test!r}"
+                f"{ac_id}: covered 测试必须是 pytest nodeid 或 Web Vitest/E2E 测试文件，"
+                f"实际 {test!r}"
             )
             continue
-        results = executed.get(test)
-        if not results:
-            errors.append(
-                f"{ac_id}: JUnit 中找不到实际执行的测试节点 {test}"
-                f"（报告 {_display_path(junit_path)}）"
-            )
+        file_part = test.split("::", 1)[0]
+        if not (ROOT / file_part).is_file():
+            errors.append(f"{ac_id}: Web 测试文件不存在 {file_part}")
             continue
-        if not all(results):
-            errors.append(f"{ac_id}: 测试节点 {test} 未通过或被执行跳过，不能标 covered")
+        if "/__tests__/" in file_part:
+            if "pnpm test" not in ci_text:
+                errors.append(f"{ac_id}: {file_part} 未由 CI 的 pnpm test 执行")
+        elif "pnpm test:e2e" not in nightly_text:
+            errors.append(f"{ac_id}: {file_part} 未由 nightly 的 pnpm test:e2e 执行")
 
 
 def _check_gate_tests(ac_id: str, tests: list[str], ci_text: str, errors: list[str]) -> None:
@@ -460,6 +479,7 @@ def _check_acceptance(
     features: dict[str, dict[str, Any]],
     executed: dict[str, list[bool]],
     ci_text: str,
+    nightly_text: str,
     junit_path: Path,
     errors: list[str],
 ) -> None:
@@ -476,13 +496,13 @@ def _check_acceptance(
         errors.append(f"{owner}: test_status 必须是 covered/gate/planned，实际 {test_status!r}")
     tests = _string_list(ac, "tests", owner, errors, allow_empty=True)
     if test_status == "covered":
-        _check_covered_tests(owner, tests, executed, junit_path, errors)
+        _check_covered_tests(owner, tests, executed, junit_path, ci_text, nightly_text, errors)
     elif test_status == "gate":
         _check_gate_tests(owner, tests, ci_text, errors)
     elif test_status == "pending_milestone":
         milestone = _text(ac, "pending_milestone", owner, errors)
         if milestone and milestone not in PENDING_MILESTONES:
-            errors.append(f"{owner}: pending_milestone 必须是 M3 或 M4，实际 {milestone!r}")
+            errors.append(f"{owner}: pending_milestone 必须是 M3、M4 或 M5，实际 {milestone!r}")
         _check_planned_tests(owner, tests, errors)
     elif test_status == "planned":
         _check_planned_tests(owner, tests, errors)
@@ -508,8 +528,15 @@ def main(argv: list[str] | None = None) -> int:
     if junit.skipped:
         errors.append("JUnit 中存在被跳过的测试，CI 不允许跳过用例：" + "、".join(junit.skipped))
     ci_text = CI_WORKFLOW_PATH.read_text(encoding="utf-8") if CI_WORKFLOW_PATH.is_file() else ""
+    nightly_text = (
+        NIGHTLY_WORKFLOW_PATH.read_text(encoding="utf-8") if NIGHTLY_WORKFLOW_PATH.is_file() else ""
+    )
     if not ci_text:
         errors.append(f"缺少 CI 工作流 {CI_WORKFLOW_PATH.relative_to(ROOT)}，无法校验 gate 脚本")
+    if not nightly_text:
+        errors.append(
+            f"缺少 nightly 工作流 {NIGHTLY_WORKFLOW_PATH.relative_to(ROOT)}，无法校验 E2E 测试"
+        )
 
     sections = {
         name: _index(_section(document, name, errors), prefix, name, errors)
@@ -540,7 +567,16 @@ def main(argv: list[str] | None = None) -> int:
     for owner, api in apis.items():
         _check_api(api, owner, contract_ops, components, acs, errors)
     for owner, ac in acs.items():
-        _check_acceptance(ac, owner, features, executed, ci_text, junit_path, errors)
+        _check_acceptance(
+            ac,
+            owner,
+            features,
+            executed,
+            ci_text,
+            nightly_text,
+            junit_path,
+            errors,
+        )
 
     # 引用覆盖：所有条目都必须被上层引用，避免孤儿记录。
     referenced_workflows = {

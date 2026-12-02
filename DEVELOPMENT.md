@@ -112,18 +112,21 @@ make check           # 与 CI 相同：lint + typecheck + 覆盖率 + 契约覆�
 
 ## 9. CI 与三级门禁
 
-`.github/workflows/ci.yml` 在 PR 与 main push 时运行以下任务，`ci-gate` 汇总全部结果，任一必需任务非 success 即整体变红：
+`.github/workflows/ci.yml` 在 PR、main push 和 nightly 复用时运行以下任务，`ci-gate` 汇总全部结果，任一必需任务非 success 即整体变红：
 
 - `quality`：ruff lint、ruff format check、mypy、pytest（生成 `coverage.json` 与 JUnit）、`check_coverage.py` 行/分支阈值检查。
 - `contract`：先跑 pytest 生成 JUnit 证据，再执行 `check_contract.py`（契约覆盖检查）与 `check_traceability.py`（JUnit 对账与禁止跳过用例）。
-- `web`：前端 lint、typecheck、单测与覆盖率、构建、生成 API 类型零漂移检查。
+- `web`：前端 lint、typecheck、单元/组件测试、覆盖率、built-site 视觉回归、构建与生成 API 类型零漂移检查。
 - `mysql-migrations`：真实 MySQL 8.4 上的迁移往返、`alembic check` 漂移检查与 MySQL 并发/租约测试。
-- `secret_scan`：gitleaks 扫描变更历史中的密钥。
-- `dependency_audit`：审计 `requirements.lock` 中的已知漏洞。
-- `supply_chain`：生成 CycloneDX SBOM 并上传 artifact `sbom-cyclonedx`。
+- `sast`：Bandit 扫描后端应用，并归档 SAST 证据。
+- `secret_scan`：Gitleaks 扫描变更历史中的密钥。
+- `dependency_audit`：按锁文件审计 Python 依赖的已知漏洞。
+- `supply_chain`：使用锁文件生成 CycloneDX SBOM，并上传 artifact `sbom-cyclonedx`。
 - `ci-gate`：要求以上任务全部 success。
 
 合并前必须全部任务全绿，并保证分支与 `main` 同步、无冲突。
+
+`.github/workflows/nightly.yml` 每日和手动执行，复用 CI 后增加真实 MySQL 核心 E2E（API + 浏览器 + Worker + `build:release` + 静态站点）与 `nightly-gate`。任何 required job 失败、跳过或缺失即红。
 
 ### Python 依赖安装
 

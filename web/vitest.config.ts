@@ -30,7 +30,6 @@ export default defineConfig({
         '**/*.d.ts',
         '**/*.test.ts',
         'admin/src/main.ts',
-        'site/src/entry-client.ts',
       ],
       reporter: ['text', 'json', 'json-summary', 'lcov', 'html'],
       reportsDirectory: './coverage',

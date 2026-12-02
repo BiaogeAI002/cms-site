@@ -4,7 +4,7 @@
 - 适用范围：cms-site MVP——单站点企业官网 CMS（管理端 + 公开站点 + SSG 静态发布）
 - 依据：`docs/spec.md`（M0 冻结规格）、`docs/traceability.json`（F/WF/SM/CMP/API/AC）、`contracts/openapi.yaml` 与 `contracts/openapi.lock.json`
 - 安全验收：与 `docs/security-ac.md` 交叉引用；本文件定义可执行的测试步骤与证据形式，不重复定义安全要求
-- 当前状态：M0 已实现 AC-022 / AC-023 / AC-025 / AC-027 / AC-034（测试或 CI 门禁）；其余用例标记为计划（planned），按第 9 章的里程碑逐项转为自动化
+- 当前状态：M1–M4 功能测试已落地；M5 补齐 nightly、核心 E2E、built-site 视觉回归、SAST 与证据归档。AC 状态以 `docs/traceability.json` 为准
 
 ## 1. 目的与通过标准
 
@@ -27,6 +27,22 @@
 | E2E | 跨 API → DB → outbox Worker → SSG 产物 → 公开 HTTP 的完整链路；关键浏览器流程 | 发布链路测试、Playwright（M2 起） | HTML/sitemap/robots golden 快照、产物校验和、HTTP 断言、Playwright trace |
 
 证据命名统一为 `<AC 编号>-<用例编号>-<证据类型>`，随测试报告归档到 CI artifact。
+
+### 2.1 M5 GitHub Actions 证据
+
+每次 PR、main 与 nightly 必须在交付记录中写明当前 head SHA 和对应 Actions run URL。工作流上传以下稳定 artifact：
+
+| Artifact | 路径 | 来源 |
+| --- | --- | --- |
+| `backend-evidence` | `coverage.json`、`reports/junit.xml` | `quality` |
+| `web-evidence` | `web/coverage`、`web/test-results/visual`、`web/test-results/visual-junit.xml`、`web/playwright-report/visual` | `web` |
+| `mysql-migration-evidence` | `reports/mysql-migrations.log` | `mysql-migrations` |
+| `sast-evidence` | `reports/bandit.json` | `sast` |
+| `dependency-audit-evidence` | `reports/pip-audit.txt` | `dependency_audit` |
+| `e2e-evidence` | `web/test-results/e2e`、`web/test-results/e2e-junit.xml`、`web/playwright-report/e2e` | nightly `e2e` |
+| `e2e-site-dist` | `web/site/dist` | nightly `e2e` |
+
+视觉回归必须由 `build:release` 产物和静态服务器提供页面；核心 E2E 必须使用真实 MySQL，并通过 API 操作管理端、通过浏览器检查实际 SSG 页面。
 
 ## 3. 测试数据基线
 

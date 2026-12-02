@@ -154,7 +154,7 @@ pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwri
 ```
 
 基线覆盖六个区块 × 375/768/1440（18 张）与首页/文章/频道 × 375/768/1440（9 张），共 27 张。
-CI（main 的 web job）执行 `playwright install --with-deps chromium chrome` 后运行
+CI（main 的 web job）执行 `playwright install --with-deps chromium` 后运行
 `pnpm test:visual`；更新基线需使用同一 Playwright/Chromium 版本，不能用系统 Chrome。
 “连续两次稳定”的口径是：更新基线后在干净 `site/dist`（每次 `test:visual` 都会先重建）
 连续执行两次完整回归且 27 张全部逐像素通过；本地用 `pnpm test:visual:stable` 执行，

@@ -1,6 +1,6 @@
 # cms-site CI 门禁
 
-状态：M0 PR 级门禁已在 CI 中落地：`quality`、`contract`、`web`、`secret_scan`、`dependency_audit`、`mysql-migrations` 由 `ci-gate` 汇总阻断；M1–M5 增量门禁按里程碑补齐。
+状态：M5 required 门禁已在 CI 落地：`quality`、`contract`、`web`、`sast`、`secret_scan`、`dependency_audit`、`mysql-migrations` 由 `ci-gate` 汇总阻断；`nightly.yml` 额外执行核心 E2E 并由 `nightly-gate` 汇总。
 适用仓库：`BiaogeAI002/cms-site`
 适用范围：FastAPI 后端、Vue 3 管理端、公开站点、组件包、SSG 发布产物、OpenAPI 契约与追踪链
 
@@ -42,7 +42,7 @@ CI 的结论只有两种：
 | 追踪链 | F/WF/SM/CMP/API/AC 双向引用完整，无断链、孤儿、非法编号或契约错配 |
 | 前端 | pnpm frozen install、ESLint、Vue typecheck、Vitest 组件测试、覆盖率、应用构建和生成类型零漂移 |
 | 迁移 | 真实 MySQL 上执行 `upgrade -> downgrade base -> upgrade -> alembic check`，并校验单一 head |
-| 安全 | Gitleaks 全历史密钥扫描；pip-audit 使用 OSV 检查 Python 依赖，发现已知漏洞即阻断 |
+| 安全 | Gitleaks 全历史密钥扫描；Bandit 扫描后端应用；pip-audit 使用 OSV 检查 Python 依赖，发现已知问题即阻断 |
 | 文档 | 文档链接、JSON 和追踪矩阵通过自动检查 |
 
 合并前必须具备所有 required check 的成功结论。PR 快速档失败时，后续 premerge 和主干检查没有意义。
@@ -60,8 +60,7 @@ CI 的结论只有两种：
 - 所有前端 workspace 的 lint、typecheck、test、build；
 - 契约锁、运行时契约、生成类型三方零漂移；
 - 追踪链全量检查；
-- 6 个关键区块（导航、Hero、富文本、图片、列表、页脚）在 375、768、1440 三个宽度共 18 张基线的视觉回归；
-- 核心 E2E；
+- 6 个关键区块（导航、Hero、富文本、图片、列表、页脚）与首页、频道、文章页在 375、768、1440 三个宽度共 27 张基线的视觉回归，页面和区块均来自 `build:release` 静态产物；
 - 从契约与追踪链生成验收证据清单，所有 P0 验收项必须有执行结果。
 
 任何 required job 失败、跳过、取消或未产出结果，`premerge` 不通过。不得通过重新跑幸存 job 或忽略 skipped job 把结论改成绿色。
@@ -72,7 +71,7 @@ CI 的结论只有两种：
 
 必须重复 premerge 的全部检查，并额外执行：
 
-- 全量浏览器回归与跨浏览器冒烟；
+- 全量浏览器回归基于 built-site 静态服务，并按项目目标扩展跨浏览器冒烟；
 - 完整 E2E，包括草稿预览、审核、发布、公开站点读取与回滚；
 - SSG 全量构建和发布产物完整性检查；
 - 公开站点安全响应头、robots、sitemap、canonical 与 301 产物检查；
@@ -83,16 +82,18 @@ CI 的结论只有两种：
 
 ### 2.4 M5：门禁补齐与安全验收
 
-M1–M4 期间新增的增量门禁（nightly、核心 E2E、发布演练等）在对应里程碑启用后，由 M5 统一收口；`quality`、`contract`、`web`、`secret_scan`、`dependency_audit`、`mysql-migrations` 与 `ci-gate` 已在 M0 落地：
+M5 已补齐：
 
-- 所有 required check 在 M5 前全部启用并纳入分支保护，不允许长期以 `not_run` 或“未启用”状态存在；
-- `docs/security-ac.md` 的 P0/P1 项全部有执行证据并关闭；
+- required checks：`quality`、`contract`、`web`、`sast`、`secret_scan`、`dependency_audit`、`mysql-migrations`、`ci-gate`；
+- `nightly.yml`：schedule/手动触发，复用 CI，并增加 MySQL-backed 核心 E2E 与 `nightly-gate`；
+- 视觉回归迁到 `build:release` + `vite preview`；`site/src/entry-client.ts` 纳入覆盖率；
+- 门禁接入不自动关闭安全缺陷；AC-SEC 的验收结论仍以 `docs/m5-security-acceptance.md` 为准，未关闭项必须保留为上线阻断；
 - 门禁证据（CI run URL、覆盖率报告、迁移往返日志、视觉与 E2E 产物）按 `docs/acceptance-tests.md` 的证据约定归档；
 - M5 退出条件：required check 全绿、P0/P1 安全 AC 无未关闭项、证据可追溯。
 
 ## 3. Required check 与汇总规则
 
-工作流应为每类检查提供稳定名称，并由一个 `always()` 运行的汇总 job 读取各 job 结果。汇总 job `ci-gate` 只有在后端、契约、Web、MySQL 迁移、Gitleaks 和依赖审计均为 `success` 时才成功。
+工作流应为每类检查提供稳定名称，并由一个 `always()` 运行的汇总 job 读取各 job 结果。`ci-gate` 只有在后端、契约、Web、SAST、MySQL 迁移、Gitleaks 和依赖审计均为 `success` 时才成功；nightly 的 `nightly-gate` 同时要求可复用 CI 与核心 E2E 成功。
 
 以下结果全部视为 `not_run` 并阻断：
 
@@ -126,7 +127,7 @@ M1–M4 期间新增的增量门禁（nightly、核心 E2E、发布演练等）�
 
 `blocks` 与 `ui` 统一由 `web/vitest.config.ts` 生成覆盖率报告；纯 CI、文档或后端 PR 仍生成真实覆盖率报告。新增组件没有测试、测试文件为空或只渲染外壳而没有行为断言，不能算覆盖。
 
-CI 直接调用 Web 内的统一脚本：`pnpm test:coverage` 执行包级 90% 硬阈值，`pnpm coverage:changed` 对 `origin/main` 的变更行执行 90% 硬阈值。两个脚本仅在 PR #9 合入后启用；脚本尚不存在时日志明确标记未启用，不在 CI 侧重复实现覆盖率逻辑，也不因前置能力缺失造成循环依赖。
+CI 直接调用 Web 内的统一脚本：`pnpm test:coverage` 执行包级 90% 硬阈值，`pnpm coverage:changed` 对 `origin/main` 的变更行执行 90% 硬阈值。脚本存在时必须执行并成功；只有兼容旧分支时才允许在缺失脚本的情况下记录明确的未启用日志，不在 CI 侧重复实现覆盖率逻辑。
 
 ### 4.3 行为断言
 
@@ -245,7 +246,7 @@ pnpm -r run build
 - 768 px；
 - 1440 px。
 
-视觉回归必须阻断文字溢出、遮挡、交互控件丢失和公开页面布局破坏。动画、字体和网络资源需在测试环境中固定；不稳定截图不能通过放宽容差长期掩盖。
+视觉回归必须阻断文字溢出、遮挡、交互控件丢失和公开页面布局破坏。页面必须由 `build:release` 生成，并由静态服务器提供；不能以 Vite dev server 通过代替。动画、字体和网络资源需在测试环境中固定；不稳定截图不能通过放宽容差长期掩盖。
 
 ### 8.4 核心 E2E
 
@@ -260,7 +261,7 @@ pnpm -r run build
 7. 富文本与上传文件的恶意输入被拒绝；
 8. 站点 `site_id` 过滤生效，不能读取其他站点草稿或发布记录。
 
-首版不支持自定义 HTML/JS。E2E 必须验证该限制在编辑器前后端均生效。
+当前核心 E2E 位于 `web/tests/e2e/lifecycle.spec.ts`，在 nightly 的真实 MySQL 上执行 API + 浏览器混合链路，并验证 built-site CSP、媒体 PDF 响应头、发布、下线与回滚。首版不支持自定义 HTML/JS，相关限制由编辑器、清洗和 SSG 测试共同验证。
 
 ## 9. 证据与失败处理
 
@@ -276,6 +277,8 @@ pnpm -r run build
 - 视觉回归差异图；
 - E2E 截图、视频、trace 与网络失败摘要；
 - SSG 产物校验结果。
+
+稳定 artifact 名称与路径见 `docs/acceptance-tests.md` 第 2.1 节。workflow 上传缺失时按门禁失败处理，不能以“日志里应该有”代替。
 
 失败处理顺序：
 
@@ -296,7 +299,7 @@ pnpm -r run build
 - [ ] Web 内 coverage 与 changed-coverage 脚本已提供，CI 只负责调用其结果。
 - [ ] `web` job 已执行 lint、typecheck、test:coverage、coverage:changed、build、视觉回归和 API 类型零漂移。
 - [ ] Gitleaks 与 Python 依赖审计已接入，并由 `ci-gate` 汇总阻断。
-- [ ] 视觉回归已执行 18 张固定基线（6 区块 × 3 宽度）；E2E 工作流位置已规划并在测试脚手架落地后启用。
+- [ ] 视觉回归已执行 27 张固定基线（6 区块 + 3 类页面，各 3 个宽度）；nightly 的 MySQL-backed 核心 E2E 与 `nightly-gate` 已启用。
 - [ ] PR 模板要求填写摘要、假设、未决项、执行命令、结果和 `not_run`。
 - [ ] 任何 skipped、neutral、cancelled 或缺失 required check 均不能形成绿色汇总。
 
