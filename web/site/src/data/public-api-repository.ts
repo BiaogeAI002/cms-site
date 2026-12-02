@@ -1,4 +1,4 @@
-import type { ApiComponents } from '@cms/api-client'
+import type { ApiComponents, paths } from '@cms/api-client'
 import type { BlockNode } from '@cms/blocks'
 import { flattenChannels } from './channels'
 import { parseRedirects } from './redirects'
@@ -19,6 +19,17 @@ type PublicArticlePayload = ApiComponents['schemas']['PublicArticle']
 type PublicArticleListPayload = ApiComponents['schemas']['PublicArticleList']
 type PublicSitemapPayload = ApiComponents['schemas']['SitemapResponse']
 type PublicRedirectListPayload = ApiComponents['schemas']['RedirectList']
+
+/** 首页端点由 PR #26 契约提供，类型取自 @cms/api-client 生成结果。 */
+const PUBLIC_HOME_ENDPOINT: keyof paths = '/public/v1/home'
+
+/** 首页接口 404 表示站点未配置首页，构建期必须显式失败而不是产出 404 首页。 */
+export class PublicApiHomeError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'PublicApiHomeError'
+  }
+}
 
 /** 只依赖 fetch 的最小响应形状，便于用假实现做单测且不绑定浏览器环境。 */
 export interface ApiFetchResponse {
@@ -42,23 +53,12 @@ const API_PAGE_SIZE = 100
 /** 防御性上限，避免分页元数据异常时无限请求。 */
 const MAX_API_PAGES = 500
 
-/**
- * 公开端契约未定义首页 slug，`/public/v1/pages/{slug}` 无法反查根路径内容。
- * API 模式遇到首页时显式失败，避免静默产出 404 首页。
- */
-export class PublicApiCapabilityError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'PublicApiCapabilityError'
-  }
-}
-
 const defaultFetch: ApiFetch = async (url) => fetch(url, { headers: { accept: 'application/json' } })
 
 /**
  * 公开端 API 仓储（实验性）：`/public/v1/*` 就绪后通过 `CMS_PUBLIC_API_BASE_URL` 启用。
  * 端点只返回 active 发布快照，草稿与预览内容不会出现在这里。
- * 已知限制：契约未提供按路径/首页 slug 查询页面的端点，首页构建会显式报错。
+ * 首页通过 M4 PR #26 的 `GET /public/v1/home` 解析；频道过滤值使用频道 path。
  */
 export async function createPublicApiSiteRepository(
   options: PublicApiRepositoryOptions,
@@ -84,6 +84,27 @@ export async function createPublicApiSiteRepository(
     return sitemapPromise
   }
 
+  /** 首页独立端点：404 说明站点未配置 home_page_id，构建期显式失败。 */
+  const loadHomePage = async (): Promise<SitePageRecord> => {
+    const response = await request(`${baseUrl}${PUBLIC_HOME_ENDPOINT}`)
+    if (response.status === 404) {
+      throw new PublicApiHomeError(
+        'GET /public/v1/home 返回 404：站点未配置首页，无法构建 path /',
+      )
+    }
+    if (!response.ok) {
+      throw new Error(`公开 API 请求失败：GET ${PUBLIC_HOME_ENDPOINT} 返回 ${response.status}`)
+    }
+
+    const page = mapPage((await response.json()) as PublicPagePayload)
+    if (page.path !== '/') {
+      throw new PublicApiHomeError(
+        `GET /public/v1/home 返回的 path 必须是 /，实际为 ${page.path}`,
+      )
+    }
+    return page
+  }
+
   return {
     site,
     async listChannels() {
@@ -94,11 +115,7 @@ export async function createPublicApiSiteRepository(
       return channels.find((channel) => channel.path === path)
     },
     async findPageByPath(path: string) {
-      if (path === '/') {
-        throw new PublicApiCapabilityError(
-          '公开端契约只提供 /public/v1/pages/{slug}，未定义首页 slug；API 模式无法解析首页 /。请使用发布快照构建，或等契约补充首页端点。',
-        )
-      }
+      if (path === '/') return loadHomePage()
       const slug = slugFromPath(path)
       if (!slug) return undefined
       const payload = await requestOptional<PublicPagePayload>(
@@ -131,11 +148,12 @@ export async function createPublicApiSiteRepository(
       if (requestedLimit !== undefined && requestedLimit <= 0) return Object.freeze([])
 
       // 子频道同样需要参与过滤：loadChannels 已包含两级树中的全部节点。
-      let channelSlug: string | undefined
+      let channelPath: string | undefined
       if (query.channelId) {
         const channel = (await loadChannels()).find((item) => item.id === query.channelId)
         if (!channel) return Object.freeze([])
-        channelSlug = channel.slug
+        // 频道 slug 只在同级唯一；公开端按 path 去歧义，查询值直接用 channel.path。
+        channelPath = channel.path
       }
 
       const pageSize = requestedLimit !== undefined ? Math.min(requestedLimit, API_PAGE_SIZE) : API_PAGE_SIZE
@@ -143,7 +161,7 @@ export async function createPublicApiSiteRepository(
 
       for (let page = 1; page <= maxPages; page += 1) {
         const params = new URLSearchParams()
-        if (channelSlug) params.set('channel', channelSlug)
+        if (channelPath) params.set('channel', channelPath)
         params.set('page', String(page))
         params.set('page_size', String(pageSize))
         const payload = await requestJson<PublicArticleListPayload>(
