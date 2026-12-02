@@ -60,8 +60,7 @@ const base = resolveBase(requestedBase)
 const targetPaths = [
   'web/packages/blocks',
   'web/packages/ui',
-  'web/admin/src/editor',
-  'web/admin/src/views/PageEditorView.vue',
+  'web/admin/src',
   'web/site/src/App.vue',
   'web/site/src/demo-page.ts',
 ]

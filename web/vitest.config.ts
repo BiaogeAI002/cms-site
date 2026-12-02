@@ -15,17 +15,17 @@ export default defineConfig({
     restoreMocks: true,
     coverage: {
       provider: 'v8',
-      // blocks/ui 是协议与设计系统核心；admin 页面编辑器与 site 装配是 M2 新增业务，
-      // 一并纳入 line/branch 90% 门槛，避免只测组件包而漏掉页面编排逻辑。
+      // blocks/ui 是协议与设计系统核心；admin 的页面/文章编辑器、媒体库与列表
+      // 是 M2 业务，一并纳入 line/branch 90% 门槛，避免只测组件包而漏掉页面编排逻辑。
       include: [
         'packages/blocks/src/**/*.{ts,vue}',
         'packages/ui/src/**/*.{ts,vue}',
-        'admin/src/editor/**/*.ts',
-        'admin/src/views/PageEditorView.vue',
+        'admin/src/**/*.{ts,vue}',
         'site/src/App.vue',
         'site/src/demo-page.ts',
       ],
-      exclude: ['**/__tests__/**', '**/*.d.ts'],
+      // 测试文件与入口 bootstrap 不计入业务覆盖率；main.ts 只负责挂载应用。
+      exclude: ['**/__tests__/**', '**/*.d.ts', '**/*.test.ts', 'admin/src/main.ts'],
       reporter: ['text', 'json', 'json-summary', 'lcov', 'html'],
       reportsDirectory: './coverage',
       thresholds: {

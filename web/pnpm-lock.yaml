@@ -62,6 +62,9 @@ importers:
 
   admin:
     dependencies:
+      '@cms/api-client':
+        specifier: workspace:*
+        version: link:../packages/api-client
       '@cms/blocks':
         specifier: workspace:*
         version: link:../packages/blocks

@@ -2,7 +2,7 @@
 
 Vue 3 + TypeScript + Vite 的 pnpm workspace：管理端、公开站点、区块协议包、设计系统与契约类型生成。
 
-M2 在 M0 脚手架上实现区块协议 v1、六个内置区块、管理端页面区块编辑器与公开站点装配；保存与取数仍使用本地 mock，不连接真实后端接口。
+M2 在 M0 脚手架上实现区块协议 v1、六个内置区块、管理端页面区块编辑器、文章编辑器与媒体库、内容列表与公开站点装配；保存、上传与取数仍使用本地 mock，不连接真实后端接口。
 
 ## 约定
 
@@ -19,9 +19,11 @@ M2 在 M0 脚手架上实现区块协议 v1、六个内置区块、管理端页�
 
 ```text
 web/
-├── admin/                    # 管理端：页面列表 + 区块编辑器（本地 mock）
+├── admin/                    # 管理端：页面、文章、媒体库与内容列表（本地 mock）
+│   ├── src/content/          # 文章/媒体/频道/标签类型、校验、mock 仓库与演示数据
+│   ├── src/components/       # 媒体选择、富文本片段、SEO 字段等可复用组件
 │   ├── src/editor/           # 页面文档操作、校验与 mock 仓库边界
-│   ├── src/views/            # 概览 / 页面列表 / 页面区块编辑 / 404
+│   ├── src/views/            # 概览 / 页面 / 文章 / 媒体库 / 404
 │   └── vite.config.ts
 ├── site/                     # 公开站点（Vite 构建 + 构建期预渲染 + 区块装配）
 │   ├── scripts/prerender.mjs # 把 SSR 输出写回 dist/index.html
@@ -60,7 +62,7 @@ web/
 | `pnpm typecheck` | `vue-tsc --noEmit`，覆盖全部应用与包（strict） |
 | `pnpm test` | Vitest（jsdom）；找不到测试时非 0 退出（`passWithNoTests: false`） |
 | `pnpm test:coverage` | Vitest coverage（v8）；blocks/ui/admin 编辑器/site 纳入同一组全局 90% 阈值，产物在 `coverage/` |
-| `pnpm coverage:changed` | 相对 `origin/main` 的变更行覆盖率（读取 `coverage/coverage-final.json`，含 admin/site） |
+| `pnpm coverage:changed` | 相对 `origin/main` 的变更行覆盖率（读取 `coverage/coverage-final.json`，含 admin 全量/site） |
 | `pnpm test:visual` | Playwright 视觉回归（375/768/1440，六个区块） |
 | `pnpm ci:web` | 本地串联 lint / typecheck / test / coverage / build / check:api |
 | `pnpm test:visual:update` | 更新视觉回归基线 |
@@ -95,11 +97,26 @@ pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pn
 - 旧版 `hero_banner@1.0` 的 `button-link` 槽位有兼容定义，`image_media_id` 通过可注入
   `BlockMediaResolver` 解析；无法解析时显示可见占位而不是静默丢弃。
 
+## M2 文章、媒体库与内容列表
+
+- `/articles` 按契约 API-025 的 `channel_id`/`status`/`page`/`page_size` 筛选与分页；
+  站点由会话确定，M2 单站点 mock 额外用本地 `site_id` 过滤并在 PR 标注契约缺口。
+- `/articles/new` 与 `/articles/:id/edit` 编辑标题、slug、频道、摘要、标签、封面、SEO 与
+  结构化富文本片段。保存提交 `revision` 做乐观锁；409 时保留本地修改并提示加载最新修订，
+  不自动重试覆盖。草稿可提交审核，待审内容只读；预览与发布属于 M3。
+- 富文本编辑器只产生结构化片段（小标题/段落/列表项/引用），序列化为契约 `body_html`；
+  片段文本在序列化时转义，mock 仓库再按 spec 9.3 白名单清洗一次。
+- `/media` 提供列表、文件名搜索、类型筛选、分页、上传、复制 URL 与删除。上传前读取文件头
+  （magic number）预检并提示声明类型不一致；仓库层再次校验（模拟 API-040 的 413/415/422）。
+- 媒体删除前检查引用表；被页面/文章引用的媒体显示来源并禁用删除，仓库层仍以 409 兜底。
+- 文章、媒体与页面的仓库边界均可注入，M4 用 `@cms/api-client` 契约类型实现 HTTP 版本后
+  视图无需改动。演示数据包含五种内容状态、图片/PDF 与引用关系。
+
 ## 覆盖率口径
 
-`vitest.config.ts` 的 90% line/branch/function/statement 阈值是**全局聚合**（blocks、ui、admin 编辑器、site 一起计算），
-不是按目录分别设阈值；`pnpm coverage:changed` 则逐文件统计相对基线的可执行变更行。当前全局
-lines 98%+、branches 90%+，blocks/ui 单独也均 ≥90%；admin 模板的防御性分支会拉低该目录的单独 branch 值，
+`vitest.config.ts` 的 90% line/branch/function/statement 阈值是**全局聚合**（blocks、ui、admin 全量源码、site 一起计算），
+不是按目录分别设阈值；`pnpm coverage:changed` 则逐文件统计相对基线的可执行变更行（目标包含
+`web/admin/src`）。当前全局 lines 98%+、branches 91%+；admin 模板的防御性分支会拉低该目录的单独 branch 值，
 改动行覆盖率仍按文件统计。若 CI 需要按目录阈值，应在 CI lane 单独约定。
 
 ## 视觉回归
@@ -144,7 +161,15 @@ pnpm test:visual:update    # 更新基线；必须使用与 CI 相同的 Playwri
 
 - 只改动 `web/`；仓库根配置、`contracts/`、`docs/` 与 CI 由其他轨道负责。
 - 管理端默认部署在根路径 `/`，生产路径（独立域名或 `/admin/`）待部署评审。
-- 不实现登录、真实内容 CRUD、媒体上传或真实 API 请求；页面保存与区块取数都是本地 mock。
+- 不实现登录、真实 API 请求或发布/预览；页面、文章、媒体与列表数据都走本地 mock。
+- 文章编辑器的结构化富文本只覆盖小标题/段落/无序列表/引用与换行；加载到图片、表格、内联格式等
+  无法无损表达的内容时，界面显示“保存将丢失”警告，用户必须明确确认后才能保存，或取消返回列表。
+- 媒体上传在 M2 只保留当前会话内容（种子媒体与引用关系随演示数据加载），不做真实对象存储；
+  上传后的 `Media.url` 是会话级 object URL，复制 URL 仅用于 M2 演示，M4 必须改用服务端持久媒体地址。
+- 页面编辑器的图片区块尚未同步 `MediaReferenceStore`：删除保护目前覆盖种子页面引用与文章封面；
+  页面换图/移除的动态引用要等 M4 服务端删除前全量扫描或页面仓库接入同一引用表。
+- mock 仓库只检查文章之间的 slug 唯一性，且不模拟空摘要按正文自动生成；页面与文章共享命名空间、
+  摘要生成均由 M4 服务端负责。
 - 区块 schema 随包发布；M4 接入 `GET /api/v1/blocks/schemas`（API-044）后以其为准，前端定义仍需存在对应 type@version 的 View/Edit 才能渲染。
 - 区块级富文本使用结构化片段（段落/小标题/列表项），不保存任意 HTML；文章正文的 HTML 白名单清洗仍由服务端负责。
 - 根 CI 已包含 web job（PR #7 合入 `0f10ed4`），依次执行 frozen install、lint、typecheck、test、
