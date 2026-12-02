@@ -114,9 +114,9 @@ CI 的结论只有两种：
 - branch coverage ≥ 90%；
 - 相对 PR merge-base 的变更行覆盖率 ≥ 90%。
 
-`blocks` 与 `ui` 分别生成覆盖率报告并分别聚合。只要本次变更修改了对应包的 `src/`，该包就必须达到 90%；纯 CI、文档或后端 PR 仍生成真实覆盖率报告，但不把未受影响组件误报为已达标。新增组件没有测试、测试文件为空或只渲染外壳而没有行为断言，不能算覆盖。
+`blocks` 与 `ui` 统一由 `web/vitest.config.ts` 生成覆盖率报告；纯 CI、文档或后端 PR 仍生成真实覆盖率报告。新增组件没有测试、测试文件为空或只渲染外壳而没有行为断言，不能算覆盖。
 
-CI 通过 `vitest --coverage` 生成 `coverage-summary.json` 与 `coverage-final.json`，再由 `.github/scripts/check-web-coverage.mjs` 计算包级和 changed 覆盖率。报告缺失、无对应可执行语句或阈值不达标均阻断。
+CI 直接调用 Web 内的统一脚本：`pnpm test:coverage` 执行包级 90% 硬阈值，`pnpm coverage:changed` 对 `origin/main` 的变更行执行 90% 硬阈值。报告缺失或任一阈值不达标均阻断，不在 CI 侧重复实现覆盖率逻辑。
 
 ### 4.3 行为断言
 
@@ -212,7 +212,7 @@ pnpm -r test
 pnpm -r run build
 ```
 
-仓库实际工作目录为 `web/`，CI 在 `working-directory: web` 下依次执行 `pnpm lint`、`pnpm typecheck`、`pnpm test`、组件覆盖率检查、`pnpm build` 和 `pnpm check:api`。共享 UI、区块 schema、API client 或设计令牌变化时，必须回退到全部依赖应用，不能只检查直接改动文件。
+仓库实际工作目录为 `web/`，CI 在 `working-directory: web` 下依次执行 `pnpm lint`、`pnpm typecheck`、`pnpm test:coverage`、`pnpm coverage:changed`、`pnpm build`、`pnpm test:visual` 和 `pnpm check:api`。共享 UI、区块 schema、API client 或设计令牌变化时，必须回退到全部依赖应用，不能只检查直接改动文件。
 
 ### 8.2 组件测试
 
@@ -281,10 +281,10 @@ pnpm -r run build
 - [ ] `.github/workflows/ci.yml` 的 required check 名称和汇总规则与本文一致。
 - [ ] 后端覆盖率配置具备独立 line/branch 80% 硬失败，不再只输出百分比。
 - [ ] MySQL 迁移 job 已在基线迁移上执行 `upgrade -> downgrade -> upgrade -> check`。
-- [ ] 组件覆盖率和 changed coverage 的执行器配置已明确；尚未进入 M2 时列为阻塞后续项，不标绿色。
-- [ ] `web` job 已执行 lint、typecheck、test、coverage、build 和 API 类型零漂移。
+- [ ] Web 内 coverage 与 changed-coverage 脚本已提供，CI 只负责调用其结果。
+- [ ] `web` job 已执行 lint、typecheck、test:coverage、coverage:changed、build、视觉回归和 API 类型零漂移。
 - [ ] Gitleaks 与 Python 依赖审计已接入，并由 `ci-gate` 汇总阻断。
-- [ ] 视觉回归与 E2E 工作流位置已规划；首次启用时绑定固定证据产物。
+- [ ] 视觉回归已执行 9 张固定基线；E2E 工作流位置已规划并在测试脚手架落地后启用。
 - [ ] PR 模板要求填写摘要、假设、未决项、执行命令、结果和 `not_run`。
 - [ ] 任何 skipped、neutral、cancelled 或缺失 required check 均不能形成绿色汇总。
 

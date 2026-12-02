@@ -116,32 +116,19 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Unit and component tests
-        run: pnpm test
-
-      - name: Component coverage
-        env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main~1' }}
+      - name: Tests and coverage
         run: |
-          pnpm --package=vitest@4.1.12 \
-            --package=@vitest/coverage-v8@4.1.12 \
-            --package=jsdom@31.0.1 \
-            --package=@vue/test-utils@2.6.0 \
-            --package=@vitejs/plugin-vue@6.1.0 \
-            --package=vue@3.5.46 \
-            --package=vite@7.3.8 \
-            dlx vitest run \
-            --coverage \
-            --coverage.reporter=text \
-            --coverage.reporter=json \
-            --coverage.reporter=json-summary \
-            --coverage.reportsDirectory=coverage \
-            --coverage.include='packages/blocks/src/**' \
-            --coverage.include='packages/ui/src/**'
-          node ../.github/scripts/check-web-coverage.mjs
+          pnpm test:coverage
+          pnpm coverage:changed
 
       - name: Build admin and public site
         run: pnpm build
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium chrome
+
+      - name: Block visual regression
+        run: pnpm test:visual
 
       - name: Generated API types are current
         run: pnpm check:api
