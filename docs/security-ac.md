@@ -279,6 +279,7 @@
 - **实现约束**：在 `.github/workflows/ci.yml` 新增独立 job，失败即使 PR 变红；扫描范围包含锁文件；工具版本固定。Gitleaks 与 pip-audit/OSV 已由 PR #7 落地为 `secret_scan`、`dependency_audit` 并纳入 `ci-gate`；SAST 尚未接入。
 - **验证方法**：用一个故意引入测试密钥/已知漏洞依赖的分支演练，确认 CI 拦截；手工审查 CI 配置。
 - **证据形式**：CI 运行链接 + 演练分支记录 + CI 配置审查。
+- **未关闭 P1**：SAST（bandit 或 semgrep）尚未接入，须在 M5 安全验收前完成工具选型与 CI 接入；排期占位：M4 末完成选型 → M5 前接入 `ci-gate` 并完成首次基线扫描与豁免台账。
 
 #### AC-SEC-22 依赖与构建供应链
 
@@ -363,5 +364,5 @@ spec 现行 AC-001~AC-034 已冻结；本文件建议的新增项需从 AC-035 �
 - 审计日志存储介质未定（数据库表或外部日志服务）；本文件只约束字段、事件、保留期与去敏，不约束实现选型。
 - CSP 与安全响应头的下发位置取决于部署（后端、反向代理或 CDN）；验收以最终响应头为准，不限定实现层。
 - 媒体独立域名尚未确定；若与站点同域，必须启用 `nosniff`、`Content-Disposition` 并继续禁止 SVG，验收标准不变。
-- 依赖扫描已由 PR #7 落地（pip-audit/OSV、Gitleaks）；SAST（bandit/semgrep）仍待选型，验收标准不绑定具体工具。
+- 依赖扫描已由 PR #7 落地（pip-audit/OSV、Gitleaks）；SAST（bandit/semgrep）仍待选型，属未关闭 P1，M5 前完成接入，验收标准不绑定具体工具。
 - “首版禁用自定义 HTML/JS”是硬约束；若未来开放，需重新安全评审本文件与 spec 第 9 章，并新增 CSP 例外评审流程。
