@@ -1245,7 +1245,7 @@ curl -sI "https://admin.example.com/assets/<hashed-asset>" \
   | grep -iE '^(HTTP/|cache-control:|content-security-policy:|strict-transport-security:)'
 ```
 
-期望：`content-security-policy` 为管理端策略 `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://media.example.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`；`permissions-policy: camera=(), microphone=(), geolocation=(), payment=()`；`x-frame-options: DENY`；HTML 为 `cache-control: no-store`；`/assets/` 为 `public, max-age=31536000, immutable` 且仍带 CSP/HSTS。同时确认 `/docs`、`/redoc`、`/openapi.json`、`/preview/` 均返回 404（可沿用 9.3 的循环断言）。若管理端返回公开站点 CSP（`img-src 'self' https://media.example.com`、无 `data:`/`blob:`），说明误用了 `security-headers.conf`；若 `img-src` 缺少媒体域，说明 `CMS_MEDIA_BASE_URL` 与模板不一致或前端 meta 尚未完成 handoff；若 `/assets/` 丢失 CSP/HSTS，说明管理端 location 漏 include `cms-admin-security-headers.conf`。
+期望：`content-security-policy` 为管理端策略 `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://media.example.com data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`；`permissions-policy: camera=(), microphone=(), geolocation=(), payment=()`；`x-frame-options: DENY`；HTML 为 `cache-control: no-store`；`/assets/` 为 `public, max-age=31536000, immutable` 且仍带 CSP/HSTS。同时确认 `/docs`、`/redoc`、`/openapi.json`、`/preview/` 均返回 404（可沿用 9.3 的循环断言）。若管理端返回公开站点 CSP（`img-src 'self' https://media.example.com`、无 `data:`/`blob:`），说明误用了 `security-headers.conf`；若 `img-src` 缺少媒体域，说明 `CMS_MEDIA_BASE_URL` 与模板不一致或前端 meta 尚未完成 handoff；若 `/assets/` 丢失 CSP/HSTS，说明管理端 location 漏 include `cms-admin-security-headers.conf`。
 
 ```bash
 # 若采用 Report-Only 灰度，确认报告头存在且强制 CSP 尚未同时启用
@@ -1481,7 +1481,7 @@ grep -n 'X-Robots-Tag' deploy/nginx/preview-headers.conf
 # 公开 API 必须使用固定 no-referrer 的专用片段，且不得回退到标准片段
 grep -n 'Referrer-Policy "no-referrer"' deploy/nginx/public-api-headers.conf
 grep -n 'cms-public-api-headers\.conf' deploy/nginx/site.conf.example
-grep -nE 'img-src .*data: blob: https://media\.example\.com|payment=\(\)' deploy/nginx/admin-security-headers.conf
+grep -nE 'img-src .*https://media\.example\.com data: blob:|payment=\(\)' deploy/nginx/admin-security-headers.conf
 grep -nE 'root /srv/cms/admin/current|try_files \$uri /index\.html|Cache-Control "no-store"|max-age=31536000, immutable' deploy/nginx/admin.conf.example
 grep -nE 'location = /(docs|redoc|openapi\.json) \{ return 404; \}' deploy/nginx/admin.conf.example
 grep -n 'cms-admin-security-headers\.conf' deploy/nginx/admin.conf.example

@@ -148,7 +148,8 @@ admin_csp="$(sed -nE 's/^add_header Content-Security-Policy "(.*)" always;$/\1/p
 [[ -n "$admin_app_csp" && -n "$admin_csp" ]] || fail "无法提取管理端 CSP（$ADMIN_APP_HEADERS / $ADMIN_SECURITY）"
 admin_app_expected_csp="$admin_app_csp"
 if [[ "$admin_app_expected_csp" != *"$ADMIN_MEDIA_ORIGIN"* ]]; then
-  admin_app_expected_csp="$(sed "s|img-src \([^;]*\)|img-src \1 $ADMIN_MEDIA_ORIGIN|" <<<"$admin_app_expected_csp")"
+  # 与 web/admin 的 img-src 顺序保持一致：'self' <媒体域> data: blob:
+  admin_app_expected_csp="$(sed "s|img-src 'self'|img-src 'self' $ADMIN_MEDIA_ORIGIN|" <<<"$admin_app_expected_csp")"
 fi
 if ! admin_csp_diff="$(diff -u <(printf '%s\n' "$admin_app_expected_csp") <(printf '%s\n' "$admin_csp"))"; then
   printf '%s\n' "$admin_csp_diff" >&2
@@ -164,7 +165,7 @@ for header in Strict-Transport-Security X-Content-Type-Options Referrer-Policy X
 done
 grep -q '^add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;' "$ADMIN_SECURITY" \
   || fail "管理端 Permissions-Policy 必须显式关闭 payment"
-grep -Fq "img-src 'self' data: blob: ${ADMIN_MEDIA_ORIGIN}" "$ADMIN_SECURITY" \
+grep -Fq "img-src 'self' ${ADMIN_MEDIA_ORIGIN} data: blob:" "$ADMIN_SECURITY" \
   || fail "管理端 CSP img-src 必须显式包含 $ADMIN_MEDIA_ORIGIN（data:/blob: 仅用于本地预览）"
 if grep -q "img-src[^;]*https:[^/]" "$ADMIN_SECURITY"; then
   fail "管理端 CSP img-src 不得使用 https: 通配；显式媒体域允许"
