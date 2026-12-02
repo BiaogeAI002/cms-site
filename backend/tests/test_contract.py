@@ -158,3 +158,16 @@ def test_site_output_includes_created_at_and_public_article_body_is_bounded() ->
     assert "created_at" in schemas["Site"]["required"]
     body = schemas["PublicArticle"]["allOf"][1]["properties"]["body_html"]
     assert body["maxLength"] == 200_000
+
+
+def test_block_schema_contract_includes_data_and_slot_constraints() -> None:
+    schemas = _schemas(_contract())
+    block_schema = schemas["BlockSchema"]
+    slot_schema = schemas["BlockSlotSchema"]
+    data_requirement = schemas["BlockDataRequirement"]
+
+    assert "data_requirement" in block_schema["required"]
+    assert block_schema["properties"]["data_requirement"]["nullable"] is True
+    assert {"min_items", "max_items", "unique_items"} <= set(slot_schema["required"])
+    assert {"source", "params"} <= set(data_requirement["required"])
+    assert data_requirement["properties"]["source"]["enum"] == ["collection"]

@@ -204,11 +204,48 @@ class SeoMeta(StrictModel):
 
 
 class Block(StrictModel):
-    id: str
+    id: UUID
     type: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,63}$")]
     schema_version: Annotated[str, StringConstraints(pattern=r"^[0-9]+\.[0-9]+$")]
     config: dict[str, Any]
     slots: dict[str, list[Block]] = Field(default_factory=dict)
+
+
+class BlockDataRequirement(OutputModel):
+    source: Literal["collection"]
+    collection: str | None = None
+    limit: int | None = Field(default=None, ge=0)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class BlockSlotSchema(OutputModel):
+    name: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+    description: str = Field(max_length=300)
+    allowed_types: list[str] | None = None
+    min_items: int = Field(default=0, ge=0)
+    max_items: int = Field(default=50, ge=0)
+    unique_items: bool = False
+
+
+class BlockSchemaView(OutputModel):
+    type: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,63}$")]
+    schema_version: Annotated[str, StringConstraints(pattern=r"^[0-9]+\.[0-9]+$")]
+    title: str = Field(max_length=80)
+    description: str = Field(max_length=500)
+    category: str = Field(max_length=40)
+    config_schema: dict[str, Any]
+    slots: list[BlockSlotSchema] = Field(max_length=20)
+    data_requirement: BlockDataRequirement | None = None
+    deprecated: bool
+
+
+class BlockSchemaList(OutputModel):
+    items: list[BlockSchemaView]
+
+
+class PageBlocksUpdateRequest(StrictModel):
+    blocks: list[Block] = Field(max_length=200)
+    revision: int = Field(ge=1)
 
 
 class PageSummary(OutputModel):

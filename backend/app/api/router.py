@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from app.api import auth, content, media
+from app.cms.composition.api import router as blocks_router
 from app.security.dependencies import require_csrf, require_session
 
 management_router = APIRouter(
@@ -14,3 +15,4 @@ management_router = APIRouter(
 management_router.include_router(auth.protected_router)
 management_router.include_router(content.router)
 management_router.include_router(media.router)
+management_router.include_router(blocks_router)

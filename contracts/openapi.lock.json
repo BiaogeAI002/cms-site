@@ -508,6 +508,36 @@
         ],
         "type": "object"
       },
+      "BlockDataRequirement": {
+        "properties": {
+          "collection": {
+            "maxLength": 80,
+            "nullable": true,
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": {
+            "description": "数据来源类别；解析由前端 BlockDataResolver 完成，后端不注入数据。",
+            "enum": [
+              "collection"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "params"
+        ],
+        "type": "object"
+      },
       "BlockSchema": {
         "properties": {
           "category": {
@@ -518,6 +548,15 @@
             "additionalProperties": true,
             "description": "用于编辑器表单与保存校验的 JSON Schema。",
             "type": "object"
+          },
+          "data_requirement": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlockDataRequirement"
+              }
+            ],
+            "description": "动态区块的取数声明；null 表示不需要额外数据。",
+            "nullable": true
           },
           "deprecated": {
             "type": "boolean"
@@ -554,6 +593,7 @@
           "category",
           "config_schema",
           "slots",
+          "data_requirement",
           "deprecated"
         ],
         "type": "object"
@@ -586,14 +626,32 @@
             "maxLength": 300,
             "type": "string"
           },
+          "max_items": {
+            "default": 50,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "min_items": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
           "name": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
             "type": "string"
+          },
+          "unique_items": {
+            "default": false,
+            "description": "为 true 时，同一槽位不得出现 type/version/config 完全相同的子区块。",
+            "type": "boolean"
           }
         },
         "required": [
           "name",
-          "description"
+          "description",
+          "min_items",
+          "max_items",
+          "unique_items"
         ],
         "type": "object"
       },
@@ -5376,6 +5434,6 @@
   "x-lock": {
     "generator": "scripts/generate_openapi_lock.py",
     "source": "contracts/openapi.yaml",
-    "source_sha256": "9aaf018c5172445f16cacecbfe63271c0c7978c0960e1255f9a7dffcee3519e0"
+    "source_sha256": "885b63c5925d08974c6c3edc9914d5a10ba178bc669ace03a487f1e2c1dcd950"
   }
 }

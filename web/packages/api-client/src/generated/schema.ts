@@ -1021,12 +1021,26 @@ export interface components {
             };
             type: string;
         };
+        BlockDataRequirement: {
+            collection?: string | null;
+            limit?: number | null;
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * @description 数据来源类别；解析由前端 BlockDataResolver 完成，后端不注入数据。
+             * @enum {string}
+             */
+            source: "collection";
+        };
         BlockSchema: {
             category: string;
             /** @description 用于编辑器表单与保存校验的 JSON Schema。 */
             config_schema: {
                 [key: string]: unknown;
             };
+            /** @description 动态区块的取数声明；null 表示不需要额外数据。 */
+            data_requirement: components["schemas"]["BlockDataRequirement"] | null;
             deprecated: boolean;
             description: string;
             schema_version: string;
@@ -1041,7 +1055,16 @@ export interface components {
             /** @description 允许放入该槽位的区块类型；null 表示不限制。 */
             allowed_types?: string[] | null;
             description: string;
+            /** @default 50 */
+            max_items: number;
+            /** @default 0 */
+            min_items: number;
             name: string;
+            /**
+             * @description 为 true 时，同一槽位不得出现 type/version/config 完全相同的子区块。
+             * @default false
+             */
+            unique_items: boolean;
         };
         Channel: {
             created_at: components["schemas"]["Timestamp"];

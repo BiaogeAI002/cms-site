@@ -13,8 +13,10 @@ from urllib.parse import unquote, urlsplit
 
 import nh3
 from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.cms.composition.validation import validate_page_blocks
 from app.errors import ApiError, ErrorCode
 from app.models import (
     Article,
@@ -50,6 +52,7 @@ from app.schemas import (
     NavigationUpdateRequest,
     NavigationView,
     NavItem,
+    PageBlocksUpdateRequest,
     PageCreateRequest,
     PageDetail,
     PageList,
@@ -422,6 +425,19 @@ def _validate_revision(current: int, expected: int) -> None:
         )
 
 
+def _flush_revision(db: Session) -> None:
+    """将同一资源的并发修订写入收敛为稳定的 409，而不是暴露数据库异常。"""
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            details={"reason": "REVISION_CONFLICT"},
+        ) from exc
+
+
 def _content_paths_for_channels(db: Session, site_id: uuid.UUID, channels: list[Channel]) -> None:
     channel_ids = [channel.id for channel in channels]
     if not channel_ids:
@@ -704,6 +720,101 @@ def _set_content_path(
     return row
 
 
+def _validate_block_media_and_urls(
+    db: Session,
+    site_id: uuid.UUID,
+    blocks: list[dict[str, Any]],
+) -> set[tuple[uuid.UUID, str]]:
+    references: set[tuple[uuid.UUID, str]] = set()
+
+    def visit(value: Any, path: str) -> None:
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                visit(item, f"{path}.{index}")
+            return
+        if not isinstance(value, dict):
+            return
+
+        for key, item in value.items():
+            item_path = f"{path}.{key}" if path else key
+            if key.endswith("_media_id") and isinstance(item, str) and item:
+                media_id = _parse_uuid(item)
+                media = db.scalar(
+                    select(Media).where(
+                        Media.site_id == site_id,
+                        Media.id == media_id,
+                        Media.status == "ready",
+                        Media.deleted_at.is_(None),
+                    )
+                )
+                if media is None:
+                    raise ApiError(
+                        422,
+                        ErrorCode.VALIDATION_ERROR,
+                        details={"field": "blocks", "reason": "BLOCK_MEDIA_NOT_FOUND"},
+                    )
+                references.add((media.id, item_path))
+            elif key in {"href", "cta_href", "src", "image_url"} and isinstance(item, str):
+                decoded = unquote(item).strip()
+                parsed = urlsplit(decoded)
+                if (
+                    not decoded
+                    or "\\" in decoded
+                    or decoded.startswith("//")
+                    or parsed.username is not None
+                    or parsed.password is not None
+                    or not (
+                        (not parsed.scheme and not parsed.netloc and decoded.startswith("/"))
+                        or (parsed.scheme == "https" and bool(parsed.netloc))
+                    )
+                ):
+                    raise ApiError(
+                        422,
+                        ErrorCode.VALIDATION_ERROR,
+                        details={"field": "blocks", "reason": "BLOCK_URL_UNSAFE"},
+                    )
+                if key in {"src", "image_url"}:
+                    storage_key = basename(parsed.path)
+                    media = db.scalar(
+                        select(Media).where(
+                            Media.site_id == site_id,
+                            Media.storage_key == storage_key,
+                            Media.deleted_at.is_(None),
+                        )
+                    )
+                    if media is not None:
+                        references.add((media.id, item_path))
+            visit(item, item_path)
+
+    visit(blocks, "blocks")
+    return references
+
+
+def _replace_page_media_refs(
+    db: Session,
+    site_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    references: set[tuple[uuid.UUID, str]],
+) -> None:
+    db.execute(
+        delete(MediaReference).where(
+            MediaReference.site_id == site_id,
+            MediaReference.source_type == "page_revision",
+            MediaReference.source_id == revision_id,
+        )
+    )
+    for media_id, field_path in references:
+        db.add(
+            MediaReference(
+                site_id=site_id,
+                source_type="page_revision",
+                source_id=revision_id,
+                field_path=field_path,
+                media_id=media_id,
+            )
+        )
+
+
 def _enforce_owner(actor: Actor, owner_id: uuid.UUID) -> None:
     if actor.role == "author" and owner_id != actor.membership_id:
         raise ApiError(
@@ -713,10 +824,36 @@ def _enforce_owner(actor: Actor, owner_id: uuid.UUID) -> None:
         )
 
 
+def _assert_content_editable(status: str) -> None:
+    """按 SM-001 阻止待审锁定与已下线内容被编辑。"""
+    if status == "pending_review":
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            details={"reason": "CONTENT_PENDING_REVIEW"},
+        )
+    if status == "offline":
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            details={"reason": "CONTENT_OFFLINE"},
+        )
+    if status not in {"draft", "approved", "published"}:
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            details={"reason": "CONTENT_STATUS_NOT_EDITABLE"},
+        )
+
+
 def _page_row(
-    db: Session, site_id: uuid.UUID, page_id: uuid.UUID
+    db: Session,
+    site_id: uuid.UUID,
+    page_id: uuid.UUID,
+    *,
+    for_update: bool = False,
 ) -> tuple[Page, PageRevision, ContentPath]:
-    row = db.execute(
+    statement = (
         select(Page, PageRevision, ContentPath)
         .join(
             PageRevision,
@@ -733,7 +870,10 @@ def _page_row(
             Page.id == page_id,
             Page.deleted_at.is_(None),
         )
-    ).one_or_none()
+    )
+    if for_update:
+        statement = statement.with_for_update()
+    row = db.execute(statement).one_or_none()
     if row is None:
         raise ApiError(404, ErrorCode.NOT_FOUND)
     return row
@@ -856,8 +996,9 @@ def update_page(
     request: PageUpdateRequest,
     request_id: str,
 ) -> PageDetail:
-    page, current, registry = _page_row(db, actor.site_id, page_id)
+    page, current, registry = _page_row(db, actor.site_id, page_id, for_update=True)
     _enforce_owner(actor, page.owner_id)
+    _assert_content_editable(page.status)
     _validate_revision(page.revision, request.revision)
     channel = (
         _channel_for_content(db, actor.site_id, _parse_uuid(request.channel_id))
@@ -887,7 +1028,7 @@ def update_page(
         created_by=actor.membership_id,
     )
     db.add(new_revision)
-    db.flush()
+    _flush_revision(db)
     page.current_revision_id = new_revision.id
     page.revision = new_revision.revision_number
     page.status = "draft"
@@ -896,6 +1037,58 @@ def update_page(
     _audit(db, actor, request_id, "page.updated", "page", page.id)
     db.commit()
     return _page_detail(page, new_revision, registry)
+
+
+def save_page_blocks(
+    db: Session,
+    actor: Actor,
+    page_id: uuid.UUID,
+    request: PageBlocksUpdateRequest,
+    request_id: str,
+) -> PageDetail:
+    page, current, registry_row = _page_row(db, actor.site_id, page_id, for_update=True)
+    _enforce_owner(actor, page.owner_id)
+    _assert_content_editable(page.status)
+    _validate_revision(page.revision, request.revision)
+    normalized_blocks = validate_page_blocks(
+        request.blocks,
+        existing_blocks=current.blocks,
+    )
+    media_refs = _validate_block_media_and_urls(
+        db,
+        actor.site_id,
+        normalized_blocks,
+    )
+    revision = PageRevision(
+        site_id=actor.site_id,
+        page_id=page.id,
+        revision_number=page.revision + 1,
+        channel_id=current.channel_id,
+        title=current.title,
+        slug=current.slug,
+        blocks=normalized_blocks,
+        seo=current.seo,
+        content_hash=_hash_json(
+            {
+                "title": current.title,
+                "slug": current.slug,
+                "channel_id": str(current.channel_id),
+                "blocks": normalized_blocks,
+                "seo": current.seo,
+            }
+        ),
+        created_by=actor.membership_id,
+    )
+    db.add(revision)
+    _flush_revision(db)
+    page.current_revision_id = revision.id
+    page.revision = revision.revision_number
+    page.status = "draft"
+    page.updated_at = _now()
+    _replace_page_media_refs(db, actor.site_id, revision.id, media_refs)
+    _audit(db, actor, request_id, "page.blocks_updated", "page", page.id)
+    db.commit()
+    return _page_detail(page, revision, registry_row)
 
 
 def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) -> None:
@@ -936,9 +1129,13 @@ def _active_tags(db: Session, site_id: uuid.UUID, tag_ids: list[uuid.UUID]) -> l
 
 
 def _article_row(
-    db: Session, site_id: uuid.UUID, article_id: uuid.UUID
+    db: Session,
+    site_id: uuid.UUID,
+    article_id: uuid.UUID,
+    *,
+    for_update: bool = False,
 ) -> tuple[Article, ArticleRevision, ContentPath, User]:
-    row = db.execute(
+    statement = (
         select(Article, ArticleRevision, ContentPath, User)
         .join(
             ArticleRevision,
@@ -964,7 +1161,10 @@ def _article_row(
             Article.id == article_id,
             Article.deleted_at.is_(None),
         )
-    ).one_or_none()
+    )
+    if for_update:
+        statement = statement.with_for_update()
+    row = db.execute(statement).one_or_none()
     if row is None:
         raise ApiError(404, ErrorCode.NOT_FOUND)
     article, revision, registry, author = row
@@ -1227,7 +1427,7 @@ def create_article(
         created_by=actor.membership_id,
     )
     db.add(revision)
-    db.flush()
+    _flush_revision(db)
     article.current_revision_id = revision.id
     _replace_tags(db, actor.site_id, revision.id, request.tag_ids)
     _replace_article_media_refs(db, actor.site_id, revision.id, cover_id, body)
@@ -1253,8 +1453,11 @@ def update_article(
     request: ArticleUpdateRequest,
     request_id: str,
 ) -> ArticleDetail:
-    article, current, registry, author = _article_row(db, actor.site_id, article_id)
+    article, current, registry, author = _article_row(
+        db, actor.site_id, article_id, for_update=True
+    )
     _enforce_owner(actor, article.author_id)
+    _assert_content_editable(article.status)
     _validate_revision(article.revision, request.revision)
     channel = (
         _channel_for_content(db, actor.site_id, _parse_uuid(request.channel_id))
