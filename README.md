@@ -10,7 +10,7 @@ M0（范围与契约冻结）已完成：
 - 正式规格：`docs/spec.md` 覆盖 MVP 范围、非目标、角色权限矩阵、内容模型、区块协议、状态机、SEO、安全与验收标准。
 - API 契约：`contracts/openapi.yaml`（61 个操作）+ 确定性锁文件 `contracts/openapi.lock.json`。
 - 追踪链：`docs/traceability.json`（F → WF → SM → CMP → API → AC → 测试），`covered` 验收标准由 JUnit 实际执行记录对账，非状态型工作流必须给出理由码。
-- CI 门禁：ruff、mypy、pytest + JUnit、行/分支覆盖率各 ≥ 80% 硬门禁、契约覆盖检查、追踪链检查。
+- CI 门禁：ruff、mypy、pytest + JUnit、行/分支覆盖率各 ≥ 80% 硬门禁、契约覆盖检查、追踪链检查、Vue/pnpm 全套检查、组件覆盖率、Gitleaks 与 Python 依赖审计，并由 `ci-gate` 统一阻断。
 
 M0 不包含业务端点实现；除 `/healthz` 外的接口按契约在 M1–M3 落地。
 
@@ -53,7 +53,7 @@ M0 不包含业务端点实现；除 `/healthz` 外的接口按契约在 M1–M3
 │   ├── check_contract.py           # 契约 lint、锁文件与运行时 path/method 覆盖检查
 │   ├── check_coverage.py           # 行/分支覆盖率硬门禁
 │   └── check_traceability.py       # 追踪链、状态机理由与 JUnit 对账
-├── web/                            # 前端占位（M2 开始）
+├── web/                            # Vue 3 管理端、公开站点、组件包与 API client
 ├── reports/                        # pytest JUnit 等本地/CI 产物（不提交）
 ├── .github/workflows/ci.yml        # PR 门禁
 ├── Makefile
@@ -97,6 +97,22 @@ make migrate
 | `make revision m="描述"` | 生成新的 Alembic 迁移 |
 | `make dev` | 启动本地开发服务器 |
 
+前端命令在 `web/` 下执行：
+
+```bash
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm test:coverage
+pnpm coverage:changed
+pnpm build
+pnpm test:visual
+pnpm check:api
+```
+
+CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `coverage:changed` 后，CI 自动启用 `blocks`/`ui` 的 line、branch 和 changed coverage 90% 硬门禁；视觉回归脚本存在时同样自动执行 Hero/列表/页脚 × 375/768/1440。覆盖率不能替代行为断言。
+
 ## 契约覆盖检查与追踪链
 
 1. 修改 `contracts/openapi.yaml`；每个操作必须带唯一 `x-trace-id`、`x-required-permission`、tags、成功响应 schema、按能力声明的业务错误码（401/403/404/409/412/413/415/422/429）和统一 `default` 错误响应。所有可并发修改资源和 Update/Move 请求必须包含 `revision`；发布与回滚必须携带 `Idempotency-Key`。
@@ -104,9 +120,9 @@ make migrate
 3. 同步 `docs/traceability.json` 中的 API 记录与上下游引用；非状态型工作流填写 `no_state_machine_reason`。
 4. 执行 `make check`。CI 会在内存中重建锁文件内容并逐字节比较，同时检查运行时 path/method 是否已被契约覆盖。
 
-需要区分：M0 的 `check_contract.py` 是**契约覆盖检查**（规范校验、锁文件同步、运行时 path/method ⊆ 契约），**不是**前端生成类型的零漂移检查。M2 前端出现后，CI 再增加“由 `openapi.lock.json` 生成 TypeScript 类型并 `git diff --exit-code`”的零漂移门禁；字段级契约测试也随实现端点补齐。详见 `docs/spec.md` 11.7。
+需要区分：`check_contract.py` 是**契约覆盖检查**（规范校验、锁文件同步、运行时 path/method ⊆ 契约）；`web` job 的 `pnpm check:api` 负责从 `openapi.lock.json` 生成 TypeScript 类型并验证零漂移。字段级契约测试随实现端点补齐。详见 `docs/spec.md` 11.7。
 
-`covered` 验收标准必须绑定 pytest nodeid，并由 `reports/junit.xml` 中的实际执行记录对账；CI 脚本类门禁使用 `gate` 状态，不能冒充测试覆盖。三级门禁、真实 MySQL 迁移往返、前端门禁、视觉回归与核心 E2E 的落地阶段见 `docs/spec.md` 11.8。
+`covered` 验收标准必须绑定 pytest nodeid，并由 `reports/junit.xml` 中的实际执行记录对账；CI 脚本类门禁使用 `gate` 状态，不能冒充测试覆盖。三级门禁、真实 MySQL 迁移往返、前端门禁、视觉回归与核心 E2E 的落地阶段见 `docs/ci-gates.md`。
 
 追踪链编号规则与变更流程见 `docs/spec.md` 第 11 章；本地开发细节见 `DEVELOPMENT.md`。
 
