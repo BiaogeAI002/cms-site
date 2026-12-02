@@ -112,12 +112,47 @@ make check           # 与 CI 相同：lint + typecheck + 覆盖率 + 契约覆�
 
 ## 9. CI 与三级门禁
 
-`.github/workflows/ci.yml` 在 PR 与 main push 时运行两个并行任务：
+`.github/workflows/ci.yml` 在 PR 与 main push 时运行以下任务，`ci-gate` 汇总全部结果，任一必需任务非 success 即整体变红：
 
 - `quality`：ruff lint、ruff format check、mypy、pytest（生成 `coverage.json` 与 JUnit）、`check_coverage.py` 行/分支阈值检查。
 - `contract`：先跑 pytest 生成 JUnit 证据，再执行 `check_contract.py`（契约覆盖检查）与 `check_traceability.py`（JUnit 对账与禁止跳过用例）。
+- `web`：前端 lint、typecheck、单测与覆盖率、构建、生成 API 类型零漂移检查。
+- `mysql-migrations`：真实 MySQL 8.4 上的迁移往返、`alembic check` 漂移检查与 MySQL 并发/租约测试。
+- `secret_scan`：gitleaks 扫描变更历史中的密钥。
+- `dependency_audit`：审计 `requirements.lock` 中的已知漏洞。
+- `supply_chain`：生成 CycloneDX SBOM 并上传 artifact `sbom-cyclonedx`。
+- `ci-gate`：要求以上任务全部 success。
 
-任何一步失败即红。合并前必须两个任务全绿，并保证分支与 `main` 同步、无冲突。
+合并前必须全部任务全绿，并保证分支与 `main` 同步、无冲突。
+
+### Python 依赖安装
+
+`quality`、`contract`、`mysql-migrations` 三个任务都从 `requirements.lock` 安装，pip 缓存键也指向该锁文件：
+
+```bash
+python -m pip install --upgrade pip
+pip install --require-hashes -r requirements.lock
+pip install -e . --no-deps
+```
+
+`--require-hashes` 保证安装的每个包都与锁文件中的版本和哈希完全一致；`--no-deps` 让项目本体只做构建安装，不再由 pip 重新解析依赖。
+
+锁文件由 uv 生成：
+
+```bash
+uv pip compile pyproject.toml --extra dev --python-version 3.11 --generate-hashes --output-file requirements.lock
+```
+
+锁范围是 `[project].dependencies` 与 `[project.optional-dependencies].dev`（运行时依赖 + 开发/测试/审计工具），面向 Python 3.11。`[build-system]` 中的 setuptools/wheel 只用于 pip 创建隔离构建环境：setuptools 同时通过 dev extra 锁在文件内，wheel 不进入运行环境，因此不出现在锁文件中。
+
+### 供应链检查分工
+
+- `dependency_audit`（`security / Python dependency audit`）：执行 `pip-audit -r requirements.lock --strict --vulnerability-service osv`，审计锁文件中的已知漏洞。
+- `supply_chain`（`security / supply chain (SBOM)`）：只负责用 `cyclonedx-py requirements requirements.lock` 生成 SBOM，并上传 artifact `sbom-cyclonedx`，不再重复做漏洞审计。
+
+两者通过 `uvx` 固定版本运行（pip-audit 2.9.0、cyclonedx-bom 9.0.2），无需在 CI 中预装。
+
+修改 `pyproject.toml` 依赖后必须重新生成并提交 `requirements.lock`，否则 CI 仍会按旧锁文件安装，导致依赖缺失或版本不一致。
 
 门禁分层与落地阶段见 `docs/spec.md` 11.8：M0 固化 PR 级门禁；M1 首个业务 PR 前补真实 MySQL 迁移往返与 nightly；M2 加前端门禁与生成类型零漂移；M3 加视觉回归与核心 E2E。
 
