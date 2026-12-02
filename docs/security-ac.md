@@ -342,10 +342,10 @@
 | AC-SEC-17 | 无 | 新增 | 建议 spec 新增审计 AC；当前编号至 AC-034，新增需从 AC-035 起 |
 | AC-SEC-18 | 无 | 新增 | 建议 spec 新增保留与去敏 AC（AC-035 起） |
 | AC-SEC-19 | 无 | 新增 | 建议 spec 新增 CSP 与安全响应头 AC（AC-035 起） |
-| AC-SEC-20 | AC-034（部分） | 补充 | 生产文档关闭与 no-store 并入 AC-034 或新增 AC |
-| AC-SEC-21 | AC-023 | 扩展 | 在 AC-023 的 CI 门禁中增加安全扫描 job |
+| AC-SEC-20 | AC-034（部分） | 部分覆盖 | 生产文档关闭与 no-store 并入 AC-034 或新增 AC |
+| AC-SEC-21 | AC-023 | 扩展 | AC-023 的 gate 现绑定 `scripts/check_contract.py` 与 `scripts/check_traceability.py`；Gitleaks / pip-audit 已在 CI，尚未绑定 AC gate，建议补绑定 |
 | AC-SEC-22 | 无 | 新增 | 建议 spec 新增依赖与构建供应链 AC（AC-035 起） |
-| AC-SEC-23 | AC-034（部分） | 补充 | Cookie/CORS 等启动期校验已由 AC-034 覆盖；其余环境校验建议补充 |
+| AC-SEC-23 | AC-034（部分） | 部分覆盖 | Cookie/CORS 等启动期校验已由 AC-034 覆盖；其余环境校验建议补充 |
 | AC-SEC-24 | AC-024 | 覆盖 | spec 11.5 引用本文件 |
 
 spec 现行 AC-001~AC-034 已冻结；本文件建议的新增项需从 AC-035 起编号，并在 `docs/spec.md` 与 `docs/traceability.json` 同步登记。

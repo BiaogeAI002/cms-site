@@ -1,6 +1,6 @@
 # cms-site CI 门禁
 
-状态：M0 PR 级门禁已在 CI 中落地（`quality` + `contract`）；M1–M5 门禁按里程碑补齐。
+状态：M0 PR 级门禁已在 CI 中落地：`quality`、`contract`、`web`、`secret_scan`、`dependency_audit`、`mysql-migrations` 由 `ci-gate` 汇总阻断；M1–M5 增量门禁按里程碑补齐。
 适用仓库：`BiaogeAI002/cms-site`
 适用范围：FastAPI 后端、Vue 3 管理端、公开站点、组件包、SSG 发布产物、OpenAPI 契约与追踪链
 
@@ -60,7 +60,7 @@ CI 的结论只有两种：
 - 所有前端 workspace 的 lint、typecheck、test、build；
 - 契约锁、运行时契约、生成类型三方零漂移；
 - 追踪链全量检查；
-- 关键区块在 375、768、1440 三个宽度的视觉回归；
+- 6 个关键区块（导航、Hero、富文本、图片、列表、页脚）在 375、768、1440 三个宽度共 18 张基线的视觉回归；
 - 核心 E2E；
 - 从契约与追踪链生成验收证据清单，所有 P0 验收项必须有执行结果。
 
@@ -83,7 +83,7 @@ CI 的结论只有两种：
 
 ### 2.4 M5：门禁补齐与安全验收
 
-M1–M4 的增量门禁（真实 MySQL 迁移往返、nightly、前端零漂移、视觉回归、核心 E2E、发布演练）在对应里程碑启用后，由 M5 统一收口：
+M1–M4 期间新增的增量门禁（nightly、核心 E2E、发布演练等）在对应里程碑启用后，由 M5 统一收口；`quality`、`contract`、`web`、`secret_scan`、`dependency_audit`、`mysql-migrations` 与 `ci-gate` 已在 M0 落地：
 
 - 所有 required check 在 M5 前全部启用并纳入分支保护，不允许长期以 `not_run` 或“未启用”状态存在；
 - `docs/security-ac.md` 的 P0/P1 项全部有执行证据并关闭；
@@ -294,7 +294,7 @@ pnpm -r run build
 - [ ] Web 内 coverage 与 changed-coverage 脚本已提供，CI 只负责调用其结果。
 - [ ] `web` job 已执行 lint、typecheck、test:coverage、coverage:changed、build、视觉回归和 API 类型零漂移。
 - [ ] Gitleaks 与 Python 依赖审计已接入，并由 `ci-gate` 汇总阻断。
-- [ ] 视觉回归已执行 9 张固定基线；E2E 工作流位置已规划并在测试脚手架落地后启用。
+- [ ] 视觉回归已执行 18 张固定基线（6 区块 × 3 宽度）；E2E 工作流位置已规划并在测试脚手架落地后启用。
 - [ ] PR 模板要求填写摘要、假设、未决项、执行命令、结果和 `not_run`。
 - [ ] 任何 skipped、neutral、cancelled 或缺失 required check 均不能形成绿色汇总。
 

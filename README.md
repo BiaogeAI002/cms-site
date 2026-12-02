@@ -116,7 +116,7 @@ pnpm test:visual
 pnpm check:api
 ```
 
-CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `coverage:changed` 后，CI 自动启用 `blocks`/`ui` 的 line、branch 和 changed coverage 90% 硬门禁；视觉回归脚本存在时同样自动执行 Hero/列表/页脚 × 375/768/1440。覆盖率不能替代行为断言。
+CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `coverage:changed` 后，CI 自动启用 `blocks`/`ui` 的 line、branch 和 changed coverage 90% 硬门禁；视觉回归脚本存在时同样自动执行导航、Hero、富文本、图片、列表、页脚 × 375/768/1440（18 张基线）。覆盖率不能替代行为断言。
 
 ## 契约覆盖检查与追踪链
 
@@ -152,3 +152,4 @@ CI 先执行现有 `pnpm test`。PR #9 合入并提供 `test:coverage` 与 `cove
 | M2 | Vue 3 管理端、区块编辑器、文章编辑器、媒体库 |
 | M3 | 发布 Worker、SSG、预览、SEO、sitemap/robots/301 |
 | M4 | 上线加固、可观测性、性能与备份演练 |
+| M5 | 门禁补齐与安全验收：required check 全量启用、P0/P1 安全 AC 关闭、证据归档 |

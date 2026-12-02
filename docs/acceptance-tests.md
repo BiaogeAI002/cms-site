@@ -267,7 +267,7 @@
 - 前置数据：M0 应用与错误处理中间件
 - 步骤：触发 404、422 与未预期 500；比较响应体 `request_id` 与 `X-Request-ID` 头。
 - 预期结果：错误结构为 `{error:{code,message,details,request_id}}`；500 不包含异常文本或 SQL；响应头 `X-Request-ID` 与响应体一致。
-- 证据形式：已有 pytest 用例：`test_not_found_uses_unified_error_envelope`、`test_validation_error_hides_raw_input`、`test_unexpected_error_returns_internal_error_without_leak`。
+- 证据形式：已有 pytest 用例：`test_not_found_uses_unified_error_envelope`、`test_validation_error_hides_raw_input`、`test_unexpected_error_returns_internal_error_without_leak`、`test_error_details_are_filtered_by_allowlist`。
 - 状态：covered（M0）
 
 ### AC-023 契约锁、运行时覆盖与追踪链完整（M0 门禁）
@@ -583,6 +583,6 @@ F-005 页面与区块装配
 | GAP-03 | 损坏图片、超尺寸图片的拒绝状态码未在规格中固定（413/415/422 均可解释） | AC-005 断言需选择具体状态码 | 建议统一为 422 `VALIDATION_ERROR`，超限文件仍用 413 |
 | GAP-04 | 部分 AC 验证文字与规格不完全一致：AC-018 未提 title 70 字符/description 300 字符截断；AC-019 未提 `/admin/` 与 Sitemap 行；AC-014 未提 24 小时幂等窗口 | 验收可能遗漏规格要求 | 已解决：AC-014/AC-018/AC-019 的验证步骤已包含对应规格要求 |
 | GAP-05 | 站点隔离用例需要第二个站点，但 MVP 无站点管理 API | 测试夹具需直接写库创建 `site_b` | 确认测试夹具写库可接受；仅限测试环境 |
-| GAP-06 | M0 CI 不含 MySQL 8（A-09 测试不依赖真实 MySQL），而组件/E2E 用例需要真实库 | M1 起需要新增集成测试 CI job（Docker MySQL + Alembic 迁移） | M1 计划中明确加入 |
+| GAP-06 | M0 CI 不含 MySQL 8（A-09 测试不依赖真实 MySQL），而组件/E2E 用例需要真实库 | M1 起需要新增集成测试 CI job（Docker MySQL + Alembic 迁移） | 已解决：`mysql-migrations` job 已执行 upgrade → downgrade base → upgrade → check 往返与单一 head 校验 |
 | GAP-07 | 预览 TTL 30 分钟需要可注入时钟或可配置 TTL | AC-013 才能稳定测试过期 | 实现时提供夹具可注入时钟或测试配置覆盖 |
 | GAP-08 | `docs/security-ac.md` 尚未合并 | 第 8 章交叉引用暂时无法回填 | 已解决：security-ac.md 已合并；第 8 章交叉引用已按 AC-SEC 章节回填 |
