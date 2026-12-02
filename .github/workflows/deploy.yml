@@ -1,0 +1,400 @@
+# 公开站点生产构建与部署流水线。
+#
+# 当前只允许手动触发，并只执行 dry-run：
+# - build 使用 build:release + CMS_SITE_SNAPSHOT，禁止演示放行开关；
+# - deploy-dry-run 校验构建产物与校验和，不连接任何服务器；
+# - deploy-production 是预留扩展点，默认关闭，启用后也会在占位步骤显式失败。
+#
+# 自动触发（workflow_run）要等发布链路上传快照 artifact 后再启用，
+# 接入方式与所需 secrets/vars 见 docs/deployment.md 7.2。
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_mode:
+        description: "dry-run 只校验构建与产物；production 为预留扩展点"
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - production
+      snapshot_source:
+        description: "artifact 从发布链路下载真实快照；sample 仅 dry-run 使用仓库演示快照验证流水线"
+        required: true
+        default: artifact
+        type: choice
+        options:
+          - artifact
+          - sample
+      snapshot_run_id:
+        description: "提供发布快照 artifact 的 workflow run id；snapshot_source=artifact 时必填"
+        required: false
+        type: string
+      snapshot_artifact_name:
+        description: "发布快照 artifact 名称"
+        required: false
+        default: cms-site-release-snapshot
+        type: string
+      site_base_url:
+        description: "公开站点绝对地址，写入 canonical、sitemap.xml 与 robots.txt"
+        required: false
+        default: https://www.example.com
+        type: string
+
+permissions:
+  contents: read
+  # 从 snapshot_run_id 对应的 workflow run 下载发布快照 artifact。
+  actions: read
+
+# 部署不能被新 push 取消；同 ref 的多次部署串行执行。
+concurrency:
+  group: deploy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build public site (build:release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate dispatch inputs
+        env:
+          DEPLOY_MODE: ${{ inputs.deploy_mode }}
+          SNAPSHOT_SOURCE: ${{ inputs.snapshot_source }}
+          SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id }}
+          SNAPSHOT_ARTIFACT_NAME: ${{ inputs.snapshot_artifact_name }}
+          SITE_BASE_URL: ${{ inputs.site_base_url }}
+          DEPLOY_ENABLED: ${{ vars.CMS_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          case "$DEPLOY_MODE" in
+            dry-run|production) ;;
+            *) echo "::error::未知 deploy_mode=$DEPLOY_MODE"; exit 1 ;;
+          esac
+          case "$SNAPSHOT_SOURCE" in
+            artifact|sample) ;;
+            *) echo "::error::未知 snapshot_source=$SNAPSHOT_SOURCE"; exit 1 ;;
+          esac
+          # 生产模式只接受发布链路导出的真实快照，演示快照只能用于 dry-run 验证流水线。
+          # 生产模式在 build/preflight 就检查总开关；否则 deploy-production 会被 job-level if
+          # 跳过，而 build/deploy-dry-run 仍成功，workflow 整体变绿，形成“假部署”。
+          if [ "$DEPLOY_MODE" = "production" ] && [ "${DEPLOY_ENABLED:-}" != "true" ]; then
+            echo "::error title=生产部署未启用::deploy_mode=production 需要 repository variable CMS_DEPLOY_ENABLED=true；当前值：'${DEPLOY_ENABLED:-<unset>}'。build 阶段直接失败，避免 production job 被跳过而其余 job 绿灯。"
+            exit 1
+          fi
+          if [ "$DEPLOY_MODE" = "production" ] && [ "$SNAPSHOT_SOURCE" != "artifact" ]; then
+            echo "::error title=生产构建拒绝演示快照::production 只能使用 snapshot_source=artifact"
+            exit 1
+          fi
+          if [ "$SNAPSHOT_SOURCE" = "artifact" ]; then
+            if ! [[ "$SNAPSHOT_RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error title=缺少快照来源::snapshot_source=artifact 时 snapshot_run_id 必须是数字 run id"
+              exit 1
+            fi
+            if ! [[ "$SNAPSHOT_ARTIFACT_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::snapshot_artifact_name 只允许字母、数字、点、下划线和连字符"
+              exit 1
+            fi
+          fi
+          if [ "$SNAPSHOT_SOURCE" = "sample" ] && [ "$DEPLOY_MODE" != "dry-run" ]; then
+            echo "::error::sample 快照只允许 dry-run"
+            exit 1
+          fi
+          if ! [[ "$SITE_BASE_URL" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::site_base_url 必须是 https:// 绝对地址"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v4.4.0
+        with:
+          version: 10.29.2
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: 22.22.1
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate snapshot run source
+        if: inputs.snapshot_source == 'artifact'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.snapshot_run_id }}
+        run: |
+          set -euo pipefail
+          if ! run_json="$(gh api "repos/$REPO/actions/runs/$RUN_ID")"; then
+            echo "::error title=快照 run 不可访问::run $RUN_ID 不存在、不属于 $REPO，或 token 缺少 actions:read"
+            exit 1
+          fi
+          run_repo="$(jq -r '.repository.full_name' <<<"$run_json")"
+          run_branch="$(jq -r '.head_branch // ""' <<<"$run_json")"
+          run_status="$(jq -r '.status // ""' <<<"$run_json")"
+          run_conclusion="$(jq -r '.conclusion // ""' <<<"$run_json")"
+          if [ "$run_repo" != "$REPO" ]; then
+            echo "::error title=快照 run 来源错误::run $RUN_ID 属于 $run_repo，不是 $REPO"
+            exit 1
+          fi
+          if [ "$run_branch" != "main" ]; then
+            echo "::error title=快照 run 不是 main::run $RUN_ID 的 head_branch=$run_branch；只接受 main 上的成功 run，避免 PR/分支产物进入发布"
+            exit 1
+          fi
+          if [ "$run_status" != "completed" ] || [ "$run_conclusion" != "success" ]; then
+            echo "::error title=快照 run 未成功::run $RUN_ID status=$run_status conclusion=$run_conclusion；只接受 completed/success"
+            exit 1
+          fi
+          echo "快照 run 校验通过：$REPO#$RUN_ID branch=$run_branch status=$run_status/$run_conclusion"
+
+      - name: Download release snapshot artifact
+        if: inputs.snapshot_source == 'artifact'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ${{ inputs.snapshot_artifact_name }}
+          path: ${{ runner.temp }}/release-snapshot
+          run-id: ${{ inputs.snapshot_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve and validate snapshot
+        env:
+          SNAPSHOT_SOURCE: ${{ inputs.snapshot_source }}
+        run: |
+          set -euo pipefail
+          snapshot_dir="$RUNNER_TEMP/release-snapshot"
+          if [ "$SNAPSHOT_SOURCE" = "sample" ]; then
+            snapshot_file="$GITHUB_WORKSPACE/web/site/fixtures/demo-release.json"
+            echo "::warning title=演示快照仅用于 dry-run::本次构建使用仓库演示快照，产物不得部署到任何环境"
+          else
+            snapshot_matches=()
+            while IFS= read -r -d '' candidate; do
+              snapshot_matches+=("$candidate")
+            done < <(find "$snapshot_dir" -type f -name 'release-snapshot.json' -print0)
+            if [ "${#snapshot_matches[@]}" -ne 1 ]; then
+              echo "::error title=快照 artifact 文件名不符合约定::需要且仅需要一个 release-snapshot.json，实际找到 ${#snapshot_matches[@]} 个。不使用其它 *.json 回退。"
+              find "$snapshot_dir" -maxdepth 3 -type f -print >&2 || true
+              exit 1
+            fi
+            snapshot_file="${snapshot_matches[0]}"
+          fi
+          if [ ! -s "$snapshot_file" ]; then
+            echo "::error::发布快照为空或不可读：$snapshot_file"
+            exit 1
+          fi
+          SNAPSHOT_FILE="$snapshot_file" node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs'
+
+          const file = process.env.SNAPSHOT_FILE
+          const snapshot = JSON.parse(readFileSync(file, 'utf8'))
+          for (const key of ['site', 'items']) {
+            if (!(key in snapshot)) {
+              console.error(`发布快照缺少字段：${key}`)
+              process.exit(1)
+            }
+          }
+          console.log(`发布快照校验通过：${file}`)
+          NODE
+          printf 'CMS_SITE_SNAPSHOT=%s\n' "$snapshot_file" >> "$GITHUB_ENV"
+
+      - name: Build public site with build:release
+        working-directory: web
+        env:
+          CMS_SITE_BASE_URL: ${{ inputs.site_base_url }}
+        run: |
+          set -euo pipefail
+          if [ "${CMS_SITE_ALLOW_DEMO_SNAPSHOT:-}" = "true" ]; then
+            echo "::error title=构建口径错误::CMS_SITE_ALLOW_DEMO_SNAPSHOT 不得出现在发布构建中"
+            exit 1
+          fi
+          test -n "${CMS_SITE_SNAPSHOT:-}"
+          rm -rf site/dist
+          pnpm --filter @cms/site build:release
+
+      - name: Verify static artifacts
+        working-directory: web/site/dist
+        run: |
+          set -euo pipefail
+          for file in index.html 404.html sitemap.xml robots.txt redirects.json; do
+            if [ ! -s "$file" ]; then
+              echo "::error::构建产物缺失或为空：$file"
+              exit 1
+            fi
+          done
+          page_data_count=0
+          while IFS= read -r -d '' html; do
+            case "$html" in
+              ./404.html) continue ;;
+            esac
+            page_dir="$(dirname "$html")"
+            if [ ! -s "$page_dir/page-data.json" ]; then
+              echo "::error::页面缺少同目录 page-data.json：$html"
+              exit 1
+            fi
+            page_data_count=$((page_data_count + 1))
+          done < <(find . -type f -name 'index.html' -print0)
+          if [ "$page_data_count" -eq 0 ]; then
+            echo "::error::未找到任何页面 index.html"
+            exit 1
+          fi
+          echo "page-data 检查通过：$page_data_count 个页面"
+          test ! -d server
+          grep -q '<urlset' sitemap.xml
+          grep -q 'Sitemap: https' robots.txt
+          node --input-type=module -e 'import { readFileSync } from "node:fs"; const value = JSON.parse(readFileSync("redirects.json", "utf8")); if (!Array.isArray(value)) process.exit(1)'
+          for file in index.html 404.html sitemap.xml robots.txt; do
+            if grep -q 'localhost' "$file"; then
+              echo "::error::构建产物含 localhost：$file"
+              exit 1
+            fi
+          done
+
+      - name: Write checksum manifest
+        working-directory: web/site/dist
+        run: |
+          set -euo pipefail
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/site-dist.sha256"
+
+      - name: Write build summary
+        run: |
+          {
+            echo "### Public site build"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- deploy mode: \`${{ inputs.deploy_mode }}\`"
+            echo "- snapshot source: \`${{ inputs.snapshot_source }}\`"
+            echo "- site base URL: \`${{ inputs.site_base_url }}\`"
+            echo "- files: $(wc -l < "$RUNNER_TEMP/site-dist.sha256")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload site dist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: site-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: web/site/dist
+          retention-days: ${{ inputs.snapshot_source == 'sample' && 3 || 14 }}
+          if-no-files-found: error
+
+      - name: Upload checksum manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: site-dist-sha256-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site-dist.sha256
+          retention-days: ${{ inputs.snapshot_source == 'sample' && 3 || 14 }}
+          if-no-files-found: error
+
+  deploy-dry-run:
+    name: deploy dry-run / artifact smoke
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download site dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: site-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site-dist
+
+      - name: Download checksum manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: site-dist-sha256-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site-dist-sha256
+
+      - name: Verify checksums
+        working-directory: ${{ runner.temp }}/site-dist
+        run: sha256sum -c "$RUNNER_TEMP/site-dist-sha256/site-dist.sha256"
+
+      - name: Verify deployable layout
+        working-directory: ${{ runner.temp }}/site-dist
+        run: |
+          set -euo pipefail
+          for file in index.html 404.html sitemap.xml robots.txt redirects.json; do
+            if [ ! -s "$file" ]; then
+              echo "::error::artifact 缺少 $file"
+              exit 1
+            fi
+          done
+          test ! -d server
+          test ! -e .git
+
+      - name: Dry-run deployment plan
+        env:
+          SNAPSHOT_SOURCE: ${{ inputs.snapshot_source }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Deployment dry-run"
+            echo "No server was contacted; no files were written outside the runner."
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- target host: \`<not configured>\`"
+            echo "- target release dir: \`/srv/cms/releases/<release_id>\`"
+            echo "- planned switch: \`ln -sfn /srv/cms/releases/<release_id> /srv/cms/current.tmp && mv -Tf /srv/cms/current.tmp /srv/cms/current\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Deploy dry-run::产物校验通过；生产部署尚未接入"
+          if [ "$SNAPSHOT_SOURCE" = "sample" ]; then
+            echo "::warning title=演示快照产物::sample 产物只用于流水线验证，不得部署"
+          fi
+
+  deploy-production:
+    # 生产扩展点：接入真实部署时，在此 job 增加 permissions.id-token: write（OIDC）
+    # 或 Environment secrets（SSH key/host），并把最后的占位步骤替换为 rsync/ssh
+    # 或发布平台调用；同时配置 production Environment 的审批与分支限制。
+    name: deploy production (extension point)
+    needs:
+      - build
+      - deploy-dry-run
+    if: ${{ inputs.deploy_mode == 'production' && vars.CMS_DEPLOY_ENABLED == 'true' }}
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Guard production inputs
+        env:
+          DEPLOY_MODE: ${{ inputs.deploy_mode }}
+          SNAPSHOT_SOURCE: ${{ inputs.snapshot_source }}
+          SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$DEPLOY_MODE" != "production" ]; then
+            echo "::error::生产 job 只能以 deploy_mode=production 运行"
+            exit 1
+          fi
+          if [ "$SNAPSHOT_SOURCE" != "artifact" ]; then
+            echo "::error title=生产构建拒绝演示快照::生产部署只能使用 snapshot_source=artifact"
+            exit 1
+          fi
+          if ! [[ "$SNAPSHOT_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::生产部署缺少 snapshot_run_id"
+            exit 1
+          fi
+
+      - name: Download site dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: site-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site-dist
+
+      - name: Download checksum manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: site-dist-sha256-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site-dist-sha256
+
+      - name: Verify checksums
+        working-directory: ${{ runner.temp }}/site-dist
+        run: sha256sum -c "$RUNNER_TEMP/site-dist-sha256/site-dist.sha256"
+
+      - name: Deploy to production host (not implemented)
+        run: |
+          echo "::error title=生产部署扩展点未实现（固定失败）::目标主机、凭据与切换步骤尚未接入；不得用 dry-run 产物冒充上线"
+          echo "即使 CMS_DEPLOY_ENABLED=true，本占位步骤也固定 exit 1；在替换为真实部署并完成 7.2/7.4 的备份、迁移、切换与 smoke 前，生产工作流必须保持红色。"
+          exit 1
