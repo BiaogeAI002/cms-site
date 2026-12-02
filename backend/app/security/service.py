@@ -7,10 +7,8 @@ import hashlib
 import hmac
 import secrets
 import uuid
-from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from threading import Lock
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -20,10 +18,7 @@ from app.config import Settings
 from app.errors import ApiError, ErrorCode
 from app.models import LoginThrottle, SiteMembership, User, UserSession
 from app.security.passwords import hash_password, needs_rehash, verify_password
-
-_rate_limit_lock = Lock()
-_ip_attempts: dict[tuple[uuid.UUID, str], deque[datetime]] = {}
-_global_attempts: dict[uuid.UUID, deque[datetime]] = {}
+from app.shared_runtime import consume_rate_limit
 
 
 @dataclass(frozen=True)
@@ -65,38 +60,32 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def reset_auth_rate_limits() -> None:
-    """清空进程内滑动窗口；供测试与明确的管理操作使用。"""
-    with _rate_limit_lock:
-        _ip_attempts.clear()
-        _global_attempts.clear()
+    """兼容测试夹具；登录限速已改为数据库共享状态。"""
+    return None
 
 
-def _consume_attempt_rates(settings: Settings, request_ip: str, now: datetime) -> None:
+def _consume_attempt_rates(
+    db: Session,
+    settings: Settings,
+    request_ip: str,
+) -> None:
     """在昂贵密码哈希前限制单 IP 与全局登录尝试速率。"""
-
-    def prune(bucket: deque[datetime]) -> None:
-        while bucket and now - bucket[0] >= timedelta(seconds=settings.login_rate_window_seconds):
-            bucket.popleft()
-
-    def consume(bucket: deque[datetime], limit: int) -> None:
-        prune(bucket)
-        if len(bucket) >= limit:
-            raise ApiError(429, ErrorCode.RATE_LIMITED)
-        bucket.append(now)
-
-    with _rate_limit_lock:
-        for key, bucket in list(_ip_attempts.items()):
-            prune(bucket)
-            if not bucket:
-                del _ip_attempts[key]
-        for site_id, bucket in list(_global_attempts.items()):
-            prune(bucket)
-            if not bucket:
-                del _global_attempts[site_id]
-        ip_bucket = _ip_attempts.setdefault((settings.site_id, request_ip), deque())
-        global_bucket = _global_attempts.setdefault(settings.site_id, deque())
-        consume(ip_bucket, settings.login_ip_rate_limit)
-        consume(global_bucket, settings.login_global_rate_limit)
+    consume_rate_limit(
+        db,
+        settings.site_id,
+        "login-ip",
+        request_ip,
+        limit=settings.login_ip_rate_limit,
+        window_seconds=settings.login_rate_window_seconds,
+    )
+    consume_rate_limit(
+        db,
+        settings.site_id,
+        "login-global",
+        "global",
+        limit=settings.login_global_rate_limit,
+        window_seconds=settings.login_rate_window_seconds,
+    )
 
 
 def csrf_token_for_session(session_id: uuid.UUID, secret_key: str) -> str:
@@ -236,7 +225,7 @@ def login(
 ) -> LoginResult:
     """执行统一失败响应的登录、限速与令牌轮换。"""
     now = datetime.now(UTC)
-    _consume_attempt_rates(settings, request_ip, now)
+    _consume_attempt_rates(db, settings, request_ip)
     normalized = normalize_email(email)
     email_hash = _digest(f"{request_ip}|{normalized}")
     throttle = _get_throttle(db, settings.site_id, email_hash)

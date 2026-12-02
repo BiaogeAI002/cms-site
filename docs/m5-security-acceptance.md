@@ -18,6 +18,23 @@
 
 **上线阻断项**：AC-SEC-03（自审错误码契约）、AC-SEC-10（读取时二次校验/渲染组件一致性）、AC-SEC-14（媒体交付头实测证据）；以及 P1 中的共享限流/缓存、公开读取审计、真实 IP/可信反代、SSG/管理端 CSP 与安全头、SAST、审计保留/只追加、生产默认数据库凭据校验。
 
+### 1.1 `m5/hardening` 复验覆盖（2026-12-02）
+
+以下项目已由 `m5/hardening` 实现并补集成测试；本记录保留基线表格作为原始审计快照：
+
+| AC | 复验状态 | 实现与测试 |
+| --- | --- | --- |
+| AC-SEC-03 | ✅ PASS | 自审 reason 统一为 `SELF_REVIEW_FORBIDDEN`；`test_review_workflow.py` 页面/文章及创建者/最后编辑者/提交者矩阵通过 |
+| AC-SEC-10 | ✅ PASS | 公开文章读取与预览均对 `body_html` 执行 `sanitize_html`；篡改快照 XSS 回归用例通过 |
+| AC-SEC-16 | ✅ PASS | 登录、公开、预览、上传、发布、预览创建均使用 `shared_rate_limits` 原子计数；SQLite/真实 MySQL 跨 session 测试通过 |
+| AC-SEC-17 | ✅ PASS | `audit_logs` 增加 `actor_role/client_ip/user_agent`；权限拒绝、公开读取、预览签发/访问审计有测试 |
+| AC-SEC-18 | ✅ PASS | `purge_audit_logs` 强制 180 天下限；真实 MySQL 验证应用账号只能 INSERT/SELECT，UPDATE/DELETE 被拒 |
+| AC-SEC-20 | ✅ PASS | 管理端 `Cache-Control: no-store`；生产 `/docs` 404 有测试 |
+| AC-SEC-22 | ✅ PASS | `requirements.lock` 固定依赖；CI 按锁文件 audit 并生成 CycloneDX SBOM |
+| AC-SEC-23 | ✅ PASS | 生产默认数据库凭据启动拒绝；既有 secret/cookie/CORS/HTTPS 校验保持通过 |
+
+仍未关闭：AC-SEC-14（部署媒体头 smoke）、AC-SEC-19（管理端/SSG CSP 与安全头部署证据）、AC-SEC-21（SAST 选型与接入）。这些属于部署/工具链决策，不由本后端加固 PR 虚标关闭。
+
 ## 2. AC-SEC-01…24 逐条验收
 
 状态定义：PASS = 实现与证据齐备；PARTIAL = 实现存在但要求项/证据不全；FAIL = 未实现或无证据。

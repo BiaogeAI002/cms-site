@@ -526,6 +526,10 @@ JSON 内的 UUID 字段在 API 保存前验证；发布 Worker 再次解引用�
 
 `snapshot` 不可更新。成功批次的 `release_items` 是回滚和公开读模型依据，不能从当前草稿表重新拼接。
 
+活动批次的 `content.json` 由 `scripts/export_release_snapshot.py` 导出。导出器校验
+`release_artifacts.sha256/size_bytes` 后将其原子写入部署输入路径；导出是只读投影，
+不创建新 release、job 或 outbox 事件。
+
 ### 7.3 `release_artifacts`
 
 | 字段 | 类型 | 约束/说明 |

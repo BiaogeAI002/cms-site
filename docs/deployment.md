@@ -11,7 +11,7 @@
 - **设计中**：规格、数据模型或契约已定义，但代码尚未落地；本文会明确标出与当前实现的差距。
 - **假设 D-xx**：本文推进所需、但仓库尚无实现或选型的事项；上线前必须评审确认。
 
-> 当前 `main` 已实现 M1–M4 的身份、内容、媒体、审核、发布 Worker、预览、公开 API 与公开站点渲染（对应迁移 `0001`–`0005`）。M5 本分支只新增部署 workflow（dry-run）与部署/安全文档，不实际连接服务器；真实快照导出、生产目标主机与共享限流存储仍是上线前置。
+> 当前 `main` 已实现 M1–M4 的身份、内容、媒体、审核、发布 Worker、预览、公开 API 与公开站点渲染（对应迁移 `0001`–`0005`）。M5 分支新增 dry-run 部署能力、共享限流/缓存与 active release 快照导出；生产目标主机和 artifact 自动上传仍需部署接入。
 
 ## 1. 当前实现边界与假设
 
@@ -48,7 +48,7 @@
 | D-14 | M4 已提供公开站点渲染、公开 API 与 SSG 产物；生产公开产物仍归发布 Worker/发布批次管理，部署 workflow 只做 dry-run 校验，CI 不直接写 `current` 指针。 |
 | D-15 | 本文出现的 `/srv/cms/...`、`/etc/cms/...`、`cms` 运行用户等路径与账户是建议值，实施时以主机规范为准。 |
 | D-16 | `/healthz` 保持为存活探针，不访问数据库；就绪探针 `/readyz` 与指标端点 `/metrics` 尚未实现。新增运行时路径必须先更新 OpenAPI 契约与追踪链，否则契约覆盖检查会失败。 |
-| D-17 | 发布批次快照导出脚本/内部接口尚未在仓库落地；`.github/workflows/deploy.yml` 通过 `cms-site-release-snapshot` artifact 接收真实快照，artifact 的生成方与保留方仍需在发布链路中定义。 |
+| D-17 | **已解决导出侧**：`scripts/export_release_snapshot.py` 从 active release artifact 原子导出。`.github/workflows/deploy.yml` 仍等待发布链路把该文件上传为 `cms-site-release-snapshot` artifact。 |
 
 ### 1.3 目标与非目标
 
@@ -77,7 +77,7 @@ PR #25 引入 `build:release` 之前，部署文档与 README 的生产构建指
 
 | 阻断项 | 现状 | 验收标准 | 责任落点 |
 | --- | --- | --- | --- |
-| 生产公开站点必须使用 `build:release` | 严格路径已由 PR #25 提供；M5 已新增 `.github/workflows/deploy.yml`，但只支持手动 dry-run，真实快照导出与生产目标仍未接入 | 发布流水线只执行 `pnpm --filter @cms/site build:release`（或 `web/site` 下 `pnpm build:release`）并设置 `CMS_SITE_SNAPSHOT`；未设置时构建非 0 退出，干净工作区下不会生成完整可部署产物，复用工作区时必须先清理 `web/site/dist`；生产构建链中不出现 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`；`snapshot_source=sample` 只允许 dry-run，生产 job 必须拒绝 | `.github/workflows/deploy.yml`（M5 dry-run）；真实快照导出与生产部署接入前不得上线 |
+| 生产公开站点必须使用 `build:release` | 严格路径已由 PR #25 提供；M5 dry-run 与 active release 导出已落地，生产目标和 artifact 自动上传仍未接入 | 发布流水线只执行 `pnpm --filter @cms/site build:release`（或 `web/site` 下 `pnpm build:release`）并设置 `CMS_SITE_SNAPSHOT`；未设置时构建非 0 退出，干净工作区下不会生成完整可部署产物，复用工作区时必须先清理 `web/site/dist`；生产构建链中不出现 `CMS_SITE_ALLOW_DEMO_SNAPSHOT=true`；`snapshot_source=sample` 只允许 dry-run，生产 job 必须拒绝 | `.github/workflows/deploy.yml`（M5 dry-run）；生产部署接入前不得上线 |
 
 ## 2. 目标拓扑
 
@@ -308,7 +308,15 @@ CMS_SITE_BASE_URL=https://www.example.com \
 | `CMS_PUBLIC_API_BASE_URL` | 否 | 设置后构建期改用公开 API 仓储（`/public/v1/*`），不设置则读取发布快照 | 仅在公开端 API 可用且可缓存时启用；仍必须提供 `CMS_SITE_SNAPSHOT` 通过 fail-fast 校验 |
 | `CMS_SITE_ALLOW_DEMO_SNAPSHOT` | 否 | `true` 时允许构建回退演示快照 | **生产构建禁止设置**；出现即视为构建口径错误，部署 smoke 应拒绝该版本 |
 
-> `CMS_SITE_SNAPSHOT` 指向的导出来源尚未在仓库落地：M3 已有 `release_items.snapshot` 与 `snapshot_manifest`，但还没有导出脚本或公开端快照接口。M5 接入部署流水线前必须先确定导出方式（脚本或内部接口），且导出内容只含该批次已发布条目。
+`CMS_SITE_SNAPSHOT` 由活动批次导出：
+
+```bash
+python scripts/export_release_snapshot.py --output /srv/cms/deploy/content.json
+CMS_SITE_SNAPSHOT=/srv/cms/deploy/content.json pnpm --filter @cms/site build:release
+```
+
+导出器只读 active release 的 `content.json` artifact，校验 SHA-256/大小后原子写出；
+不创建新 release/job/outbox 事件。
 
 无论由部署 workflow 还是 M3 Worker 触发，公开站点的生产产物只能来自 `build:release` + 该批次快照；`pnpm build` 的演示产物不得上传、不得写入 `current` 指针。产物上传、校验与指针切换仍按 3.3 和 3.1 的激活协议执行。
 
@@ -1004,7 +1012,7 @@ M5 新增 `.github/workflows/deploy.yml`。它只做公开站点生产构建与�
 | `snapshot_artifact_name` | 否 | `cms-site-release-snapshot` | 发布快照 artifact 名称 |
 | `site_base_url` | 否 | `https://www.example.com` | 写入 canonical、sitemap、robots 的公开站点地址，必须是 `https://` |
 
-**为什么暂不自动触发**：发布批次的快照导出脚本/内部接口尚未落地（D-17），CI run 也不产出快照 artifact；此时接 `workflow_run` 会让每次 main CI 成功后都以“找不到快照”失败。等发布链路上传 `cms-site-release-snapshot` 后，再按本节末尾的扩展点启用自动触发。
+**为什么暂不自动触发**：D-17 导出命令已落地，但发布链路尚未把 active release 快照上传为 `cms-site-release-snapshot` artifact；此时接 `workflow_run` 会让每次 main CI 成功后都以“找不到快照”失败。等 artifact 生产方接入后再启用自动触发。
 
 **Job 与权限**：
 
@@ -1486,6 +1494,6 @@ sha256sum -c /tmp/site-dist.sha256 | tail -1
 13. **CSP 图片白名单跨轨跟踪**：当前 `safeImageSrc` 仍允许任意 `https://` 图片，而 6.2 的 `img-src` 目标态只允许 `'self'` 与媒体域；必须在切强制 CSP 前收紧代码白名单或同步维护显式域名清单，不得用 `https:` 通配放开。
 14. **AC-SEC-17 审计字段缺口**：`audit_logs` 当前没有 `ip`/`user_agent` 列，IP 只用于登录限流键，不落审计；需要新增迁移与写入逻辑，M5 安全验收前关闭。
 15. **审计保留清理任务**：180 天清理的存储过程/定时任务尚未实现；4.4 与 9.2.4 给出授权与验证方式，落地时补迁移/部署脚本。
-16. **发布快照导出**：`cms-site-release-snapshot` artifact 的生成脚本/内部接口未落地（D-17）；`deploy.yml` 的 `artifact` 模式在导出接入前无法完成真实快照构建。
+16. **发布快照导出**：导出脚本已落地；剩余工作是部署发布链路把导出文件上传为 `cms-site-release-snapshot` artifact。
 17. **生产部署目标与凭据**：目标主机、OIDC/SSH 凭据、`CMS_DEPLOY_ENABLED` 开关与 `production` Environment 审批未配置；`deploy-production` 保持占位失败，启用前不得视为可上线。
 18. **M5 安全验收结论**：`docs/m5-security-acceptance.md` 当前结论为 **NOT PASS**（P0/P1 未关闭项见该记录）；本 PR 只补部署 workflow/文档与 smoke 命令，不能改变该结论。复验需在最新 `main` 上重跑 CI，并归档 9.2 的部署后证据。

@@ -4,7 +4,7 @@ PYTHON ?= python3.11
 VENV ?= .venv
 BIN := $(VENV)/bin
 
-.PHONY: help setup lint format typecheck test test-cov check-coverage check-contract check-traceability check openapi migrate revision sbom audit-purge dev clean
+.PHONY: help setup lint format typecheck test test-cov check-coverage check-contract check-traceability check openapi migrate revision export-snapshot sbom audit-purge dev clean
 
 help: ## 显示可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -54,6 +54,10 @@ migrate: ## 升级数据库到最新迁移
 
 revision: ## 生成迁移：make revision m="描述"
 	$(BIN)/alembic -c backend/alembic.ini revision --autogenerate -m "$(m)"
+
+export-snapshot: ## 导出 active release：make export-snapshot output=/abs/content.json
+	@test -n "$(output)" || (echo "output is required" >&2; exit 2)
+	$(BIN)/python scripts/export_release_snapshot.py --output "$(output)"
 
 sbom: ## 从 requirements.lock 生成 CycloneDX SBOM
 	$(BIN)/python scripts/generate_sbom.py

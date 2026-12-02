@@ -108,4 +108,4 @@ def test_dependency_lock_generates_sbom_and_audit_grants_are_least_privilege() -
 
     grants = (root / "scripts" / "audit_grants.sql").read_text(encoding="utf-8")
     assert "GRANT SELECT, INSERT ON cms.audit_logs TO 'cms_app'@'%';" in grants
-    assert "REVOKE UPDATE, DELETE ON cms.audit_logs FROM 'cms_app'@'%';" in grants
+    assert "REVOKE IF EXISTS UPDATE, DELETE ON cms.audit_logs FROM 'cms_app'@'%';" in grants
