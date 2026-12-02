@@ -25,7 +25,12 @@ def test_nightly_workflow_runs_full_stack_and_core_e2e() -> None:
     jobs = workflow["jobs"]
     assert {"ci", "e2e", "nightly-gate"} <= set(jobs)
     assert jobs["e2e"]["services"]["mysql"]["image"] == "mysql:8.4"
-    assert "pnpm test:e2e" in json.dumps(jobs["e2e"])
+    e2e_text = json.dumps(jobs["e2e"])
+    assert "pnpm test:e2e" in e2e_text
+    assert "pip install --require-hashes -r requirements.lock" in e2e_text
+    assert "pip install --no-build-isolation -e . --no-deps" in e2e_text
+    assert 'pip install -e ".[dev]"' not in e2e_text
+    assert "check_traceability.py --web-junit web/test-results/e2e-junit.xml" in e2e_text
     assert "nightly-gate" in jobs
 
 

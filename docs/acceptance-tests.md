@@ -39,7 +39,7 @@
 | `mysql-migration-evidence` | `reports/mysql-migrations.log` | `mysql-migrations` |
 | `sast-evidence` | `reports/bandit.json` | `sast` |
 | `dependency-audit-evidence` | `reports/pip-audit.txt` | `dependency_audit` |
-| `e2e-evidence` | `web/test-results/e2e`、`web/test-results/e2e-junit.xml`、`web/playwright-report/e2e` | nightly `e2e` |
+| `e2e-evidence` | `reports/junit.xml`、`web/test-results/e2e`、`web/test-results/e2e-junit.xml`、`web/playwright-report/e2e` | nightly `e2e` |
 | `e2e-site-dist` | `web/site/dist` | nightly `e2e` |
 
 视觉回归必须由 `build:release` 产物和静态服务器提供页面；核心 E2E 必须使用真实 MySQL，并通过 API 操作管理端、通过浏览器检查实际 SSG 页面。
