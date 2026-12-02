@@ -112,13 +112,6 @@ def _create_published_content(
             },
         },
     ).json()
-    assert (
-        admin.patch(
-            "/api/v1/site",
-            json={"home_page_id": page["id"], "revision": 1},
-        ).status_code
-        == 200
-    )
     article = author.post(
         "/api/v1/articles",
         json={
@@ -142,6 +135,13 @@ def _create_published_content(
     for collection, item in (("pages", page), ("articles", article)):
         assert author.post(f"/api/v1/{collection}/{item['id']}/submit-review").status_code == 200
         assert reviewer.post(f"/api/v1/{collection}/{item['id']}/approve").status_code == 200
+    assert (
+        admin.patch(
+            "/api/v1/site",
+            json={"home_page_id": page["id"], "revision": 1},
+        ).status_code
+        == 200
+    )
     release = _publish_current(
         admin,
         session_factory,
@@ -264,10 +264,158 @@ def test_public_reads_only_active_release_and_sets_security_headers(
         assert removal is not None
     with session_factory() as db:
         assert worker.process_claimed_release(db, removal, worker_settings) is True
-    reset_preview_rate_limits()
     assert client.get("/public/v1/pages/public-page").status_code == 404
     updated_sitemap = client.get("/public/v1/sitemap").json()
     assert all(not entry["loc"].endswith("/public-page") for entry in updated_sitemap["entries"])
+
+
+def test_setting_published_page_as_home_refreshes_next_release_path(
+    authenticated: Callable[[str], TestClient],
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    editor = authenticated("editor")
+    author = authenticated("author")
+    reviewer = authenticated("reviewer")
+    admin = authenticated("admin")
+    channel = editor.post(
+        "/api/v1/channels",
+        json={"name": "首页", "slug": "home"},
+    ).json()
+    page = author.post(
+        "/api/v1/pages",
+        json={
+            "channel_id": channel["id"],
+            "title": "后设首页",
+            "slug": "home-later",
+        },
+    ).json()
+    assert author.post(f"/api/v1/pages/{page['id']}/submit-review").status_code == 200
+    assert reviewer.post(f"/api/v1/pages/{page['id']}/approve").status_code == 200
+    _publish_current(
+        admin,
+        session_factory,
+        settings,
+        tmp_path,
+        key="m4-home-before-selection",
+    )
+    assert client.get("/public/v1/home").status_code == 404
+
+    selected = admin.patch(
+        "/api/v1/site",
+        json={"home_page_id": page["id"], "revision": 1},
+    )
+    assert selected.status_code == 200, selected.text
+    assert selected.json()["home_page_id"] == page["id"]
+    _publish_current(
+        admin,
+        session_factory,
+        settings,
+        tmp_path,
+        key="m4-home-after-selection",
+    )
+
+    home = client.get("/public/v1/home")
+    assert home.status_code == 200
+    assert home.json()["title"] == "后设首页"
+    assert home.json()["path"] == "/"
+
+
+def test_deleting_home_then_selecting_replacement_clears_stale_pointer(
+    authenticated: Callable[[str], TestClient],
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    editor = authenticated("editor")
+    author = authenticated("author")
+    reviewer = authenticated("reviewer")
+    admin = authenticated("admin")
+    channel = editor.post(
+        "/api/v1/channels",
+        json={"name": "首页替换", "slug": "replacement"},
+    ).json()
+
+    def create_page(title: str, slug: str) -> dict[str, Any]:
+        page = author.post(
+            "/api/v1/pages",
+            json={"channel_id": channel["id"], "title": title, "slug": slug},
+        ).json()
+        assert author.post(f"/api/v1/pages/{page['id']}/submit-review").status_code == 200
+        assert reviewer.post(f"/api/v1/pages/{page['id']}/approve").status_code == 200
+        return cast(dict[str, Any], page)
+
+    original = create_page("原首页", "original-home")
+    site = admin.patch(
+        "/api/v1/site",
+        json={"home_page_id": original["id"], "revision": 1},
+    )
+    assert site.status_code == 200
+    _publish_current(admin, session_factory, settings, tmp_path, key="m4-home-delete")
+    assert client.get("/public/v1/home").status_code == 200
+
+    assert editor.post(f"/api/v1/pages/{original['id']}/unpublish").status_code == 200
+    worker_settings = settings.model_copy(update={"release_root": tmp_path / "releases"})
+    with session_factory() as db:
+        removal = worker.claim_next_release_job(db, worker_settings, worker_id="home-delete")
+        assert removal is not None
+    with session_factory() as db:
+        assert worker.process_claimed_release(db, removal, worker_settings) is True
+    assert author.delete(f"/api/v1/pages/{original['id']}").status_code == 204
+    assert admin.get("/api/v1/site").json()["home_page_id"] is None
+    _publish_current(admin, session_factory, settings, tmp_path, key="m4-home-deleted")
+    assert client.get("/public/v1/home").status_code == 404
+
+    replacement = create_page("替代首页", "replacement-home")
+    selected = admin.patch(
+        "/api/v1/site",
+        json={"home_page_id": replacement["id"], "revision": site.json()["revision"]},
+    )
+    assert selected.status_code == 200, selected.text
+    _publish_current(
+        admin,
+        session_factory,
+        settings,
+        tmp_path,
+        key="m4-home-replacement",
+    )
+    home = client.get("/public/v1/home")
+    assert home.status_code == 200
+    assert home.json()["title"] == "替代首页"
+
+
+def test_clearing_home_explicitly_restores_page_channel_path(
+    authenticated: Callable[[str], TestClient],
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    _create_published_content(
+        authenticated("editor"),
+        authenticated("author"),
+        authenticated("reviewer"),
+        authenticated("admin"),
+        session_factory,
+        settings,
+        tmp_path,
+    )
+    admin = authenticated("admin")
+    cleared = admin.patch(
+        "/api/v1/site",
+        json={"home_page_id": None, "revision": 2},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["home_page_id"] is None
+    _publish_current(admin, session_factory, settings, tmp_path, key="m4-home-cleared")
+
+    assert client.get("/public/v1/home").status_code == 404
+    restored = client.get("/public/v1/pages/public-page")
+    assert restored.status_code == 200
+    assert restored.json()["path"] == "/news/public-page"
 
 
 def test_path_change_is_frozen_as_301_in_next_release(
@@ -277,7 +425,6 @@ def test_path_change_is_frozen_as_301_in_next_release(
     settings: Settings,
     tmp_path: Path,
 ) -> None:
-    reset_preview_rate_limits()
     editor = authenticated("editor")
     author = authenticated("author")
     reviewer = authenticated("reviewer")
@@ -351,7 +498,6 @@ def test_path_change_is_frozen_as_301_in_next_release(
         tmp_path,
         key="m4-redirect-reused",
     )
-    reset_preview_rate_limits()
     assert client.get("/public/v1/redirects").json() == {"items": []}
     assert client.get("/public/v1/pages/old-path").status_code == 200
 
@@ -460,9 +606,6 @@ def test_public_reads_fall_back_to_previous_active_release_during_stage(
         settings,
         tmp_path,
     )
-    reset_preview_rate_limits()
-    assert client.get("/public/v1/home").status_code == 200
-
     candidate = (
         authenticated("admin")
         .post(
@@ -485,7 +628,6 @@ def test_public_reads_fall_back_to_previous_active_release_during_stage(
         release.activation_state = "pending"
         slot.current_release_id = release.id
         db.commit()
-    reset_preview_rate_limits()
     during_stage = client.get("/public/v1/home")
     assert during_stage.status_code == 200
     assert during_stage.json()["path"] == "/"
@@ -550,7 +692,6 @@ def test_sitemap_excludes_noindex_and_old_snapshot_cover_is_compatible(
         manifest["site"] = legacy_site
         release.snapshot_manifest = manifest
         db.commit()
-    reset_preview_rate_limits()
     sitemap = client.get("/public/v1/sitemap")
     assert all(not entry["loc"].endswith("/hidden-page") for entry in sitemap.json()["entries"])
     assert client.get("/public/v1/pages/hidden-page").status_code == 200
@@ -596,3 +737,15 @@ def test_redirect_validation_and_reverse_rename_remove_cycle(
         db.commit()
         rows = db.scalars(select(Redirect).where(Redirect.site_id == seeded.site_id)).all()
     assert [(row.from_path, row.to_path) for row in rows] == [("/beta", "/alpha")]
+
+
+def test_public_content_fixture_contains_renderable_home_and_article() -> None:
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures" / "public" / "content.json").read_text(encoding="utf-8")
+    )
+    pages = [item for item in fixture["items"] if item["resource_type"] == "page"]
+    articles = [item for item in fixture["items"] if item["resource_type"] == "article"]
+
+    assert any(page["path"] == "/" for page in pages)
+    assert articles[0]["path"] == "/news/release-ready"
+    assert fixture["sitemap"]["entries"][0]["loc"] == "https://cms.example.test/"

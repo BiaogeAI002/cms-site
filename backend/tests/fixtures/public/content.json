@@ -1,0 +1,211 @@
+{
+  "release_id": "00000000-0000-4000-8000-000000000901",
+  "site": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "CMS Site",
+    "domain": "cms.example.test",
+    "locale": "zh-CN",
+    "navigation": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000801",
+          "label": "首页",
+          "url": "/"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000802",
+          "label": "新闻",
+          "url": "/news"
+        }
+      ],
+      "revision": 1
+    },
+    "seo_defaults": {
+      "title_suffix": " | CMS Site",
+      "default_description": "CMS Site 企业官网"
+    },
+    "organization": {
+      "name": "CMS Site",
+      "url": "https://cms.example.test"
+    },
+    "channels": [
+      {
+        "id": "00000000-0000-4000-8000-000000000101",
+        "name": "新闻",
+        "slug": "news",
+        "path": "/news",
+        "description": "产品与公司动态",
+        "children": []
+      }
+    ],
+    "redirects": [
+      {
+        "from_path": "/news/home",
+        "to_path": "/",
+        "status_code": 301
+      }
+    ],
+    "updated_at": "2026-12-02T08:00:00Z"
+  },
+  "channels": [
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "name": "新闻",
+      "slug": "news",
+      "path": "/news",
+      "description": "产品与公司动态",
+      "children": []
+    }
+  ],
+  "items": [
+    {
+      "resource_type": "page",
+      "resource_id": "00000000-0000-4000-8000-000000000201",
+      "revision_id": "00000000-0000-4000-8000-000000000301",
+      "revision_number": 2,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "CMS Site",
+      "slug": "home",
+      "path": "/",
+      "blocks": [
+        {
+          "id": "fixture-navigation",
+          "type": "navigation",
+          "schema_version": "1.0",
+          "config": {
+            "brand": "CMS Site",
+            "aria_label": "主导航",
+            "items": [
+              {
+                "label": "首页",
+                "href": "/"
+              },
+              {
+                "label": "新闻",
+                "href": "/news"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "fixture-hero",
+          "type": "hero_banner",
+          "schema_version": "1.1",
+          "config": {
+            "title": "清晰发布，从真实快照开始",
+            "subtitle": "这份夹具由后端公开产物结构生成，供公开端 SSG 集成测试使用。",
+            "align": "left",
+            "cta_label": "查看新闻",
+            "cta_href": "/news"
+          },
+          "slots": {}
+        },
+        {
+          "id": "fixture-rich-text",
+          "type": "rich_text",
+          "schema_version": "1.0",
+          "config": {
+            "blocks": [
+              {
+                "kind": "heading",
+                "text": "稳定契约"
+              },
+              {
+                "kind": "paragraph",
+                "text": "公开端直接消费发布批次冻结的结构化内容。"
+              }
+            ]
+          },
+          "slots": {}
+        },
+        {
+          "id": "fixture-list",
+          "type": "list",
+          "schema_version": "1.0",
+          "config": {
+            "title": "最新动态",
+            "layout": "grid",
+            "empty_text": "暂无动态"
+          },
+          "slots": {}
+        },
+        {
+          "id": "fixture-footer",
+          "type": "footer",
+          "schema_version": "1.0",
+          "config": {
+            "copyright": "© 2026 CMS Site",
+            "links": [
+              {
+                "label": "新闻",
+                "href": "/news"
+              }
+            ]
+          },
+          "slots": {}
+        }
+      ],
+      "seo": {
+        "title": "CMS Site 企业官网",
+        "description": "真实发布快照夹具",
+        "noindex": false
+      },
+      "published_at": "2026-12-02T08:00:00Z",
+      "updated_at": "2026-12-02T08:00:00Z"
+    },
+    {
+      "resource_type": "article",
+      "resource_id": "00000000-0000-4000-8000-000000000202",
+      "revision_id": "00000000-0000-4000-8000-000000000302",
+      "revision_number": 1,
+      "channel_id": "00000000-0000-4000-8000-000000000101",
+      "title": "发布链路已就绪",
+      "slug": "release-ready",
+      "path": "/news/release-ready",
+      "summary": "公开端可以使用真实后端产物完成构建。",
+      "body_html": "<p>发布批次冻结内容、路径与 SEO 数据。</p>",
+      "cover_media_id": null,
+      "cover_url": null,
+      "author_name": "Author",
+      "seo": {
+        "title": "发布链路已就绪",
+        "description": "公开端集成测试文章",
+        "noindex": false
+      },
+      "tags": [
+        {
+          "id": "00000000-0000-4000-8000-000000000401",
+          "name": "发布",
+          "slug": "release"
+        }
+      ],
+      "published_at": "2026-12-02T08:00:00Z",
+      "updated_at": "2026-12-02T08:00:00Z"
+    }
+  ],
+  "redirects": [
+    {
+      "from_path": "/news/home",
+      "to_path": "/",
+      "status_code": 301
+    }
+  ],
+  "sitemap": {
+    "site_url": "https://cms.example.test",
+    "entries": [
+      {
+        "loc": "https://cms.example.test/",
+        "lastmod": "2026-12-02T08:00:00Z",
+        "changefreq": "weekly",
+        "priority": 1.0
+      },
+      {
+        "loc": "https://cms.example.test/news/release-ready",
+        "lastmod": "2026-12-02T08:00:00Z",
+        "changefreq": "weekly",
+        "priority": 0.7
+      }
+    ]
+  }
+}

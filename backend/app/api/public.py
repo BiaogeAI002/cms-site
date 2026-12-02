@@ -41,7 +41,7 @@ PageSize = Annotated[int, Query(ge=1, le=100)]
 _preview_attempts: dict[tuple[uuid.UUID, str], deque[float]] = defaultdict(deque)
 _preview_lock = Lock()
 _public_attempts: dict[tuple[uuid.UUID, str], deque[float]] = defaultdict(deque)
-_public_cache: dict[str, tuple[float, Any]] = {}
+_public_cache: dict[tuple[uuid.UUID, uuid.UUID, str], tuple[float, Any]] = {}
 _public_lock = Lock()
 T = TypeVar("T")
 
@@ -70,21 +70,23 @@ def _consume_public_limit(settings: Settings, request: Request) -> None:
 
 
 def _cached(
+    db: Session,
     key: str,
     settings: Settings,
     loader: Callable[[], T],
 ) -> T:
     now = time.monotonic()
+    cache_key = (settings.site_id, service.active_release_token(db, settings.site_id), key)
     with _public_lock:
-        for cache_key, (expires_at, _) in list(_public_cache.items()):
+        for stored_key, (expires_at, _) in list(_public_cache.items()):
             if expires_at <= now:
-                del _public_cache[cache_key]
-        cached = _public_cache.get(key)
+                del _public_cache[stored_key]
+        cached = _public_cache.get(cache_key)
         if cached is not None:
             return cast(T, cached[1])
     value = loader()
     with _public_lock:
-        _public_cache[key] = (
+        _public_cache[cache_key] = (
             now + settings.public_cache_ttl_seconds,
             value,
         )
@@ -130,6 +132,7 @@ def get_public_site(
     _public_headers(response)
     _consume_public_limit(settings, request)
     return _cached(
+        db,
         f"site:{settings.site_id}",
         settings,
         lambda: service.get_public_site(db, settings.site_id),
@@ -146,6 +149,7 @@ def get_public_channels(
     _public_headers(response)
     _consume_public_limit(settings, request)
     return _cached(
+        db,
         f"channels:{settings.site_id}",
         settings,
         lambda: service.get_public_channels(db, settings.site_id),
@@ -163,6 +167,7 @@ def get_public_page(
     _public_headers(response)
     _consume_public_limit(settings, request)
     return _cached(
+        db,
         f"page:{settings.site_id}:{slug}",
         settings,
         lambda: service.get_public_page(db, settings.site_id, slug),
@@ -179,6 +184,7 @@ def get_public_home_page(
     _public_headers(response)
     _consume_public_limit(settings, request)
     return _cached(
+        db,
         f"home:{settings.site_id}",
         settings,
         lambda: service.get_public_home_page(db, settings.site_id),
@@ -200,6 +206,7 @@ def list_public_articles(
     _public_headers(response)
     _consume_public_limit(settings, request)
     return _cached(
+        db,
         (f"articles:{settings.site_id}:{channel}:{tag}:{q}:{page}:{page_size}"),
         settings,
         lambda: service.list_public_articles(
@@ -225,6 +232,7 @@ def get_public_article(
     _public_headers(response)
     _consume_public_limit(settings, request)
     return _cached(
+        db,
         f"article:{settings.site_id}:{slug}",
         settings,
         lambda: service.get_public_article(db, settings.site_id, slug),
@@ -241,6 +249,7 @@ def get_sitemap(
     _public_headers(response)
     _consume_public_limit(settings, request)
     return _cached(
+        db,
         f"sitemap:{settings.site_id}",
         settings,
         lambda: service.get_sitemap(db, settings.site_id),
@@ -257,6 +266,7 @@ def get_robots(
     _public_headers(response)
     _consume_public_limit(settings, request)
     body = _cached(
+        db,
         f"robots:{settings.site_id}",
         settings,
         lambda: service.get_robots(db, settings.site_id),
@@ -274,6 +284,7 @@ def list_redirects(
     _public_headers(response)
     _consume_public_limit(settings, request)
     return _cached(
+        db,
         f"redirects:{settings.site_id}",
         settings,
         lambda: service.get_redirects(db, settings.site_id),

@@ -59,6 +59,11 @@ def _active_release(db: Session, site_id: uuid.UUID) -> Release:
     return fallback
 
 
+def active_release_token(db: Session, site_id: uuid.UUID) -> uuid.UUID:
+    """返回当前对外服务批次 ID，用于公开缓存随发布切换立即失效。"""
+    return _active_release(db, site_id).id
+
+
 def _items(db: Session, site_id: uuid.UUID, release_id: uuid.UUID) -> list[ReleaseItem]:
     return list(
         db.scalars(

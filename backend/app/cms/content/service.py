@@ -278,16 +278,26 @@ def update_site(db: Session, actor: Actor, request: SiteUpdateRequest, request_i
                 "current_revision": site.revision,
             },
         )
-    payload = request.model_dump(exclude_none=True, exclude={"revision"})
+    payload = request.model_dump(
+        exclude_unset=True,
+        exclude_none=True,
+        exclude={"revision", "home_page_id"},
+    )
+    if "home_page_id" in request.model_fields_set:
+        payload["home_page_id"] = request.home_page_id
     old_home_page_id = site.home_page_id
     new_home_page_id = payload.get("home_page_id", old_home_page_id)
     if new_home_page_id is not None:
         _home_page_path_row(db, actor.site_id, new_home_page_id)
     if old_home_page_id != new_home_page_id:
-        if old_home_page_id is not None:
-            _restore_page_channel_path(db, actor.site_id, old_home_page_id)
+        if old_home_page_id is not None and _page_exists(
+            db,
+            actor.site_id,
+            old_home_page_id,
+        ):
+            _restore_page_channel_path(db, actor.site_id, old_home_page_id, actor)
         if new_home_page_id is not None:
-            _set_page_home_path(db, actor.site_id, new_home_page_id)
+            _set_page_home_path(db, actor.site_id, new_home_page_id, actor)
     if "domain" in payload:
         payload["domain"] = str(payload["domain"]).strip().lower()
     for field, value in payload.items():
@@ -660,22 +670,62 @@ def _home_page_path_row(
     return row
 
 
-def _set_page_home_path(db: Session, site_id: uuid.UUID, page_id: uuid.UUID) -> None:
-    page, _, _, registry = _home_page_path_row(db, site_id, page_id)
+def _set_page_home_path(
+    db: Session,
+    site_id: uuid.UUID,
+    page_id: uuid.UUID,
+    actor: Actor,
+) -> None:
+    page, revision, _, registry = _home_page_path_row(db, site_id, page_id)
     old_path = registry.path
     registry.path = "/"
     registry.revision += 1
     registry.updated_at = _now()
     _upsert_redirect(db, site_id, old_path, "/", "page", page.id)
+    _refresh_page_approval_for_site_path(page, revision, actor)
 
 
-def _restore_page_channel_path(db: Session, site_id: uuid.UUID, page_id: uuid.UUID) -> None:
+def _restore_page_channel_path(
+    db: Session,
+    site_id: uuid.UUID,
+    page_id: uuid.UUID,
+    actor: Actor,
+) -> None:
     page, revision, channel, registry = _home_page_path_row(db, site_id, page_id)
     new_path = f"{channel.path}/{revision.slug}"
     registry.path = new_path
     registry.revision += 1
     registry.updated_at = _now()
     _upsert_redirect(db, site_id, "/", new_path, "page", page.id)
+    _refresh_page_approval_for_site_path(page, revision, actor)
+
+
+def _refresh_page_approval_for_site_path(
+    page: Page,
+    revision: PageRevision,
+    actor: Actor,
+) -> None:
+    """首页路径是站点配置变更；仅让已批准或已发布内容随下一批发布换路径。"""
+    if page.status not in {"approved", "published"}:
+        return
+    page.status = "approved"
+    page.approved_revision_id = revision.id
+    page.approved_by = actor.membership_id
+    page.approved_at = _now()
+    page.updated_at = _now()
+
+
+def _page_exists(db: Session, site_id: uuid.UUID, page_id: uuid.UUID) -> bool:
+    return (
+        db.scalar(
+            select(Page.id).where(
+                Page.site_id == site_id,
+                Page.id == page_id,
+                Page.deleted_at.is_(None),
+            )
+        )
+        is not None
+    )
 
 
 def _rebuild_channel_paths(
@@ -1335,11 +1385,30 @@ def save_page_blocks(
 
 
 def delete_page(db: Session, actor: Actor, page_id: uuid.UUID, request_id: str) -> None:
-    page, revision, _ = _page_row(db, actor.site_id, page_id)
+    page, revision, registry = _page_row(db, actor.site_id, page_id)
     del revision
     _enforce_owner(actor, page.owner_id)
     if page.published_revision_id is not None and page.status != "offline":
         raise ApiError(409, ErrorCode.CONFLICT, details={"reason": "CONTENT_PUBLISHED"})
+    site = db.scalar(select(Site).where(Site.id == actor.site_id).with_for_update())
+    if site is not None and site.home_page_id == page.id:
+        site.home_page_id = None
+    db.execute(
+        delete(ContentPath).where(
+            ContentPath.site_id == actor.site_id,
+            ContentPath.resource_type == "page",
+            ContentPath.resource_id == page.id,
+        )
+    )
+    db.execute(
+        delete(Redirect).where(
+            Redirect.site_id == actor.site_id,
+            or_(
+                (Redirect.source_type == "page") & (Redirect.source_id == page.id),
+                Redirect.to_path == registry.path,
+            ),
+        )
+    )
     page.deleted_at = _now()
     page.updated_at = _now()
     _revoke_preview_tokens(db, actor.site_id, "page", page.id)
