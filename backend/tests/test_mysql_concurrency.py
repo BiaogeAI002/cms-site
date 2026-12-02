@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -352,3 +353,107 @@ def test_real_mysql_takeover_rejects_stale_generation(
             )
             or 0
         ) >= 5
+
+
+def test_real_mysql_stage_and_unpublish_use_same_lock_order(
+    mysql_context: tuple[sessionmaker[Session], Actor, Settings, uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions, actor, settings, site_id = mysql_context
+    with sessions() as db:
+        page_id = _add_approved_page(db, site_id, actor, slug="lock-order")
+        initial = _create_release(db, actor, key="mysql-lock-order-initial")
+        db.commit()
+        initial_id = initial.id
+    with sessions() as db:
+        initial_claim = worker.claim_next_release_job(db, settings, worker_id="worker-initial")
+        assert initial_claim is not None
+        assert initial_claim.release_id == initial_id
+    with sessions() as db:
+        assert worker.process_claimed_release(db, initial_claim, settings) is True
+
+    with sessions() as db:
+        _create_release(db, actor, key="mysql-lock-order-manual")
+        db.commit()
+    with sessions() as db:
+        manual_claim = worker.claim_next_release_job(db, settings, worker_id="worker-manual")
+        assert manual_claim is not None
+
+    entered = threading.Event()
+    proceed = threading.Event()
+    original_check = worker._assert_release_items_available
+    call_lock = threading.Lock()
+    call_count = 0
+
+    def gated_check(db: Session, release: Release) -> None:
+        nonlocal call_count
+        with call_lock:
+            call_count += 1
+            should_wait = call_count == 1
+        if should_wait:
+            entered.set()
+            assert proceed.wait(timeout=10)
+        original_check(db, release)
+
+    monkeypatch.setattr(worker, "_assert_release_items_available", gated_check)
+    manual_result: bool | None = None
+    unpublish_error: Exception | None = None
+
+    def process_manual() -> None:
+        nonlocal manual_result
+        with sessions() as db:
+            manual_result = worker.process_claimed_release(
+                db,
+                manual_claim,
+                settings,
+            )
+
+    def unpublish() -> None:
+        nonlocal unpublish_error
+        try:
+            with sessions() as db:
+                publishing_service.unpublish_page(
+                    db,
+                    actor,
+                    page_id,
+                    None,
+                    str(uuid.uuid4()),
+                )
+        except Exception as exc:  # pragma: no cover - assertion carries the error
+            unpublish_error = exc
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        manual_future = executor.submit(process_manual)
+        assert entered.wait(timeout=10)
+        unpublish_future = executor.submit(unpublish)
+        time.sleep(0.2)
+        proceed.set()
+        manual_future.result(timeout=20)
+        unpublish_future.result(timeout=20)
+
+    assert unpublish_error is None
+    assert manual_result in {True, False}
+    with sessions() as db:
+        for _ in range(3):
+            claim = worker.claim_next_release_job(
+                db,
+                settings,
+                worker_id="worker-removal",
+            )
+            if claim is None:
+                break
+            assert worker.process_claimed_release(db, claim, settings) is True
+        page = db.get(Page, (site_id, page_id))
+        slot = db.scalar(
+            select(PublishSlot).where(
+                PublishSlot.site_id == site_id,
+                PublishSlot.slot_key == "default",
+            )
+        )
+        assert page is not None and page.status == "offline"
+        assert slot is not None and slot.current_release_id is not None
+        current_release = db.get(Release, (site_id, slot.current_release_id))
+        assert current_release is not None
+        assert current_release.trigger == "unpublish"
+    sitemap = (settings.release_root / "current" / "sitemap.xml").read_text(encoding="utf-8")
+    assert "page-lock-order" not in sitemap

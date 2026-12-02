@@ -274,6 +274,20 @@ def _lock_release_and_job(
     return release, job
 
 
+def _lock_publish_slot(db: Session, site_id: uuid.UUID) -> PublishSlot:
+    slot = db.scalar(
+        select(PublishSlot)
+        .where(
+            PublishSlot.site_id == site_id,
+            PublishSlot.slot_key == "default",
+        )
+        .with_for_update()
+    )
+    if slot is None:
+        raise ApiErrorLike("PUBLISH_SLOT_MISSING")
+    return slot
+
+
 def _assert_release_items_available(db: Session, release: Release) -> None:
     items = db.scalars(
         select(ReleaseItem).where(
@@ -345,6 +359,7 @@ def _stage_activation(
     artifact_root: str,
     artifacts: list[RenderArtifact],
 ) -> None:
+    slot = _lock_publish_slot(db, claim.site_id)
     release, _ = _lock_release_and_job(db, claim)
     _assert_release_items_available(db, release)
     # 数据库 CAS 是激活提交点；成功后仍保持 running/pending，等待文件指针确认。
@@ -364,15 +379,8 @@ def _stage_activation(
             )
         ),
     )
-    if slot_result.rowcount != 1:
-        slot = db.scalar(
-            select(PublishSlot).where(
-                PublishSlot.site_id == claim.site_id,
-                PublishSlot.slot_key == "default",
-            )
-        )
-        if slot is None or slot.current_release_id != release.id:
-            raise StaleActivation("STALE_RELEASE")
+    if slot_result.rowcount != 1 and slot.current_release_id != release.id:
+        raise StaleActivation("STALE_RELEASE")
     release.artifact_root = artifact_root
     release.activation_state = "pending"
     release.error = None
@@ -541,16 +549,9 @@ def _confirm_activation(
     claim: ReleaseJobClaim,
     settings: Settings,
 ) -> datetime:
+    slot = _lock_publish_slot(db, claim.site_id)
     release, job = _lock_release_and_job(db, claim)
-    slot = db.scalar(
-        select(PublishSlot)
-        .where(
-            PublishSlot.site_id == claim.site_id,
-            PublishSlot.slot_key == "default",
-        )
-        .with_for_update()
-    )
-    if slot is None or slot.current_release_id != release.id:
+    if slot.current_release_id != release.id:
         raise StaleActivation("STALE_ACTIVATION")
     if slot.version != release.base_slot_version + 1:
         raise StaleActivation("STALE_ACTIVATION_VERSION")
@@ -634,14 +635,20 @@ def reconcile_unknown_activations(
     ).all()
     repaired = 0
     for release in releases:
-        slot = db.scalar(
-            select(PublishSlot)
+        release_id = release.id
+        slot = _lock_publish_slot(db, release.site_id)
+        locked_release = db.scalar(
+            select(Release)
             .where(
-                PublishSlot.site_id == release.site_id,
-                PublishSlot.slot_key == "default",
+                Release.site_id == release.site_id,
+                Release.id == release_id,
             )
             .with_for_update()
         )
+        if locked_release is None:
+            db.rollback()
+            continue
+        release = locked_release
         artifacts = _release_artifacts(db, release.site_id, release.id)
         job = db.scalar(
             select(JobRun)
@@ -651,13 +658,9 @@ def reconcile_unknown_activations(
                 JobRun.expected_resource_version == release.version,
             )
             .order_by(JobRun.created_at.desc(), JobRun.id.desc())
+            .with_for_update()
         )
-        if (
-            slot is None
-            or slot.current_release_id != release.id
-            or release.artifact_root is None
-            or not artifacts
-        ):
+        if slot.current_release_id != release.id or release.artifact_root is None or not artifacts:
             release.status = "failed"
             release.activation_state = "failed"
             release.error = "RECONCILE_STALE_OR_INCOMPLETE"
@@ -669,6 +672,7 @@ def reconcile_unknown_activations(
                 job.finished_at = _now()
             db.commit()
             continue
+        _assert_release_items_available(db, release)
         final_dir = settings.release_root / release.artifact_root
         try:
             _verify_files(
